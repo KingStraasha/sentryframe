@@ -89,3 +89,40 @@ def test_inventory_report_cannot_replace_api_key_or_config(tmp_path):
     assert main([*arguments, "--output", str(config)]) == 2
     assert config.read_bytes() == original_config
     assert key.read_bytes() == original_key
+
+
+def test_inventory_cli_forwards_allow_unverified_version_flag(tmp_path, monkeypatch, capsys):
+    from aikey import camera_inventory
+
+    config = tmp_path / "config.json"
+    main(["init", "--config", str(config), "--state-dir", str(tmp_path / "state"),
+          "--controller", "192.168.1.1"])
+    key = tmp_path / "protect-api-key"
+    key.write_text("synthetic-private-key")
+    key.chmod(0o600)
+    trust = tmp_path / "web-trust.json"
+    trust.write_text("{}")
+    cert = tmp_path / "web-cert.pem"
+    cert.write_text("cert")
+    seen = []
+
+    async def fake_fetch(host, *, api_key_file, trust_file, cert_file, allow_unverified_version=False):
+        seen.append(allow_unverified_version)
+        return {
+            "schema": "aikey-camera-preflight/1",
+            "protect_version": "7.4.110" if allow_unverified_version else "7.4.96",
+            "fetched_at": 1700000000,
+            "source": "local_protect_integration_api",
+            "processing_enabled": False,
+            "summary": {"total": 0, "smart_event_candidates": 0,
+                        "legacy_ingress_needed": 0, "offline": 0},
+            "cameras": [],
+        }
+
+    monkeypatch.setattr(camera_inventory, "fetch_inventory", fake_fetch)
+    base_args = ["inventory", "--config", str(config), "--api-key-file", str(key),
+                 "--web-trust-file", str(trust), "--web-cert-file", str(cert)]
+    assert main(base_args) == 0
+    assert main([*base_args, "--allow-unverified-version"]) == 0
+    capsys.readouterr()
+    assert seen == [False, True]

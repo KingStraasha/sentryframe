@@ -34,6 +34,9 @@ class CameraRegistry:
         # must not widen a reviewed rollout (#12).
         self.camera_ids = (frozenset(options["camera_ids"]) if "camera_ids" in options else None)
         self.refresh_seconds = options["refresh_seconds"]
+        self.allow_unverified_controller_version = (
+            options.get("allow_unverified_controller_version") is True
+        )
         self.clock = clock
         self._allowed: frozenset[str] = frozenset()
         self._excluded: dict[str, str] = {}
@@ -90,6 +93,7 @@ class CameraRegistry:
             report = await fetch_inventory(
                 self.host, api_key_file=self.api_key_file,
                 trust_file=self.trust_file, cert_file=self.cert_file,
+                allow_unverified_version=self.allow_unverified_controller_version,
             )
             reasons = {camera["id"]: self._reason(camera) for camera in report["cameras"]}
             allowed = frozenset(camera_id for camera_id, reason in reasons.items() if reason is None)

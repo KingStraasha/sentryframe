@@ -246,3 +246,30 @@ async def test_7496_observed_schema_preserves_models_flags_and_offline_state(tmp
         assert item["state"] == row["state"]
         assert item["smart_detect_types"] == row["featureFlags"]["smartDetectTypes"]
         assert item["audio_detect_types"] == row["featureFlags"]["smartDetectAudioTypes"]
+
+
+@pytest.mark.asyncio
+async def test_74110_unverified_override_reads_7496_schema_and_keeps_others_refused(tmp_path, monkeypatch):
+    rows = json.loads((Path(__file__).parent / "fixtures/protect-7.4.96-inventory.json").read_text())
+    async with synthetic_protect(tmp_path, monkeypatch, meta_version="7.4.110", rows=rows) as env:
+        with pytest.raises(InventoryError, match="no validated camera inventory contract"):
+            await fetch_inventory("127.0.0.1", api_key_file=env["key"],
+                                  trust_file=env["trust"], cert_file=env["ca"])
+        assert [path for path, _ in env["seen"]] == ["/proxy/protect/integration/v1/meta/info"]
+
+        env["seen"].clear()
+        report = await fetch_inventory("127.0.0.1", api_key_file=env["key"],
+                                       trust_file=env["trust"], cert_file=env["ca"],
+                                       allow_unverified_version=True)
+        assert report["protect_version"] == "7.4.110"
+        assert report["summary"] == {"total": 11, "smart_event_candidates": 10,
+                                     "legacy_ingress_needed": 0, "offline": 1}
+        assert report["processing_enabled"] is False
+        assert {item["id"] for item in report["cameras"]} == {row["id"] for row in rows}
+
+    async with synthetic_protect(tmp_path / "74111", monkeypatch, meta_version="7.4.111", rows=rows) as env:
+        with pytest.raises(InventoryError, match="no validated camera inventory contract"):
+            await fetch_inventory("127.0.0.1", api_key_file=env["key"],
+                                  trust_file=env["trust"], cert_file=env["ca"],
+                                  allow_unverified_version=True)
+        assert [path for path, _ in env["seen"]] == ["/proxy/protect/integration/v1/meta/info"]
