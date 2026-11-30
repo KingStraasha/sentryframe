@@ -1451,3 +1451,86 @@ def test_migrated_clip_contract_is_required_by_both_query_and_document_clients(t
     assert query.status['encoder_profile_fingerprint'] == _with_fingerprint(profile)['fingerprint']
     worker = JobProcessor(config,tmp_path)
     assert worker._clip_client().require_encoding is True
+
+
+@pytest.fixture
+def intake_worker(tmp_path):
+    from types import SimpleNamespace
+    return JobProcessor(config(SimpleNamespace(origin="http://127.0.0.1:8080", ffmpeg="/unused")), tmp_path)
+
+
+def test_intake_historical_fingerprint(intake_worker):
+    command = multiple_images([crop_entry("first", 7, START)])
+    assert intake_worker._normalize(command)[1] == "746cf6ca6d86b84c5e5f48fa2e87b9e70e5c648ddde89cd308db18e9c9ab2947"
+
+
+@pytest.mark.parametrize("conf,chosen,ties", [(None, "first", 1), ((.4, .9), "second", 0)])
+async def test_intake_selection(tmp_path, intake_worker, conf, chosen, ties):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import stat
+    w = intake_worker
+    images = [crop_entry("first", 7, START), crop_entry("second", 7, START)]
+    for i, item in enumerate(images):
+        if conf is None:
+            del item["confidence"]
+        else:
+            item["confidence"] = conf[i]
+    w._admit_normalized = AsyncMock(side_effect=[(SimpleNamespace(job_id="fixture"), False),
+                                                 (SimpleNamespace(job_id="fixture"), True)])
+    command = multiple_images(images)
+    await w.submit(command)
+    d = tmp_path / "retroactive-intake"
+    f, = d.glob("*.json")
+    row = json.loads(f.read_bytes())
+    assert row["outcome"] == "queued" and row["ties"] == ties
+    assert [r["confidence"] for r in row["received"]] == (list(conf) if conf else [None, None])
+    assert [r["imageId"] for r in row["selected"]] == [chosen]
+    assert stat.S_IMODE(d.stat().st_mode) == 0o700 and stat.S_IMODE(f.stat().st_mode) == 0o600
+    await w.submit(command)
+    assert json.loads(f.read_bytes())["outcome"] == "duplicate"
+    assert w.retroactive["intake_traced"] == 2 and w.retroactive["intake_ties"] == ties * 2
+    assert "first" not in json.dumps(w.status())
+
+
+async def test_intake_refusals_and_failure(tmp_path, intake_worker, monkeypatch):
+    from aikey import retroactive_intake
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    w = intake_worker
+    w._admit_normalized = AsyncMock(side_effect=WorkerError("private exception text"))
+    command = multiple_images([crop_entry("first", 7, START)])
+    d = tmp_path / "retroactive-intake"
+    for cmd in (multiple_images([], camera="other"), multiple_images([{"payload": "private text"}]), command):
+        with pytest.raises(WorkerError):
+            await w.submit(cmd)
+    rows = [json.loads(f.read_bytes()) for f in d.glob("refused-*.json")]
+    assert {r["reason"] for r in rows} == {"admission_failed", "invalid_payload", "unindexed_camera"}
+    assert w.retroactive["refused_unindexed_camera"] == 1 and w._admit_normalized.await_count == 1
+    invalid = next(r for r in rows if r["reason"] == "invalid_payload")
+    assert invalid["received"] == invalid["selected"] == [] and "private" not in json.dumps(rows)
+    def fail(*_):
+        raise PermissionError()
+    monkeypatch.setattr(retroactive_intake, "write", fail)
+    w._admit_normalized = AsyncMock(return_value=(SimpleNamespace(job_id="fixture"), False))
+    assert (await w.submit(command))["accepted"] and w.retroactive["intake_trace_failed"] == 1
+
+
+def test_intake_retention(tmp_path):
+    import os
+    import time
+    from aikey import retroactive_intake as trace
+    d = tmp_path / "trace"
+    d.mkdir(mode=0o700)
+    now = time.time()
+    for i in range(2005):
+        f = d / f"{i:04}.json"
+        f.touch()
+        mtime = now - (8 * 86400 if i == 0 else 3000 - i)
+        os.utime(f, (mtime, mtime))
+    trace.write(d, {"jobId": "f"*64, "outcome": "queued"})
+    assert len(list(d.iterdir())) == 2000 and not (d/"0005.json").exists() and (d/"0006.json").is_file()
+    f = d/"0006.json"
+    os.utime(f, (now-8*86400, now-8*86400))
+    trace.write(d, {"jobId": "f"*64, "outcome": "queued"})
+    assert len(list(d.iterdir())) == 1999 and not f.exists()
