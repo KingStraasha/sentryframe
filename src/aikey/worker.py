@@ -767,6 +767,7 @@ class JobProcessor:
     def _face_config(self, value, state_root):
         """Local-only face recognition for explicitly listed cameras (#20)."""
         from .face_policy import FacePolicyError, recognition_policy
+        from .faces import policy_options
         try:
             checked = recognition_policy(value)
         except FacePolicyError as exc:
@@ -774,7 +775,7 @@ class JobProcessor:
         if checked is None:
             return None
         return {"url": checked["server"] + "/v1/faces", "cameras": frozenset(checked["camera_ids"]),
-                "max_faces": checked["max_faces"], "store": FaceStore(state_root),
+                "max_faces": checked["max_faces"], "store": FaceStore(state_root, **policy_options(self.config)),
                 "native": (_native_face_cameras(state_root)
                            if checked["native_face_cameras"] == "skip" else frozenset()),
                 "counts": {"skipped_native_face_camera": 0, "processed": 0}}
