@@ -667,7 +667,8 @@ class JobProcessor:
         # Retroactive backfill progress; counts only, no identifiers (#21).
         self.retroactive = {"tasks": 0, "crops_indexed": 0, "completed": 0, "failed": 0,
                             "refused_unindexed_camera": 0, "refused_image": 0, "archived": 0,
-                            "images": 0, "images_described": 0}
+                            "images": 0, "images_described": 0, "intake_traced": 0,
+                            "intake_ties": 0, "intake_trace_failed": 0}
         # RAM++ open-vocabulary tags from the local tag server; counts only.
         self.ram_tagging = {"requests": 0, "tags": 0, "failed": 0}
         # Speech exports refused for exceeding max_audio_ms.
@@ -1986,7 +1987,40 @@ class JobProcessor:
         return job, False
 
     async def _admit(self, command):
-        normalized = self._normalize(command)
+        body = command.get("payload") if isinstance(command, dict) else None
+        if not (isinstance(body, dict) and command.get("command") == "recognizeKeyFrames"
+                and body.get("ramType") == "multipleImages"):
+            return await self._admit_normalized(self._normalize(command))
+        from . import retroactive_intake as trace
+        when = time.time()
+        normalized = None
+
+        def record(outcome, reason=None):
+            try:
+                row = trace.project(normalized[3] if normalized else body, outcome, reason, normalized, when)
+                trace.write(self.state_dir.parent / "retroactive-intake", row)
+                self.retroactive["intake_traced"] += 1
+                self.retroactive["intake_ties"] += row["ties"]
+            except Exception:
+                self.retroactive["intake_trace_failed"] += 1
+
+        try:
+            normalized = self._normalize(command)
+        except Exception as exc:
+            reason = ("unindexed_camera" if isinstance(exc, WorkerError) and
+                      str(exc) == "multipleImages camera is not a Find Anything index camera" and
+                      trace.token(body.get("camera")) else "invalid_payload")
+            record("refused", reason)
+            raise
+        try:
+            job, duplicate = await self._admit_normalized(normalized)
+        except Exception:
+            record("refused", "admission_failed")
+            raise
+        record("duplicate" if duplicate else "queued")
+        return job, duplicate
+
+    async def _admit_normalized(self, normalized):
         await self.start()
         job_id, fingerprint, operation, body, callback, kind, media, budget = normalized
         if (self.continuous and operation not in _LOCAL_OPERATIONS
