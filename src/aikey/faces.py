@@ -98,8 +98,30 @@ def _unit(embedding) -> list[float]:
     return [v / norm for v in scaled]
 
 
+_ABSENT = object()
+
+
+def checked_match_policy(match_policy=_ABSENT):
+    value = match_policy
+    if value is _ABSENT:
+        return None
+    if (not isinstance(value, dict) or set(value) != {"threshold", "margin"}
+            or any(type(x) not in (int, float) for x in value.values())
+            or not 0 < value["threshold"] < 1 or not 0 <= value["margin"] < 1):
+        raise FaceStoreError("face_match_policy_invalid")
+    return value["threshold"], value["margin"]
+
+
+def policy_options(config):
+    section = config.get("faces", {})
+    if not isinstance(section, dict):
+        raise FaceStoreError("face_match_policy_invalid")
+    return {"match_policy": section["match_policy"]} if "match_policy" in section else {}
+
+
 class FaceStore:
-    def __init__(self, state_dir: Path):
+    def __init__(self, state_dir: Path, *, match_policy=_ABSENT):
+        self.match_policy = checked_match_policy(match_policy)
         self.directory = Path(state_dir) / "faces"
         self.path = self.directory / "identities.json"
 
@@ -355,9 +377,17 @@ class FaceStore:
         for name, entry in data["identities"].items():
             best = max((sum(a * b for a, b in zip(probe, template))
                         for template in entry["templates"]), default=-1.0)
-            if best >= MATCH_THRESHOLD:
+            if self.match_policy is not None:
+                scores.append((name, best))
+            elif best >= MATCH_THRESHOLD:
                 scores.append((name, round(best, 4)))
         scores.sort(key=lambda item: -item[1])
+        if self.match_policy is not None:
+            threshold, margin = self.match_policy
+            accepted = (scores and scores[0][1] >= threshold and
+                        (len(scores) == 1 or scores[0][1] - scores[1][1] >= margin))
+            return (scores[0][0] if accepted else None,
+                    [(name, round(score, 4)) for name, score in scores[:3]])
         return (scores[0][0] if scores else None), scores[:3]
 
 

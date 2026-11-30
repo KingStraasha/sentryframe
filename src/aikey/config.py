@@ -393,6 +393,8 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
             and backend == "disabled"):
         raise ConfigError("Enabled e5-session-v1 search requires a real embedding backend")
     from .deep_mode import DeepModeError, validate_config as validate_deep_config
+    from .faces import checked_match_policy, policy_options
+    checked_match_policy(**policy_options(config))
     from .face_policy import FacePolicyError, recognition_policy, enhancement_policy
     try:
         # Check the existing runtime contracts without constructing a worker,

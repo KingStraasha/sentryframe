@@ -454,3 +454,33 @@ async def test_a_face_task_with_ram_tags_keeps_its_scene_tags_and_completes(cont
     assert objects[0]["searchSnapshots"][0]["trackerID"] == 3
     assert [t["tag"] for t in objects[0]["tags"]] == ["person", "garden"]
     assert result["result"]["snapshots"] == 2
+
+
+@pytest.mark.parametrize("value", [None, {}, {"threshold": True, "margin": 0},
+                         {"threshold": float("nan"), "margin": 0},
+                         {"threshold": 1, "margin": 0}, {"threshold": .5, "margin": -1},
+                         {"threshold": .5, "margin": float("inf")}])
+def test_invalid_match_policy(tmp_path, value):
+    with pytest.raises(FaceStoreError, match="^face_match_policy_invalid$"):
+        FaceStore(tmp_path, match_policy=value)
+
+
+def test_margin_distinguishes_second_identity_and_keeps_candidates(tmp_path):
+    import math
+    space = "a" * 64
+    store = FaceStore(tmp_path, match_policy={"threshold": .5, "margin": .05})
+    store.enroll("Synthetic Alice", ALICE, embedding_space=space)
+    assert store.match(ALICE, embedding_space=space)[0] == "Synthetic Alice"
+    assert store.match(STRANGER, embedding_space=space)[0] is None
+    store.enroll("Synthetic Bob", [.98, math.sqrt(1-.98**2)] + [0.] * 126, embedding_space=space)
+    decision, candidates = store.match(ALICE, embedding_space=space)
+    assert decision is None and [n for n, _ in candidates] == ["Synthetic Alice", "Synthetic Bob"]
+
+
+@pytest.mark.parametrize("options", [{}, {"match_policy": {"threshold": .5, "margin": .05}}])
+def test_existing_camera_fixture_gallery_with_both_rules(tmp_path, options):
+    store = FaceStore(tmp_path, **options)
+    space = "a" * 64
+    store.enroll("Synthetic Alice", ALICE, embedding_space=space)
+    assert store.match(ALICE, embedding_space=space)[0] == "Synthetic Alice"
+    assert store.match(STRANGER, embedding_space=space)[0] is None
