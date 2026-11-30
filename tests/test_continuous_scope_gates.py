@@ -8,7 +8,7 @@ from aikey import camera_registry
 from aikey.camera_registry import CameraRegistry
 from aikey.config import ConfigError, defaults, validate_config
 from aikey.device import DeviceService
-from aikey.protocol import CONTINUOUS_CAPTION_VERSIONS, decode_message
+from aikey.protocol import CONTINUOUS_CAPTION_VERSIONS, UNVERIFIED_OVERRIDE_VERSIONS, decode_message
 from test_basic_descriptions import command, device_config, wire
 from test_continuous_admission import MutableRegistry, policy
 
@@ -84,10 +84,13 @@ def test_a_version_without_caption_evidence_is_refused_at_config(tmp_path):
         validate_config(config)
 
 
-async def _device(tmp_path, reported):
+async def _device(tmp_path, reported, *, allow_unverified=False):
     config = device_config()
     del config["worker"]["test_scope"]
-    config["worker"]["continuous"] = policy(tmp_path)
+    continuous = policy(tmp_path)
+    if allow_unverified:
+        continuous["allow_unverified_controller_version"] = True
+    config["worker"]["continuous"] = continuous
     admitted = []
 
     async def submit(item):
@@ -146,3 +149,69 @@ async def test_a_reported_upgrade_revokes_caption_admission_despite_the_old_conf
         assert response.header["errorCode"] == expected
         assert device.mac == identity
     assert admitted == ["camera-fixture", "camera-fixture"]
+
+
+def test_unverified_override_config_gate_and_boolean_validation(tmp_path):
+    assert CONTINUOUS_CAPTION_VERSIONS == {"7.3.60", "7.3.68", "7.3.70", "7.3.74"}
+    assert UNVERIFIED_OVERRIDE_VERSIONS == frozenset({"7.4.110"})
+
+    defaulted = validate_config(_config(tmp_path))
+    assert defaulted["worker"]["continuous"]["allow_unverified_controller_version"] is False
+
+    allowed = _config(tmp_path, allow_unverified_controller_version=True)
+    allowed["controller"]["protect_version"] = "7.4.110"
+    validated = validate_config(allowed)
+    assert validated["controller"]["protect_version"] == "7.4.110"
+    assert validated["worker"]["continuous"]["allow_unverified_controller_version"] is True
+
+    no_flag = _config(tmp_path)
+    no_flag["controller"]["protect_version"] = "7.4.110"
+    with pytest.raises(ConfigError, match="caption evidence"):
+        validate_config(no_flag)
+
+    unlisted = _config(tmp_path, allow_unverified_controller_version=True)
+    unlisted["controller"]["protect_version"] = "7.4.111"
+    with pytest.raises(ConfigError, match="caption evidence"):
+        validate_config(unlisted)
+
+    for bad in ("yes", 1, None):
+        with pytest.raises(ConfigError, match="allow_unverified_controller_version"):
+            validate_config(_config(tmp_path, allow_unverified_controller_version=bad))
+
+
+async def test_unverified_override_device_admission_and_compatibility_status(tmp_path):
+    code, admitted, device = await _device(tmp_path, "7.4.110", allow_unverified=True)
+    assert code == 0 and admitted == ["camera-fixture"]
+    assert device.status["compatibility"]["controller_version"] is None
+    assert device.status["compatibility"]["controller_version_evidence"] == "unknown_evidence"
+    assert device.status["compatibility"]["unverified_controller_version_override"] is True
+
+    code, admitted, device = await _device(tmp_path / "no-flag", "7.4.110", allow_unverified=False)
+    assert code == 95 and admitted == []
+    assert device.status["recognize_key_frames"]["phase_counts"]["controller_version_unverified"] == 1
+    assert device.status["compatibility"]["controller_version_evidence"] == "unknown"
+    assert "unverified_controller_version_override" not in device.status["compatibility"]
+
+    code, admitted, device = await _device(tmp_path / "other-ver", "7.4.111", allow_unverified=True)
+    assert code == 95 and admitted == []
+    assert device.status["recognize_key_frames"]["phase_counts"]["controller_version_unverified"] == 1
+    assert device.status["compatibility"]["controller_version_evidence"] == "unknown"
+    assert "unverified_controller_version_override" not in device.status["compatibility"]
+
+
+async def test_camera_registry_forwards_unverified_override_to_inventory(monkeypatch, tmp_path):
+    seen_flags = []
+
+    async def fetch(*args, **kwargs):
+        seen_flags.append(kwargs.get("allow_unverified_version"))
+        return {"cameras": [_row(LISTED, "Fixture G4")]}
+
+    monkeypatch.setattr(camera_registry, "fetch_inventory", fetch)
+    registry = CameraRegistry(
+        "127.0.0.1",
+        dict(policy(tmp_path), allow_unverified_controller_version=True),
+        clock=lambda: 1000.0,
+    )
+    await registry.refresh_once()
+    assert seen_flags == [True]
+    assert registry.allowed_ids == {LISTED}

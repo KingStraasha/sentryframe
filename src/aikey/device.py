@@ -30,7 +30,7 @@ import aiohttp
 from aiohttp import web
 
 from .protocol import (COMPATIBILITY_MANIFEST_VERSION, CONTINUOUS_CAPTION_VERSIONS, ContractError,
-                       classify_controller_version,
+                       UNVERIFIED_OVERRIDE_VERSIONS, classify_controller_version,
                        decode_message, encode_message)
 from .config import validate_factory_enrollment_deadline
 
@@ -699,19 +699,38 @@ class DeviceService:
         else:
             bucket["overflow"] = min(bucket["overflow"] + 1, 1_000_000)
 
-    def _continuous_controller_verified(self) -> bool:
-        """The controller itself reported a version with native caption evidence."""
+    def _reported_protect_version(self) -> str | None:
         console = self._state.get("console_info")
         version = console.get("protectVersion") if isinstance(console, dict) else None
-        return isinstance(version, str) and version in CONTINUOUS_CAPTION_VERSIONS
+        return version if isinstance(version, str) else None
+
+    def _continuous_override_active(self) -> bool:
+        """True when admission relies solely on the explicit unverified version override."""
+        continuous = self.config.get("worker", {}).get("continuous")
+        if not isinstance(continuous, dict) or continuous.get("allow_unverified_controller_version") is not True:
+            return False
+        version = self._reported_protect_version()
+        return version is not None and version not in CONTINUOUS_CAPTION_VERSIONS and version in UNVERIFIED_OVERRIDE_VERSIONS
+
+    def _continuous_controller_verified(self) -> bool:
+        """The controller itself reported an evidenced version or an active override version."""
+        version = self._reported_protect_version()
+        return (
+            (version is not None and version in CONTINUOUS_CAPTION_VERSIONS)
+            or self._continuous_override_active()
+        )
 
     def _compatibility_status(self) -> dict:
         """Fixed categories only; never echoes controller-supplied text."""
         console = self._state.get("console_info")
         reported = console.get("protectVersion") if isinstance(console, dict) else None
         version, evidence = classify_controller_version(reported)
-        return {"manifest": COMPATIBILITY_MANIFEST_VERSION, "controller_version": version,
-                "controller_version_evidence": evidence}
+        status = {"manifest": COMPATIBILITY_MANIFEST_VERSION, "controller_version": version,
+                  "controller_version_evidence": evidence}
+        if self._continuous_override_active():
+            status["controller_version_evidence"] = "unknown_evidence"
+            status["unverified_controller_version_override"] = True
+        return status
 
     def _load_state(self) -> dict:
         if not self.state_path.exists():

@@ -25,6 +25,7 @@ from cryptography import x509
 
 from .aiport_ingest import IngressError, normalize_mac
 from .device import verify_peer_pin
+from .protocol import UNVERIFIED_OVERRIDE_VERSIONS
 
 
 _MAX_RESPONSE = 2 * 1024 * 1024
@@ -45,9 +46,12 @@ class InventoryError(RuntimeError):
     """The inventory cannot be trusted or is unavailable."""
 
 
-def is_supported_protect_version(value: object) -> bool:
+def is_supported_protect_version(value: object, *, allow_unverified: bool = False) -> bool:
     """Share the exact validated inventory versions with deployment consumers."""
-    return isinstance(value, str) and value in _VALIDATED_VERSIONS
+    return isinstance(value, str) and (
+        value in _VALIDATED_VERSIONS
+        or (allow_unverified is True and value in UNVERIFIED_OVERRIDE_VERSIONS)
+    )
 
 
 @dataclass(frozen=True)
@@ -266,7 +270,7 @@ async def _get_json(session: aiohttp.ClientSession, url: str):
 
 
 async def fetch_inventory(host: str, *, api_key_file: Path, trust_file: Path,
-                          cert_file: Path) -> dict:
+                          cert_file: Path, allow_unverified_version: bool = False) -> dict:
     """Make only two fixed-path GETs after TLS pin validation, then return a preview."""
     try:
         address = ipaddress.ip_address(host)
@@ -291,7 +295,10 @@ async def fetch_inventory(host: str, *, api_key_file: Path, trust_file: Path,
                                                               "Accept": "application/json"}) as session:
         meta = await _get_json(session, base + "/meta/info")
         if (not isinstance(meta, dict)
-                or not is_supported_protect_version(meta.get("applicationVersion"))):
+                or not is_supported_protect_version(
+                    meta.get("applicationVersion"),
+                    allow_unverified=allow_unverified_version is True,
+                )):
             raise InventoryError("Protect version has no validated camera inventory contract")
         rows = await _get_json(session, base + "/cameras")
     cameras = parse_cameras(rows)

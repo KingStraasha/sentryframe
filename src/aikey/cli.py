@@ -67,6 +67,11 @@ def _parser():
     inventory.add_argument("--web-trust-file", type=Path, required=True)
     inventory.add_argument("--web-cert-file", type=Path, required=True)
     inventory.add_argument("--output", type=Path, help="Private report beside the API key file by default")
+    inventory.add_argument(
+        "--allow-unverified-version",
+        action="store_true",
+        help="Allow explicitly listed unverified Protect override versions during inventory read",
+    )
     return parser
 
 
@@ -148,7 +153,8 @@ def main(argv=None):
                 raise ConfigError("Inventory report cannot replace configuration, key or trust files")
             report = asyncio.run(fetch_inventory(config["controller"]["host"],
                 api_key_file=args.api_key_file, trust_file=args.web_trust_file,
-                cert_file=args.web_cert_file))
+                cert_file=args.web_cert_file,
+                allow_unverified_version=args.allow_unverified_version))
             atomic_private(output, json.dumps(report, indent=2, ensure_ascii=False) + "\n")
             atomic_private(html_output, render_html(report))
             print(json.dumps({"report": str(output), "html_report": str(html_output),

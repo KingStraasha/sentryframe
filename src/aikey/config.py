@@ -10,7 +10,7 @@ import secrets
 import time
 from urllib.parse import urlsplit
 
-from .protocol import CONTINUOUS_CAPTION_VERSIONS
+from .protocol import CONTINUOUS_CAPTION_VERSIONS, UNVERIFIED_OVERRIDE_VERSIONS
 from .secret_files import SecretFileError, read_secret
 
 
@@ -204,7 +204,8 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         required = {"enabled", "api_key_file", "web_trust_file", "web_cert_file",
                     "camera_models"}
         if (not isinstance(policy, dict) or not required <= set(policy)
-                or set(policy) - required - {"refresh_seconds", "camera_ids", "unmetered"}
+                or set(policy) - required - {"refresh_seconds", "camera_ids", "unmetered",
+                                             "allow_unverified_controller_version"}
                 or policy["enabled"] is not True):
             raise ConfigError("worker.continuous requires model families and three private files")
         if "test_scope" in config["worker"] or "test_scopes" in config["worker"]:
@@ -236,7 +237,18 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         if type(interval) is not int or not 30 <= interval <= 300:
             raise ConfigError("worker.continuous.refresh_seconds must be 30 to 300")
         policy["refresh_seconds"] = interval
-        if (config["controller"].get("protect_version") not in CONTINUOUS_CAPTION_VERSIONS
+        allow_unverified = policy.get("allow_unverified_controller_version", False)
+        if type(allow_unverified) is not bool:
+            raise ConfigError(
+                "worker.continuous.allow_unverified_controller_version must be a JSON boolean"
+            )
+        policy["allow_unverified_controller_version"] = allow_unverified
+        protect_version = config["controller"].get("protect_version")
+        version_ok = (
+            protect_version in CONTINUOUS_CAPTION_VERSIONS
+            or (allow_unverified is True and protect_version in UNVERIFIED_OVERRIDE_VERSIONS)
+        )
+        if (not version_ok
                 or config["worker"].get("callback_mode") != "enabled"
                 or config["worker"].get("request_mp4_exports") is not True):
             raise ConfigError("worker.continuous requires a Protect version with caption evidence, "
