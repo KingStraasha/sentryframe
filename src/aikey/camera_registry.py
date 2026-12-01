@@ -24,8 +24,10 @@ REASONS = {
 class CameraRegistry:
     """Allow connected smart-event cameras only while a pinned read is fresh."""
 
-    def __init__(self, host: str, options: dict, *, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, host: str, options: dict, *, configured_version: str | None = None,
+                 clock: Callable[[], float] = time.monotonic):
         self.host = host
+        self.configured_version = configured_version
         self.api_key_file = Path(options["api_key_file"])
         self.trust_file = Path(options["web_trust_file"])
         self.cert_file = Path(options["web_cert_file"])
@@ -34,6 +36,9 @@ class CameraRegistry:
         # must not widen a reviewed rollout (#12).
         self.camera_ids = (frozenset(options["camera_ids"]) if "camera_ids" in options else None)
         self.refresh_seconds = options["refresh_seconds"]
+        self.allow_unverified_controller_version = (
+            options.get("allow_unverified_controller_version") is True
+        )
         self.clock = clock
         self._allowed: frozenset[str] = frozenset()
         self._excluded: dict[str, str] = {}
@@ -90,6 +95,8 @@ class CameraRegistry:
             report = await fetch_inventory(
                 self.host, api_key_file=self.api_key_file,
                 trust_file=self.trust_file, cert_file=self.cert_file,
+                allow_unverified_version=self.allow_unverified_controller_version,
+                configured_version=self.configured_version,
             )
             reasons = {camera["id"]: self._reason(camera) for camera in report["cameras"]}
             allowed = frozenset(camera_id for camera_id, reason in reasons.items() if reason is None)

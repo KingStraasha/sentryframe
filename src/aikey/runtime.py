@@ -23,7 +23,8 @@ class Application:
         self.state_dir = Path(config["runtime"]["state_dir"])
         outbound = client_context(config)
         continuous = config.get("worker", {}).get("continuous")
-        self.camera_registry = (CameraRegistry(config["controller"]["host"], continuous)
+        self.camera_registry = (CameraRegistry(config["controller"]["host"], continuous,
+                                              configured_version=config["controller"].get("protect_version"))
                                 if continuous is not None else None)
         self.worker = JobProcessor(config, self.state_dir, ssl_context=outbound,
                                    camera_registry=self.camera_registry)

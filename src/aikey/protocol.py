@@ -38,6 +38,8 @@ CONTROLLER_VERSION_EVIDENCE = {
 # persistence. Merely being live_partial is not caption evidence. Require the
 # version the controller itself reports to be one of these, not a config label.
 CONTINUOUS_CAPTION_VERSIONS = frozenset({"7.3.60", "7.3.68", "7.3.70", "7.3.74"})
+# Explicit operator opt-in override versions carrying no native caption or inventory evidence.
+UNVERIFIED_OVERRIDE_VERSIONS = frozenset({"7.4.110"})
 _VERSION = re.compile(r"[0-9]{1,4}(?:\.[0-9]{1,6}){1,3}")
 
 
