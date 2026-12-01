@@ -112,6 +112,11 @@ images and models retain their own terms. Public binary/image publication has
 separate [release-readiness requirements](docs/legal/release-readiness.md);
 this README does not approve a release or firmware/model redistribution.
 
+## Community contributors
+
+- [@KingStraasha](https://github.com/KingStraasha) contributed the [original opt-in for unverified Protect versions](https://github.com/Olli0103/unifi-protect-local-ai/pull/348) and shared a [field report on captions and speech-to-text with Protect 7.4.112](https://github.com/Olli0103/unifi-protect-local-ai/issues/347).
+- [@carlosduque-incoxe](https://github.com/carlosduque-incoxe) submitted [four patches through issue comments](https://github.com/Olli0103/unifi-protect-local-ai/pull/337): recovery journaling, camera lifecycle handling, Spanish search filters, and compatibility reporting.
+
 ## Support the project
 
 If you find this project useful, consider starring the repository or supporting
