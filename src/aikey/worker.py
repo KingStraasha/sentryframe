@@ -236,7 +236,7 @@ _DESCRIBE_MAX_PIXELS = 1_000_000
 # cap (1 Oct), so the cap stays small and the schema bounds the list
 # (deep_mode.bounded_schema). A stalled request must free the single
 # inference gate long before the job deadline.
-_DESCRIBE_MAX_TOKENS = 384
+_DESCRIBE_MAX_TOKENS = 1024
 _DESCRIBE_INFER_TIMEOUT_S = 90
 _REVERIFICATION_TARGET = ":7788/v1/models/second_verifier_mlabel/inference"
 # Zero-shot prompts for second-stage verification with the local CLIP encoder.
