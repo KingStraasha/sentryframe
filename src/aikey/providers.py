@@ -56,7 +56,7 @@ class VisionProvider:
     def __init__(self, config: dict, *, lab: bool = False, require_api_key: bool = True):
         if (not isinstance(config, dict) or set(config) - {
                 "provider", "model", "base_url", "api_key", "api_key_file", "allow_remote",
-                "allow_insecure_http", "max_output_tokens", "temperature"}):
+                "allow_insecure_http", "max_output_tokens", "temperature", "image_detail"}):
             raise ProviderError("Unsupported vision provider settings")
         self.provider = config.get("provider", "openai-compatible")
         if self.provider not in DEFAULT_BASE_URLS:
@@ -110,6 +110,10 @@ class VisionProvider:
         if self.provider in {"openai", "anthropic"} and require_api_key and key is None:
             raise ProviderError(f"{self.provider} requires inference.api_key_file with a nonempty API key")
         self.max_output_tokens = config.get("max_output_tokens", 1024 if self.provider in {"openai", "anthropic"} else 256)
+        image_detail = config.get("image_detail", "auto")
+        if image_detail not in {"auto", "low", "high"}:
+            raise ProviderError("inference.image_detail must be auto, low or high")
+        self.image_detail = image_detail
         if type(self.max_output_tokens) is not int or not 1 <= self.max_output_tokens <= 32768:
             raise ProviderError("inference.max_output_tokens must be an integer between 1 and 32768")
         self.temperature = config.get("temperature", None if self.provider in {"openai", "anthropic"} else 0)
@@ -147,7 +151,9 @@ class VisionProvider:
                         "images": [data for _, data in encoded]}], "stream": False, "options": options}
         else:
             content = [{"type": "text", "text": prompt}]
-            content.extend({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+            content.extend({"type": "image_url", "image_url": {
+                "url": f"data:{mime};base64,{data}",
+                **({"detail": self.image_detail} if self.image_detail != "auto" else {})}}
                            for mime, data in encoded)
             payload = {"model": self.model, "messages": [{"role": "user", "content": content}],
                        "max_tokens": self.max_output_tokens, "stream": False}
