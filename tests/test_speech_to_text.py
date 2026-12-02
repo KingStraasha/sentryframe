@@ -145,6 +145,103 @@ async def test_the_exports_own_start_header_anchors_the_times(controller, tmp_pa
     assert controller.callbacks[0]["payload"]["stt"][0]["startMs"] == START + 750
 
 
+async def test_a_text_only_row_from_an_early_export_is_clamped_to_event_start(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START - 30)}
+    controller.reply = {"text": "hello there"}
+    worker = JobProcessor(config(controller), tmp_path)
+    try:
+        await worker.handle(task(body={"end": START + 100}))
+    finally:
+        await worker.stop()
+    rows = controller.callbacks[0]["payload"]["stt"]
+    assert len(rows) == 1
+    assert rows[0]["startMs"] == START and rows[0]["endMs"] <= START + 100
+
+
+async def test_a_text_only_row_from_a_late_export_is_clamped_to_event_end(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START + 30)}
+    controller.reply = {"text": "hello there"}
+    worker = JobProcessor(config(controller), tmp_path)
+    try:
+        await worker.handle(task(body={"end": START + 100}))
+    finally:
+        await worker.stop()
+    rows = controller.callbacks[0]["payload"]["stt"]
+    assert len(rows) == 1
+    assert rows[0]["endMs"] == START + 100 and rows[0]["startMs"] >= START
+
+
+async def test_a_text_only_row_with_no_overlap_is_dropped(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START - 1000)}
+    controller.reply = {"text": "hello there"}
+    cfg = config(controller)
+    cfg["worker"]["max_audio_ms"] = 100
+    worker = JobProcessor(cfg, tmp_path)
+    try:
+        result = await worker.handle(task(body={"end": START + 100}))
+    finally:
+        await worker.stop()
+    assert controller.callbacks[0]["payload"]["stt"] == []
+    assert result["result"] == {"segments": 0}
+
+
+async def test_genuine_model_timestamps_are_not_rewritten(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START + 40)}
+    controller.reply = {"segments": [{"start": 0, "end": (END - START) / 1000, "text": "Hello there."}]}
+    worker = JobProcessor(config(controller), tmp_path)
+    try:
+        await worker.handle(task())
+    finally:
+        await worker.stop()
+    row = controller.callbacks[0]["payload"]["stt"][0]
+    assert row["startMs"] == START + 40 and row["endMs"] == END + 40
+
+
+async def test_null_segments_takes_the_synthetic_path(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START + 30)}
+    controller.reply = {"text": "test", "segments": None}
+    worker = JobProcessor(config(controller), tmp_path)
+    try:
+        await worker.handle(task(body={"end": START + 100}))
+    finally:
+        await worker.stop()
+    rows = controller.callbacks[0]["payload"]["stt"]
+    assert len(rows) == 1
+    assert rows[0]["endMs"] == START + 100
+
+
+async def test_small_positive_overlap_is_preserved(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START - 90)}
+    controller.reply = {"text": "test"}
+    cfg = config(controller)
+    cfg["worker"]["max_audio_ms"] = 100
+    worker = JobProcessor(cfg, tmp_path)
+    try:
+        await worker.handle(task(body={"end": START + 100}))
+    finally:
+        await worker.stop()
+    rows = controller.callbacks[0]["payload"]["stt"]
+    assert len(rows) == 1
+    assert rows[0]["startMs"] == START and rows[0]["endMs"] == START + 10
+
+
+async def test_clipped_export_uses_actual_submitted_audio_duration(controller, tmp_path):
+    controller.export_headers = {"x-start-timestamp": str(START)}
+    controller.reply = {"text": "test"}
+    cfg = config(controller)
+    cfg["worker"]["max_audio_ms"] = 50
+    cfg["worker"]["speech_clip_camera_ids"] = [CAMERA]
+    worker = JobProcessor(cfg, tmp_path)
+    try:
+        await worker.handle(task(body={"end": START + 100}))
+    finally:
+        await worker.stop()
+    rows = controller.callbacks[0]["payload"]["stt"]
+    assert len(rows) == 1
+    duration = rows[0]["endMs"] - rows[0]["startMs"]
+    assert 40 <= duration <= 60 and duration < 100
+
+
 @pytest.mark.parametrize("language,text", [
     ("de", "Bitte öffne die Tür."),
     ("fr", "La caméra est près de la fenêtre."),
@@ -308,6 +405,28 @@ def test_a_text_only_reply_covers_the_clip_and_long_text_is_marked_uncertain():
     [(begin, end, text)] = provider.parse(
         {"segments": [{"start": 1, "end": 99, "text": "a" * 1200}]}, 5000)
     assert (begin, end) == (1000, 5000) and text.endswith("[inaudible]") and len(text) < 1100
+
+
+@pytest.mark.parametrize("model", ["gpt-transcribe", "gpt-4o-transcribe"])
+def test_gpt_models_request_json_without_segment_granularities(model):
+    provider = SpeechProvider({"provider": "openai", "model": model, "api_key": "k",
+                               "language": "en"})
+    fields = provider.form_fields()
+    assert fields == [("model", model), ("response_format", "json"),
+                      ("temperature", "0"), ("language", "en")]
+    assert all(name != "timestamp_granularities[]" for name, _ in fields)
+
+
+def test_whisper_model_keeps_verbose_json_and_segment_granularities():
+    provider = SpeechProvider({"provider": "openai", "model": "whisper-1", "api_key": "k",
+                               "language": "en"})
+    assert provider.form_fields() == [
+        ("model", "whisper-1"),
+        ("response_format", "verbose_json"),
+        ("timestamp_granularities[]", "segment"),
+        ("temperature", "0"),
+        ("language", "en"),
+    ]
 
 
 def test_a_private_network_server_needs_an_explicit_opt_in():

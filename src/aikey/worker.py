@@ -2411,7 +2411,9 @@ class JobProcessor:
                 raise WorkerError(f"Speech backend returned HTTP {response.status}")
             raw = await self._read_response(response, 1024 * 1024)
         try:
-            return self.speech.parse(json.loads(raw), clip_ms)
+            reply = json.loads(raw)
+            segments = self.speech.parse(reply, clip_ms)
+            return segments, isinstance(reply, dict) and reply.get("segments") is None
         except (ValueError, SpeechError) as exc:
             raise WorkerError("Speech backend did not return a usable transcription") from exc
 
@@ -2428,16 +2430,25 @@ class JobProcessor:
                 start = int(value)
                 break
         clip_ms = job.payload["end"] - job.payload["start"]
-        segments = await self._transcribe(await self._audio(data), clip_ms)
-        payload = {"camera": job.payload["camera"], "event": job.payload["event"],
-                   "stt": [{"startMs": start + begin, "endMs": start + end, "text": text}
-                           for begin, end, text in segments]}
+        wav = await self._audio(data)
+        segments, synthetic = await self._transcribe(wav, clip_ms)
+        # The whole-clip row is the key's own and is bounded to the requested
+        # event, while a model's timestamps are reported as the model gave them.
+        if synthetic:
+            row_start = max(start, job.payload["start"])
+            row_end = min(start + _wav_duration_ms(wav), job.payload["end"])
+            rows = ([{"startMs": row_start, "endMs": row_end, "text": segments[0][2]}]
+                    if segments and row_end > row_start else [])
+        else:
+            rows = [{"startMs": start + begin, "endMs": start + end, "text": text}
+                    for begin, end, text in segments]
+        payload = {"camera": job.payload["camera"], "event": job.payload["event"], "stt": rows}
         if self.callback_mode == "disabled":
             return {"status": "processed", "jobId": job.job_id, "callback": "disabled",
-                    "result": {"segments": len(segments)}}
+                    "result": {"segments": len(rows)}}
         result = await self._post_callback(job, payload)
         # Transcripts are private: the journal keeps only the segment count.
-        result["result"] = {"segments": len(segments)}
+        result["result"] = {"segments": len(rows)}
         return result
 
     async def _detect_faces(self, frame, region):
@@ -3205,3 +3216,14 @@ class JobProcessor:
             lease.close()
         self._admission_leases.clear()
         self._model_work_fence.close()
+
+
+def _wav_duration_ms(wav: bytes) -> int:
+    """Duration of a 16 kHz mono s16le WAV payload, from its data chunk."""
+    offset = 12
+    while offset + 8 <= len(wav):
+        size = int.from_bytes(wav[offset + 4:offset + 8], "little")
+        if wav[offset:offset + 4] == b"data":
+            return min(size, len(wav) - (offset + 8)) // 32
+        offset += 8 + size + (size & 1)
+    return max(0, len(wav) - 44) // 32

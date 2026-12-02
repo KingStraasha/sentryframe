@@ -111,9 +111,16 @@ class SpeechProvider:
             raise SpeechError("OpenAI speech requires speech_to_text.api_key_file")
 
     def form_fields(self) -> list[tuple[str, str]]:
-        """Multipart fields besides the audio file."""
-        fields = [("model", self.model), ("response_format", "verbose_json"),
-                  ("timestamp_granularities[]", "segment"), ("temperature", "0")]
+        """Multipart fields besides the audio file.
+
+        GPT transcription models ask for plain `json`; parse() then reports one
+        segment spanning the clip.
+        """
+        if self.model.lower().startswith("gpt"):
+            fields = [("model", self.model), ("response_format", "json"), ("temperature", "0")]
+        else:
+            fields = [("model", self.model), ("response_format", "verbose_json"),
+                      ("timestamp_granularities[]", "segment"), ("temperature", "0")]
         if self.language:
             fields.append(("language", self.language))
         return fields

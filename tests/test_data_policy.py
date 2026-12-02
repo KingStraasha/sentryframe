@@ -104,7 +104,7 @@ def test_face_identities_never_expire_by_time_and_only_delete_or_purge_removes_t
 def test_transcripts_are_not_kept_locally_and_audio_is_per_job():
     assert ROW["transcripts"]["expiry"] == "not_stored"
     execute = inspect.getsource(_resolve("aikey.worker:JobProcessor._execute_speech"))
-    assert 'result["result"] = {"segments": len(segments)}' in execute
+    assert 'result["result"] = {"segments": len(rows)}' in execute
     audio = inspect.getsource(_resolve("aikey.worker:JobProcessor._audio"))
     assert "tempfile.TemporaryDirectory(prefix=AUDIO_TEMP_PREFIX" in audio
     # The behavioural proof lives with the speech tests; keep it from being dropped.

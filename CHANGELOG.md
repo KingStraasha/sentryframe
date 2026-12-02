@@ -5,6 +5,10 @@ Use the repository's Releases and its signed manifest for actual availability.
 
 ## Unreleased
 
+- Support OpenAI `gpt-*` transcription models, which reject `verbose_json`, and confine the
+  synthesised transcript row to the requested event so it is not dropped for falling outside it.
+  Whisper-family requests are byte-identical to previous releases.
+
 - Preserve AI Port configuration-operation I/O errors after successful lock
   acquisition instead of misreporting them as an unavailable lock. Actual lock
   setup failures remain redacted; exclusion, pending-operation guards and

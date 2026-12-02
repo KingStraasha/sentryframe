@@ -1884,7 +1884,7 @@
         "src/aikey/worker.py:2292",
         "src/aikey/worker.py:2307",
         "src/aikey/worker.py:264",
-        "src/aikey/worker.py:3027",
+        "src/aikey/worker.py:3038",
         "src/aikey/worker.py:50"
       ],
       "source_class": "live_trial",
@@ -1918,8 +1918,8 @@
         "src/aikey/worker.py:2307",
         "src/aikey/worker.py:266",
         "src/aikey/worker.py:276",
-        "src/aikey/worker.py:3032",
-        "src/aikey/worker.py:3037"
+        "src/aikey/worker.py:3043",
+        "src/aikey/worker.py:3048"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/live-protect-7.3.68.md#L11",
@@ -1971,7 +1971,7 @@
         "src/aikey/worker.py:1708",
         "src/aikey/worker.py:1712",
         "src/aikey/worker.py:265",
-        "src/aikey/worker.py:3011",
+        "src/aikey/worker.py:3022",
         "src/aikey/worker.py:50"
       ],
       "source_class": "live_trial",
