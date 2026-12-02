@@ -301,10 +301,12 @@ def test_camera_scope_is_explicit():
     assert validate_speech_config({**base, "camera_ids": ["a"]})[1] == frozenset({"a"})
 
 
-def test_a_text_only_reply_covers_the_clip_and_long_text_is_marked_uncertain():
+def test_a_text_only_reply_is_inset_into_the_clip_and_long_text_is_marked_uncertain():
     provider = SpeechProvider({"provider": "openai-compatible", "model": "m",
                                "base_url": "http://127.0.0.1:1/v1"})
-    assert provider.parse({"text": " Open the door "}, 4000) == [(0, 4000, "Open the door")]
+    assert provider.parse({"text": " Open the door "}, 4000) == [(250, 3750, "Open the door")]
+    assert provider.parse({"text": "Open the door"}, 27052) == [(250, 26802, "Open the door")]
+    assert provider.parse({"text": "Open the door"}, 600) == [(150, 450, "Open the door")]
     [(begin, end, text)] = provider.parse(
         {"segments": [{"start": 1, "end": 99, "text": "a" * 1200}]}, 5000)
     assert (begin, end) == (1000, 5000) and text.endswith("[inaudible]") and len(text) < 1100

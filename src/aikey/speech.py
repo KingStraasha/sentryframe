@@ -33,6 +33,10 @@ _MAX_SEGMENT_TEXT = 1000
 # it probably contains no speech (the vendor agent ships the same idea).
 _NO_SPEECH = 0.6
 _UNCERTAIN = "[inaudible]"
+# Protect drops transcription rows that overrun the event window and its audio
+# exports are frame-aligned, so a synthesised whole-clip segment is pulled in
+# from both edges by up to one frame plus margin.
+_WHOLE_CLIP_INSET_MS = 250
 
 
 def _loopback(host: str | None) -> bool:
@@ -116,8 +120,8 @@ class SpeechProvider:
         `verbose_json` and `timestamp_granularities` are Whisper-only. The gpt-*
         transcription family (gpt-transcribe, gpt-4o-transcribe, ...) rejects
         `verbose_json` with HTTP 400 and returns no segment timings, so those
-        models ask for plain `json`; parse() then reports one segment spanning
-        the clip.
+        models ask for plain `json`; parse() then reports one segment inset from
+        both clip edges.
         """
         fields = [("model", self.model)]
         if self.model.lower().startswith("gpt"):
@@ -139,7 +143,8 @@ class SpeechProvider:
             text = reply.get("text")
             if not isinstance(text, str):
                 raise SpeechError("Speech backend reply has neither segments nor text")
-            raw = [{"start": 0, "end": clip_ms / 1000, "text": text}]
+            inset_ms = min(_WHOLE_CLIP_INSET_MS, clip_ms // 4)
+            raw = [{"start": inset_ms / 1000, "end": (clip_ms - inset_ms) / 1000, "text": text}]
         if not isinstance(raw, list) or len(raw) > _MAX_SEGMENTS:
             raise SpeechError("Speech backend returned an unusable segment list")
         segments = []
