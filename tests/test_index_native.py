@@ -192,3 +192,40 @@ async def test_frozen_native_scope_is_sent_to_actual_pinned_endpoint(tmp_path, m
             with pytest.raises(NativeIndexError, match='scope'):
                 await native.search('a train', min_similarity=50, start_ms=110)
         assert native.logout_acknowledged
+
+
+@pytest.mark.parametrize("text,similarity,scope", [
+    ("", 50, {}),
+    ("   ", 50, {}),
+    ("a\nb", 50, {}),
+    ("x" * 1025, 50, {}),
+    ("valid text", 0, {}),
+    ("valid text", 50.0, {}),
+    ("valid text", True, {}),
+    ("valid text", 101, {}),
+    ("valid text", 50, {"camera_id": ""}),
+    ("valid text", 50, {"camera_id": "../other"}),
+    ("valid text", 50, {"start_ms": 10}),
+    ("valid text", 50, {"end_ms": 10}),
+    ("valid text", 50, {"start_ms": -1, "end_ms": 10}),
+    ("valid text", 50, {"start_ms": 20, "end_ms": 10}),
+    ("valid text", 50, {"start_ms": True, "end_ms": 20}),
+    ("valid text", 50, {"start_ms": 10, "end_ms": True}),
+])
+async def test_invalid_fixed_native_search_scope_never_reaches_controller(
+        tmp_path, monkeypatch, text, similarity, scope):
+    searches = []
+
+    async def search(request):
+        searches.append(dict(request.query))
+        return web.json_response({"detections": []})
+
+    async with controller(tmp_path, monkeypatch, additional_routes=[
+            web.get('/proxy/protect/api/detection-nls', search)]) as (reader, seen, _):
+        native = index_session(reader)
+        async with native:
+            with pytest.raises(NativeIndexError, match='admission is invalid|scope is invalid'):
+                await native.search(text, min_similarity=similarity, **scope)
+        assert searches == []
+        assert seen == [('POST', '/api/auth/login'), ('GET', '/proxy/protect/api/bootstrap'),
+                        ('POST', '/api/auth/logout')]
