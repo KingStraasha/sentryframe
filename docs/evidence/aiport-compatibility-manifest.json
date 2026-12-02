@@ -1,0 +1,750 @@
+{
+ "schema": "aikey-compatibility-manifest/1",
+ "manifest_version": "ai-port/2026-12-01.1",
+ "processor_profile": "ai-port",
+ "base_commit": "68b0e30",
+ "emulated_identity": {
+  "type": "aiport",
+  "name": "UVC AI Port",
+  "sysid": "0xa5f1",
+  "reported_firmware_version": "5.1.12"
+ },
+ "scope": "AI Port profile only; identity and state are separate from the AI Key manifest. Statuses describe this repository's behavior, not vendor parity. See issues #6 and #28.",
+ "statuses": {
+  "native-verified": "Observed on a live Protect controller; see the per-version live results. Applies only to those versions and conditions.",
+  "fixture-tested": "Implemented and covered by synthetic tests; native behavior is not individually verified.",
+  "implemented": "Code exists without a dedicated synthetic test.",
+  "unsupported": "Not provided by this build. The per-feature rejection field describes whether it is rejected, disabled, empty, ignored or simply unavailable.",
+  "needs_evidence": "The native contract or behavior is not established; nothing may be claimed."
+ },
+ "live_results": {
+  "native-verified": "This behavior was individually observed and recorded.",
+  "indirect": "Necessarily exercised by another verified workflow, but not individually recorded.",
+  "not_observed": "Not exercised or not recorded on this version."
+ },
+ "evidence_sources": [
+  {
+   "id": "aiport-live-protect-7.3.60",
+   "kind": "live",
+   "protect_version": "7.3.60",
+   "date": "2026-09-23 to 2026-09-24",
+   "console": "UniFi console",
+   "deployment": "Isolated AI Port candidate container under Apple container on an Apple silicon Mac, separate identity from the AI Key",
+   "operator": "integration owner",
+   "observed": [
+    "a pinned unadopted WebSocket upgrade returned HTTP 101 and Protect listed a separate AI Port (Click to Adopt) while the AI Key stayed Online",
+    "hello, parameter agreement and GetStreamList exchanged over the pinned control WebSocket; the candidate showed Online",
+    "existing-device reconnect with Adopted true and the candidate's existing certificate was accepted and survived a container restart",
+    "one legacy G3 camera paired: UiStreamControl delivered, stream-source address checked, frames decoded, EventAIPortStatus sent, explicit stop on unpair",
+    "provisioning sequence progressed: ChangeVideoSettings, ChangeIspSettings, StopService ssh, UpdateUsernamePassword, ChangeSoundLedSettings, timezone-only ChangeDeviceSettings",
+    "UpdateFaceDBRequest was counted and refused with an unsupported status; Protect still showed the AI Port Online",
+    "ChangeSmartDetectSettings arrived after a capability announcement and Record AI Events was enabled; a validated one-camera Person policy was acknowledged",
+    "one model-backed EventSmartDetect enter/leave pair appeared as a Smart card on the original camera timeline, including after a full page reload",
+    "in a later three-camera 7.3.60 live-detector trial (all three streams decoding), Protect showed new Person results for one paired G3 Instant under that camera's Person filter after a full page reload, linked to original-camera playback"
+   ],
+   "not_observed": [
+    "fresh token-based management adoption on 7.3.60",
+    "Person-class filtering in the earlier Camera A trial: the Person filter returned zero results while paired and subscription updates carried empty smartDetectTypes",
+    "event delivery from the other two cameras in the three-camera trial, general Person-indexing repeatability, alarm delivery, durable multi-camera operation or sustained resource use",
+    "ONVIF camera pairing, ONVIF stream control, ONVIF PTZ or ONVIF recording",
+    "whether Protect processed the ResetAIPortStreams reply"
+   ],
+   "limits": "Bounded, one-use and diagnostic-gated trials; each ended by restoring passive configuration. Not continuous operation or feature parity.",
+   "records": [
+    "docs/evidence/ai-port-firmware-contract.md",
+    "docs/aiport-candidate.md"
+   ],
+   "raw_traces_public": false
+  },
+  {
+   "id": "aiport-live-protect-7.3.74",
+   "kind": "live",
+   "protect_version": "7.3.74",
+   "date": "2026-11-06",
+   "console": "UniFi console",
+   "deployment": "Exact-module candidate experiment on a fresh isolated identity; not a rebuilt-image qualification",
+   "operator": "integration owner",
+   "observed": [
+    "fresh locally administered identity adopted through the native UI with temporary factory enrollment: management entered with no credential and returned 200",
+    "pinned token reconnect confirmed local adoption and the saved token was removed",
+    "controller credential rotation succeeded and the device showed CONNECTED/adopted with no paired cameras",
+    "after the temporary field was removed and the container restarted, the adopted connection reconnected with hello and parameter agreement and no management request"
+   ],
+   "not_observed": [
+    "camera pairing, stream ingest, detections or alarms on 7.3.74 for the AI Port profile",
+    "ONVIF behavior of any kind",
+    "rebuilt-image qualification or the automatic multi-instance reconciler (issue #45)"
+   ],
+   "limits": "Two earlier attempts failed (management before credential rotation returned 503) and were retained as failures. One bounded success; no existing deployment was changed.",
+   "records": [
+    "docs/evidence/aiport-first-enrollment-20261106.md"
+   ],
+   "raw_traces_public": false
+  },
+  {
+   "id": "aiport-live-protect-7.4.96",
+   "kind": "live",
+   "protect_version": "7.4.96",
+   "date": "2026-11-12",
+   "console": "UniFi console",
+   "deployment": "Frozen exact-module candidate on a fresh isolated identity, camera-free",
+   "operator": "integration owner",
+   "observed": [
+    "a fresh AI Port enrollment reached native and local adopted/CONNECTED state with one successful credential rotation and an agreed control channel",
+    "Protect originated HTTPS POST /api/1.2/manage and the handler returned 200",
+    "no paired cameras and zero stream starts or active streams"
+   ],
+   "not_observed": [
+    "POST /api/1.2/login was not originated in this trial (needs_observation)",
+    "camera pairing, stream control, detections, snapshots or reverification callbacks",
+    "any ONVIF behavior"
+   ],
+   "limits": "Enrollment-only observation of route and field types; not a release-image qualification and not legal clearance.",
+   "records": [
+    "docs/evidence/interface-native-enrollment-20261112.md"
+   ],
+   "raw_traces_public": false
+  },
+  {
+   "id": "aiport-static-protect-7.2.105",
+   "kind": "static",
+   "protect_version": "7.2.105",
+   "date": "2026-09-22",
+   "artifacts": [
+    {
+     "name": "usr/share/unifi-protect/app/service.js",
+     "version": "Protect 7.2.105",
+     "sha256": "a7370e9a1b35db67d56104268841b9c2ba16342befb750ffef6654ee2b07bfdb"
+    },
+    {
+     "name": "fixtures/api/openapi.json",
+     "version": "Protect 7.2.105",
+     "sha256": "f3912fe08a9503c53a6f3e5e9a6f94d25133bae06183ae6f645a0ed20319fcee"
+    }
+   ],
+   "records": [
+    "docs/evidence/ai-port-controller-contract.md"
+   ],
+   "note": "Static inspection only, as recorded in the cited document. Not a live Protect version and never native evidence."
+  },
+  {
+   "id": "aiport-vendor-docs",
+   "kind": "vendor_documentation",
+   "urls": [
+    "https://help.ui.com/hc/en-us/articles/28315005177239-Protect-AI-Port-FAQs"
+   ],
+   "records": [
+    "docs/evidence/ai-port-controller-contract.md"
+   ],
+   "note": "Product claims, not protocol contracts."
+  },
+  {
+   "id": "aiport-synthetic-lab",
+   "kind": "synthetic",
+   "records": [
+    "tests/fixtures/aiport-compatibility/aiport-control-v1.json"
+   ],
+   "note": "Independently written loopback control exchanges replayed against the candidate service. Never native evidence."
+  }
+ ],
+ "features": [
+  {
+   "id": "adoption.separate_identity",
+   "area": "adoption",
+   "title": "Separate AI Port identity (model aiport, UVC AI Port, sysid 0xa5f1) shown beside the AI Key",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_adoption.py::test_token_bound_websocket_confirms_adoption_without_camera_access"
+   ],
+   "implementation": [
+    "src/aikey/aiport_adoption.py",
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Identity collision behavior when several AI Port instances run on one host"
+   ]
+  },
+  {
+   "id": "adoption.existing_reconnect",
+   "area": "adoption",
+   "title": "Reconnect of an existing adoption with the stored certificate",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified",
+    "aiport-live-protect-7.3.74": "native-verified"
+   },
+   "static": [],
+   "tests": [
+    "tests/test_aiport_adoption.py::test_saved_adoption_reconnects_without_token_or_camera_access"
+   ],
+   "implementation": [
+    "src/aikey/aiport_adoption.py",
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Reconnect after a controller restart or a controller upgrade"
+   ]
+  },
+  {
+   "id": "adoption.factory_enrollment",
+   "area": "adoption",
+   "title": "First management enrollment under the bounded factory_enrollment_until window (POST /api/1.2/manage)",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.74": "native-verified",
+    "aiport-live-protect-7.4.96": "native-verified"
+   },
+   "static": [],
+   "tests": [
+    "tests/test_aiport_adoption.py::test_factory_manage_refusal_boundaries"
+   ],
+   "implementation": [
+    "src/aikey/aiport_adoption.py",
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Fresh enrollment on 7.3.60, which was not observed",
+    "Native HTTPS login was not originated on 7.4.96 and stays needs_observation"
+   ],
+   "notes": "Management arrived before credential rotation and returned 503 in two earlier 7.3.74 attempts; those failures were retained."
+  },
+  {
+   "id": "adoption.management_login",
+   "area": "adoption",
+   "title": "Device HTTPS login and cookie session surface",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_credentials.py::test_control_rotation_enforces_management_and_retired_login_stays_absent"
+   ],
+   "implementation": [
+    "src/aikey/aiport_credentials.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Whether any controller version still sends the login request"
+   ],
+   "rejection": "The experimental login routes were retired and return 404; Protect 7.4.96 enrollment used manage, not login."
+  },
+  {
+   "id": "control.hello_param_agreement",
+   "area": "control",
+   "title": "ubnt_avclient_hello and parameter agreement over the pinned secure_transfer WebSocket",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified",
+    "aiport-live-protect-7.3.74": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_bounded_hello_answers_readonly_and_rejects_stream_control"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Close code 1000 reconnect cause is unexplained"
+   ]
+  },
+  {
+   "id": "control.get_stream_list",
+   "area": "control",
+   "title": "GetStreamList answered from the ingress stream list (empty when passive)",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_bounded_hello_answers_readonly_and_rejects_stream_control",
+    "tests/test_aiport_compatibility_fixtures.py::test_exchange_matches_candidate_reply"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Stream list content for multi-camera pairing"
+   ]
+  },
+  {
+   "id": "control.ui_stream_control",
+   "area": "control",
+   "title": "UiStreamControl start/stop for Protect-adopted camera pairing with controller-source RTSP",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_diagnostic_stream_survives_short_control_reconnect",
+    "tests/test_aiport_candidate.py::test_single_camera_stream_stop_closes_active_native_event"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py",
+    "src/aikey/aiport_ingest.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Pairing on Protect versions other than 7.3.60",
+    "Durable multi-camera streaming and all-camera pairing",
+    "ONVIF cameras, whose control command may differ"
+   ],
+   "notes": "Passive and diagnostic defaults refuse the command with 501 stream_ingest_unavailable."
+  },
+  {
+   "id": "control.onvif_stream_control",
+   "area": "control",
+   "title": "OnvifStreamControl for ONVIF camera streams",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_compatibility_fixtures.py::test_onvif_stream_control_is_refused_without_echo"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Payload field names and semantics",
+    "Whether Protect sends it instead of UiStreamControl for ONVIF cameras",
+    "Which side supplies the stream and on which port",
+    "Credential handling for the ONVIF camera"
+   ],
+   "rejection": "Refused with 501 stream_ingest_unavailable; the payload is never echoed or retained.",
+   "notes": "The command name is listed as a wire atom in docs/legal/interface-sources.md; that establishes the name only."
+  },
+  {
+   "id": "control.reset_aiport_streams",
+   "area": "control",
+   "title": "ResetAIPortStreams closes the decoder and replies with status 0",
+   "status": "fixture-tested",
+   "live": {
+    "aiport-live-protect-7.3.60": "indirect"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_stream_reset_rejects_unexpected_payload_without_stopping"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Whether Protect processed the reply",
+    "Why no new UiStreamControl followed the reset"
+   ]
+  },
+  {
+   "id": "control.provisioning_settings",
+   "area": "control",
+   "title": "Minimal provisioning replies: ChangeVideoSettings, ChangeIspSettings, StopService ssh, sound/LED and timezone settings",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_hello_diagnostic_answers_minimal_provisioning_queries",
+    "tests/test_aiport_virtual_hardware.py::test_sound_led_control_replies_only_after_private_persistence",
+    "tests/test_aiport_virtual_hardware.py::test_timezone_control_replies_only_after_private_persistence"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py",
+    "src/aikey/aiport_virtual_hardware.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "One unclassified control request remained after the settings sequence"
+   ],
+   "notes": "A reply proves protocol progression only. The container has no physical LED or speaker."
+  },
+  {
+   "id": "control.update_username_password",
+   "area": "control",
+   "title": "UpdateUsernamePassword persists a private SHA-512 crypt hash before the reply",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified",
+    "aiport-live-protect-7.3.74": "native-verified",
+    "aiport-live-protect-7.4.96": "indirect"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_credentials.py::test_rotation_persists_only_a_private_hash_and_survives_restart",
+    "tests/test_aiport_credentials.py::test_control_rotation_rejects_bad_payload_and_expired_window"
+   ],
+   "implementation": [
+    "src/aikey/aiport_credentials.py",
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Native HTTPS login with the rotated credential"
+   ]
+  },
+  {
+   "id": "control.update_face_db_request",
+   "area": "control",
+   "title": "UpdateFaceDBRequest",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_face_database_request_fails_closed_without_private_uri_echo",
+    "tests/test_aiport_compatibility_fixtures.py::test_exchange_matches_candidate_reply"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "How Protect handles the unsupported reply",
+    "A face database contract"
+   ],
+   "rejection": "Refused with 501 face_database_unavailable; the URI is never fetched or echoed."
+  },
+  {
+   "id": "control.update_firmware_request",
+   "area": "control",
+   "title": "UpdateFirmwareRequest",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_hello_diagnostic_answers_minimal_provisioning_queries",
+    "tests/test_aiport_compatibility_fixtures.py::test_exchange_matches_candidate_reply"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Protect behavior after the refusal"
+   ],
+   "rejection": "Refused with 501 firmware_update_unsupported; the download link is never fetched or echoed."
+  },
+  {
+   "id": "events.aiport_status",
+   "area": "events",
+   "title": "EventAIPortStatus streaming and readiness flags per camera",
+   "status": "fixture-tested",
+   "live": {
+    "aiport-live-protect-7.3.60": "indirect"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_candidate.py::test_stream_status_reports_only_verified_streaming_readiness"
+   ],
+   "implementation": [
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Protect gave no acknowledgement that it processed the event"
+   ]
+  },
+  {
+   "id": "events.smart_detect_settings",
+   "area": "events",
+   "title": "ChangeSmartDetectSettings: validated one-camera policy acknowledged, others refused",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_smart_settings.py::test_accepts_camera_bound_full_frame_policy_without_retaining_raw_payload",
+    "tests/test_aiport_candidate.py::test_event_probe_acks_person_policy_then_sends_one_real_track_pair"
+   ],
+   "implementation": [
+    "src/aikey/aiport_smart_settings.py",
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Person reverification: Protect requested it while its Person control appeared off",
+    "Sensitivity mapping",
+    "Policies for vehicle, animal and package classes on a live camera"
+   ]
+  },
+  {
+   "id": "events.smart_detect_event",
+   "area": "events",
+   "title": "EventSmartDetect enter and leave reaching the original camera timeline",
+   "status": "native-verified",
+   "live": {
+    "aiport-live-protect-7.3.60": "native-verified"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_smart_events.py::test_enter_payload_has_camera_timestamp_and_controller_descriptor_shape",
+    "tests/test_aiport_candidate.py::test_recorded_event_probe_sends_original_time_once"
+   ],
+   "implementation": [
+    "src/aikey/aiport_smart_events.py",
+    "src/aikey/aiport_candidate.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Live-track moving updates and their saved class",
+    "Consistent Person-class filtering and search indexing (an earlier Camera A trial returned zero Person results while a later three-camera live trial showed Person results on one camera after reload)",
+    "Event delivery from the other two cameras in the three-camera trial",
+    "Alarm delivery",
+    "Durable multi-camera operation"
+   ],
+   "notes": "An earlier Camera A enter/leave trial showed a Smart card on the original timeline after reload with an unproven class; a later three-camera live trial showed new Person results on one G3 Instant after reload linked to original-camera playback. Repeatability and multi-camera delivery remain unproven."
+  },
+  {
+   "id": "events.smart_zones",
+   "area": "events",
+   "title": "Primary smart zone parsing and conservative whole-box overlap gate",
+   "status": "fixture-tested",
+   "live": {
+    "aiport-live-protect-7.3.60": "indirect"
+   },
+   "static": [
+    "aiport-static-protect-7.2.105"
+   ],
+   "tests": [
+    "tests/test_aiport_zones.py::test_person_box_needs_ninety_percent_zone_overlap"
+   ],
+   "implementation": [
+    "src/aikey/aiport_zones.py",
+    "src/aikey/aiport_smart_settings.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Native zone enforcement acceptance",
+    "The 90% overlap threshold is an inference, not a confirmed Protect rule"
+   ]
+  },
+  {
+   "id": "lifecycle.stream_capacity_budget",
+   "area": "lifecycle",
+   "title": "Ten-point per-instance stream capacity budget from stream dimensions",
+   "status": "fixture-tested",
+   "live": {},
+   "static": [
+    "aiport-vendor-docs"
+   ],
+   "tests": [
+    "tests/test_aiport_ingress_pool.py::test_pool_routes_only_allowlisted_cameras_and_reserves_stalled_capacity"
+   ],
+   "implementation": [
+    "src/aikey/aiport_ingest.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Measured resource limits and the vendor per-source limits on this implementation"
+   ]
+  },
+  {
+   "id": "onvif.metadata_catalog",
+   "area": "onvif",
+   "title": "Private ONVIF reference catalog (metadata and credential references only)",
+   "status": "fixture-tested",
+   "live": {},
+   "static": [
+    "aiport-vendor-docs"
+   ],
+   "tests": [
+    "tests/test_onvif_catalog.py::test_metadata_save_edit_and_exact_rollback_preserve_device_and_never_expose_credentials",
+    "tests/test_onvif_controls.py::test_save_status_and_exact_undo_never_expose_credentials_or_claim_native_support"
+   ],
+   "implementation": [
+    "src/aikey/onvif_catalog.py",
+    "src/aikey/onvif_controls.py"
+   ],
+   "activation": "explicit_opt_in",
+   "missing_evidence": [
+    "Any native use of the stored references"
+   ],
+   "notes": "Saving a reference never contacts a camera, sends credentials or changes Protect adoption."
+  },
+  {
+   "id": "onvif.ingest",
+   "area": "onvif",
+   "title": "ONVIF RTSP/ONVIF stream ingest and detection",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-vendor-docs"
+   ],
+   "tests": [
+    "tests/test_onvif_controls.py::test_save_status_and_exact_undo_never_expose_credentials_or_claim_native_support"
+   ],
+   "implementation": [
+    "src/aikey/onvif_controls.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Native ONVIF pairing contract",
+    "ONVIF transport and any additional listeners",
+    "Whether a software AI Port may mix ONVIF and Protect cameras"
+   ],
+   "rejection": "The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable."
+  },
+  {
+   "id": "onvif.ptz",
+   "area": "onvif",
+   "title": "ONVIF PTZ pass-through",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-vendor-docs"
+   ],
+   "tests": [
+    "tests/test_onvif_controls.py::test_save_status_and_exact_undo_never_expose_credentials_or_claim_native_support"
+   ],
+   "implementation": [
+    "src/aikey/onvif_controls.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Supported PTZ axes and the native command path"
+   ],
+   "rejection": "The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable."
+  },
+  {
+   "id": "onvif.edge_recording",
+   "area": "onvif",
+   "title": "ONVIF edge recording and playback association",
+   "status": "unsupported",
+   "live": {},
+   "static": [
+    "aiport-vendor-docs"
+   ],
+   "tests": [
+    "tests/test_onvif_controls.py::test_save_status_and_exact_undo_never_expose_credentials_or_claim_native_support"
+   ],
+   "implementation": [
+    "src/aikey/onvif_controls.py"
+   ],
+   "activation": "default",
+   "missing_evidence": [
+    "Native recording behavior",
+    "Actual storage and the original-camera timeline association"
+   ],
+   "rejection": "The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable."
+  }
+ ],
+ "contradictions": [
+  {
+   "id": "A1",
+   "type": "vendor_vs_unproven_transport",
+   "sources": [
+    "aiport-vendor-docs",
+    "docs/evidence/ai-port-firmware-contract.md"
+   ],
+   "statement": "The vendor FAQ forbids mixing ONVIF and Protect cameras on one AI Port, while the ONVIF transport, command payload and extra listeners of this profile are unproven.",
+   "resolution": "The planner keeps the sources separate. ONVIF ingest, PTZ and recording stay unsupported until a native contract is observed."
+  },
+  {
+   "id": "A2",
+   "type": "native_result_mismatch",
+   "sources": [
+    "aiport-live-protect-7.3.60",
+    "docs/evidence/ai-port-firmware-contract.md",
+    "docs/aiport-candidate.md"
+   ],
+   "statement": "On Protect 7.3.60, an earlier Camera A recorded-event trial produced a Smart card on the original timeline while the Person filter returned zero results and subscription updates carried smartDetectTypes: []. A later three-camera live-detector trial showed new Person results for one paired G3 Instant after a full page reload, linked to original-camera playback, without proving the other two cameras or repeatability.",
+   "resolution": "events.smart_detect_event is native-verified only for enter/leave timeline appearance (and that single-camera post-reload observation); consistent Person indexing, moving updates, alarms and multi-camera durability stay in missing_evidence."
+  }
+ ],
+ "trial_activation": {
+  "rule": "Every live trial must record each experimental activation below that was in effect, with the exact Protect version, camera family and permit ID. A capability flag or UI toggle is configuration, not acceptance evidence.",
+  "recorded": [
+   {
+    "source": "aiport-live-protect-7.3.60",
+    "activation": "diagnostic_hello_until",
+    "state": "bounded window, then removed and the candidate restarted passively"
+   },
+   {
+    "source": "aiport-live-protect-7.3.60",
+    "activation": "paired_stream",
+    "state": "one exact camera for the stability trial; other trials used expiring diagnostics"
+   },
+   {
+    "source": "aiport-live-protect-7.3.60",
+    "activation": "diagnostic_event_until (recorded-event probe)",
+    "state": "one-use permit consumed per trial"
+   },
+   {
+    "source": "aiport-live-protect-7.3.74",
+    "activation": "factory_enrollment_until",
+    "state": "enabled for a bounded window, then removed"
+   },
+   {
+    "source": "aiport-live-protect-7.4.96",
+    "activation": "factory_enrollment_until",
+    "state": "ten-minute enrollment window on two fresh identities in sequence"
+   }
+  ],
+  "not_recorded": []
+ },
+ "remaining_native_tests": [
+  {
+   "id": "P1",
+   "features": [
+    "control.onvif_stream_control",
+    "onvif.ingest"
+   ],
+   "procedure": "On an isolated setup, pair one ONVIF camera to the candidate and record only counts and field-name shapes: whether Protect sends OnvifStreamControl or UiStreamControl, which fields it carries and which side supplies the stream. Record no addresses, credentials or media."
+  },
+  {
+   "id": "P2",
+   "features": [
+    "adoption.factory_enrollment",
+    "adoption.existing_reconnect"
+   ],
+   "procedure": "Repeat fresh enrollment and a restart reconnect on the current Protect version and on 7.3.60 if a console is available. Keep failures."
+  },
+  {
+   "id": "P3",
+   "features": [
+    "events.smart_detect_event",
+    "events.smart_detect_settings"
+   ],
+   "procedure": "Trigger one controlled event and read back the original timeline, the Person filter, a non-dispatching test alarm and the stored description."
+  }
+ ]
+}

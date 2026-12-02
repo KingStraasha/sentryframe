@@ -1,0 +1,124 @@
+{
+ "schema": "aiport-compatibility-fixture/1",
+ "manifest": "ai-port/2026-12-01.1",
+ "provenance": {
+  "kind": "synthetic",
+  "captured_from_device": false,
+  "note": "Independently written control-message exchanges for this repository's AI Port candidate. Not captured from Protect or a device; replaying them proves only the candidate's local contract."
+ },
+ "identity": {
+  "type": "aiport",
+  "sysid": "0xa5f1",
+  "firmware_version": "5.1.12",
+  "mac": "2A:11:00:F0:A5:5E"
+ },
+ "exchanges": [
+  {
+   "id": "stream_list_empty",
+   "feature": "control.get_stream_list",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "GetStreamList", "messageId": 3, "payload": {}},
+   "expect": {"statusCode": 0, "payload": {"list": []}, "must_not_contain": []}
+  },
+  {
+   "id": "ui_stream_control_refused_without_ingress",
+   "feature": "control.ui_stream_control",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "UiStreamControl", "messageId": 4, "payload": {"uri": "synthetic-ui-stream"}},
+   "expect": {"statusCode": 501, "payload": {"description": "stream_ingest_unavailable"}, "must_not_contain": ["synthetic-ui-stream"]}
+  },
+  {
+   "id": "onvif_stream_control_refused_without_ingress",
+   "feature": "control.onvif_stream_control",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "OnvifStreamControl", "messageId": 5, "payload": {"uri": "synthetic-onvif-stream"}},
+   "expect": {"statusCode": 501, "payload": {"description": "stream_ingest_unavailable"}, "must_not_contain": ["synthetic-onvif-stream"]}
+  },
+  {
+   "id": "onvif_stream_control_refused_in_passive_mode",
+   "feature": "control.onvif_stream_control",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": false},
+   "request": {"functionName": "OnvifStreamControl", "messageId": 6, "payload": {"uri": "synthetic-onvif-stream"}},
+   "expect": {"statusCode": 501, "payload": {"description": "stream_ingest_unavailable"}, "must_not_contain": ["synthetic-onvif-stream"]}
+  },
+  {
+   "id": "firmware_update_refused",
+   "feature": "control.update_firmware_request",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "UpdateFirmwareRequest", "messageId": 7, "payload": {"uri": "synthetic-firmware-link", "timeoutMs": 900000}},
+   "expect": {"statusCode": 501, "payload": {"description": "firmware_update_unsupported"}, "must_not_contain": ["synthetic-firmware-link"]}
+  },
+  {
+   "id": "face_database_refused",
+   "feature": "control.update_face_db_request",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "UpdateFaceDBRequest", "messageId": 8, "payload": {"uri": "synthetic-face-db-link"}},
+   "expect": {"statusCode": 501, "payload": {"description": "face_database_unavailable"}, "must_not_contain": ["synthetic-face-db-link"]}
+  },
+  {
+   "id": "video_settings_minimal_profile",
+   "feature": "control.provisioning_settings",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "ChangeVideoSettings", "messageId": 9, "payload": {}},
+   "expect": {"statusCode": 0, "payload": {"video": {"videoMode": "default"}, "audio": {"volume": 0}}, "must_not_contain": []}
+  },
+  {
+   "id": "isp_settings_minimal_profile",
+   "feature": "control.provisioning_settings",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "ChangeIspSettings", "messageId": 10, "payload": {}},
+   "expect": {"statusCode": 0, "payload": {"irLedLevel": 255}, "must_not_contain": []}
+  },
+  {
+   "id": "ssh_stop_acknowledged",
+   "feature": "control.provisioning_settings",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "StopService", "messageId": 11, "payload": {"service": "ssh"}},
+   "expect": {"statusCode": 0, "payload": {}, "must_not_contain": []}
+  },
+  {
+   "id": "ssh_start_refused",
+   "feature": "control.provisioning_settings",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "StartService", "messageId": 12, "payload": {"service": "ssh"}},
+   "expect": {"statusCode": 501, "payload": {"description": "ssh_unavailable"}, "must_not_contain": []}
+  }
+ ],
+ "negative_cases": [
+  {
+   "id": "onvif_stream_control_before_param_agreement",
+   "feature": "control.onvif_stream_control",
+   "preconditions": {"params_agreed": false, "hello_diagnostic": true},
+   "request": {"functionName": "OnvifStreamControl", "messageId": 20, "payload": {"uri": "synthetic-onvif-stream"}},
+   "expect": {"no_reply": true, "must_not_contain": ["synthetic-onvif-stream"]}
+  },
+  {
+   "id": "onvif_stream_control_negative_message_id",
+   "feature": "control.onvif_stream_control",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "OnvifStreamControl", "messageId": -1, "payload": {"uri": "synthetic-onvif-stream"}},
+   "expect": {"no_reply": true, "must_not_contain": ["synthetic-onvif-stream"]}
+  },
+  {
+   "id": "onvif_stream_control_non_integer_message_id",
+   "feature": "control.onvif_stream_control",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "OnvifStreamControl", "messageId": "x", "payload": {"uri": "synthetic-onvif-stream"}},
+   "expect": {"no_reply": true, "must_not_contain": ["synthetic-onvif-stream"]}
+  },
+  {
+   "id": "video_settings_unexpected_field_not_echoed",
+   "feature": "control.provisioning_settings",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": true},
+   "request": {"functionName": "ChangeVideoSettings", "messageId": 21, "payload": {"unexpected": "synthetic-private-setting"}},
+   "expect": {"statusCode": 5, "payload": {"description": "unsupported_settings_change"}, "must_not_contain": ["synthetic-private-setting"]}
+  },
+  {
+   "id": "provisioning_refused_in_passive_mode",
+   "feature": "control.provisioning_settings",
+   "preconditions": {"params_agreed": true, "hello_diagnostic": false},
+   "request": {"functionName": "ChangeIspSettings", "messageId": 22, "payload": {}},
+   "expect": {"statusCode": 5, "payload": {"description": "unsupported_settings_change"}, "must_not_contain": []}
+  }
+ ]
+}

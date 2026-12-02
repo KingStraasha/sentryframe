@@ -9,7 +9,9 @@ compatibility guarantee.
 
 The [compatibility matrix](evidence/compatibility-matrix.md) and its
 [manifest](evidence/compatibility-manifest.json) distinguish implementation,
-synthetic tests and native observations. The [evidence index](evidence/README.md)
+synthetic tests and native observations. The AI Port is tracked separately in its own
+[matrix](evidence/aiport-compatibility-matrix.md) and
+[manifest](evidence/aiport-compatibility-manifest.json). The [evidence index](evidence/README.md)
 links later dated observations. Native trials cover selected Protect 7.3.x
 versions through 7.3.74; static inspection of 7.2.105 is a different kind of
 source. Success on one version does not establish a later version's behavior.
