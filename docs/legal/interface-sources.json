@@ -402,7 +402,7 @@
         "src/aikey/config.py:74",
         "src/aikey/device.py:883",
         "src/aikey/device.py:993",
-        "src/aikey/search.py:489",
+        "src/aikey/search.py:516",
         "src/aikey/worker.py:685"
       ],
       "source_class": "live_trial",
@@ -581,7 +581,7 @@
         "src/aikey/device.py:1509",
         "src/aikey/device.py:883",
         "src/aikey/device.py:992",
-        "src/aikey/search.py:489",
+        "src/aikey/search.py:516",
         "src/aikey/worker.py:685"
       ],
       "source_class": "live_trial",
@@ -702,7 +702,7 @@
         "src/aikey/first_run_site.py:154",
         "src/aikey/lab.py:116",
         "src/aikey/lab.py:93",
-        "src/aikey/search.py:639"
+        "src/aikey/search.py:672"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",
@@ -737,8 +737,8 @@
         "src/aikey/lab.py:155",
         "src/aikey/lab.py:81",
         "src/aikey/lab.py:86",
-        "src/aikey/search.py:489",
-        "src/aikey/search.py:639",
+        "src/aikey/search.py:516",
+        "src/aikey/search.py:672",
         "src/aikey/worker.py:685"
       ],
       "source_class": "live_trial",
@@ -1408,9 +1408,9 @@
       "code_locations": [
         "src/aikey/protocol.py:206",
         "src/aikey/protocol.py:216",
-        "src/aikey/search.py:685",
-        "src/aikey/search.py:738",
-        "src/aikey/search.py:739"
+        "src/aikey/search.py:718",
+        "src/aikey/search.py:773",
+        "src/aikey/search.py:774"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-worker-receipts-20261111.md#attributed-facts",
@@ -1427,10 +1427,10 @@
         "src/aikey/lab.py:234",
         "src/aikey/protocol.py:204",
         "src/aikey/protocol.py:220",
-        "src/aikey/search.py:688",
-        "src/aikey/search.py:705",
-        "src/aikey/search.py:720",
-        "src/aikey/search.py:738"
+        "src/aikey/search.py:723",
+        "src/aikey/search.py:740",
+        "src/aikey/search.py:755",
+        "src/aikey/search.py:773"
       ],
       "source_class": "protect_own_installation",
       "reference": "docs/evidence/live-protect-7.3.70.md#L40",
