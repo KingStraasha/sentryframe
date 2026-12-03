@@ -60,12 +60,22 @@ cannot separate cameras. Attribute-level controls are therefore not admissible
 under this contract.
 
 For each camera, the positive text query must name a **concept** that is absent
-from the wrong-camera target's indexed content. The absence is verified from the
-label inventory (`ramDetectionLabels` / `ramDetections`) at predeclaration time,
-before any row is submitted. If no control camera can be shown concept-distinct
-for that camera's positive concept, the wrong-camera row is **not** run and that
-camera's acceptance is recorded as inconclusive. Thresholds and query scope are
-never adjusted to manufacture separation.
+from the wrong-camera target's indexed content **within the predeclared control
+window**. The absence is verified from the label inventory (`ramDetectionLabels`
+/ `ramDetections`) at predeclaration time, before any row is submitted.
+
+Where the physical layout makes a class-distinct control camera impossible — for
+example when only one camera can see a vehicle, or when every controllable class
+is already present on the other enrolled cameras — the control window may be
+predeclared so that the control camera holds rows of other classes but none of
+the positive class. That row is recorded as a **scope-isolation control**,
+proving the query does not cross camera or window boundaries, not as a
+class-discrimination control; the phase-5 record states which kind each row was.
+
+If neither a class-distinct control camera nor a class-free control window can be
+predeclared, the wrong-camera row is **not** run and that camera's acceptance is
+recorded as inconclusive. Thresholds and query scope are never adjusted after
+seeing a result to manufacture separation.
 
 ## Image-control rule
 
