@@ -22,6 +22,7 @@ from .index_readback import load_readback_plan
 from .index_rebuild import ClipEmbedder, PgStore, Rebuild, _latest_backup
 from .index_source_export import export_crop_archive
 from .index_sources import ObjectCropArchive
+from .search_backup import valid_dump_reference
 
 
 class IndexCommandError(RuntimeError):
@@ -136,7 +137,7 @@ def _backup(args, run, *, clock=time.monotonic):
         if previous != selected_profile:
             raise IndexCommandError('The verified backup encoder identity differs from this generation')
         # The read-only summary validated the exact matching dump basename.
-        if value.get('dump') != summary['latest'][:-5]+'.dump':
+        if not valid_dump_reference(summary['latest'], value.get('dump')):
             raise IndexCommandError('The verified backup changed during admission')
         descriptor = os.open(value['dump'], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                              dir_fd=directory)

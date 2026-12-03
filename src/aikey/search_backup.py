@@ -30,7 +30,9 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
+import tempfile
 import time
 from typing import Callable, Sequence
 
@@ -102,45 +104,71 @@ def counts(run: Runner, container: str, database: str = DATABASE) -> dict:
     return value
 
 
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def valid_dump_reference(manifest_name: str, dump: object) -> bool:
+    """Bind both supported dump layouts to one timestamp, never a path."""
+    match = re.fullmatch(r"search-([0-9]{8}T[0-9]{6})\.json", manifest_name)
+    return bool(match and isinstance(dump, str) and (
+        dump == manifest_name[:-5] + ".dump" or
+        re.fullmatch(rf"\.index-v2-{match[1]}-[0-9a-f]{{32}}\.dump", dump)))
+
+
 def backup(run: Runner, container: str, out_dir: Path, profile_path: Path | None = None) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = time.strftime("%Y%m%dT%H%M%S")
-    dump = out_dir / f"search-{stamp}.dump"
+    path = out_dir / f"search-{stamp}.json"
+    if os.path.lexists(path.with_suffix(".dump")):
+        raise BackupError("This timestamp already has a legacy dump; refusing to publish")
     before = counts(run, container)
-    descriptor = os.open(dump, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    dump = out_dir / f".index-v2-{stamp}-{secrets.token_hex(16)}.dump"
+    fd = os.open(dump, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    discard = True
     try:
-        with os.fdopen(descriptor, "wb") as output:
+        with os.fdopen(fd, "wb") as output:
             _exec(run, container, ["pg_dump", "-U", USER, "-d", DATABASE, "-Fc", "--no-owner"], stdout=output)
             output.flush()
             os.fsync(output.fileno())
-        after = counts(run, container)
-    except Exception:
-        # Only this invocation won the exclusive create. A partial dump is not a backup.
-        dump.unlink()
-        raise
-    if before != after:
-        # Protect wrote while dumping; the dump is consistent but the manifest
-        # would not describe it. Retry when the index is quiet.
-        dump.unlink()
-        raise BackupError("The index changed during the backup; retry")
-    manifest = {"dump": dump.name, "sha256": _sha256(dump), "bytes": dump.stat().st_size,
-                "created": stamp, "counts": before}
-    if profile_path is not None and Path(profile_path).is_file():
-        manifest["profile"] = json.loads(Path(profile_path).read_text())
-        session_profile = Path(profile_path).parent/'session-search'/'search-profile.json'
-        if session_profile.exists():
-            from .startup_configuration import read_snapshot
-            raw, _ = read_snapshot(session_profile, limit=16384)
-            manifest["session_profile"] = json.loads(raw)
-    path = out_dir / f"search-{stamp}.json"
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    os.chmod(path, 0o600)
-    return manifest
+        if before != counts(run, container):
+            raise BackupError("The index changed during the backup; retry")
+        manifest = {"dump": dump.name, "sha256": _sha256(dump), "bytes": dump.stat().st_size,
+                    "created": stamp, "counts": before}
+        if profile_path is not None and Path(profile_path).is_file():
+            manifest["profile"] = json.loads(Path(profile_path).read_text())
+            session_profile = Path(profile_path).parent/'session-search'/'search-profile.json'
+            if session_profile.exists():
+                from .startup_configuration import read_snapshot
+                raw, _ = read_snapshot(session_profile, limit=16384)
+                manifest["session_profile"] = json.loads(raw)
+        with tempfile.NamedTemporaryFile(dir=out_dir, prefix=".incomplete-index-", mode="wb") as staged:
+            staged.write((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
+            staged.flush()
+            os.fsync(staged.fileno())
+            _sync_directory(out_dir)  # persist the payload name before the commit record
+            discard = False  # never roll back a possibly published manifest's payload
+            try:
+                os.link(staged.name, path)  # single no-replacement commit point
+            except FileExistsError:
+                discard = True
+                raise
+            _sync_directory(out_dir)
+        return manifest
+    finally:
+        if discard:
+            dump.unlink()
 
 
 def verify(run: Runner, container: str, manifest_path: Path) -> dict:
     manifest = json.loads(Path(manifest_path).read_text())
+    if not isinstance(manifest, dict) or not valid_dump_reference(Path(manifest_path).name, manifest.get("dump")):
+        raise BackupError("A backup manifest does not name its own dump")
     dump = Path(manifest_path).parent / manifest["dump"]
     if _sha256(dump) != manifest["sha256"]:
         raise BackupError("Dump digest does not match its manifest")
@@ -160,10 +188,19 @@ def verify(run: Runner, container: str, manifest_path: Path) -> dict:
     # Record the outcome so readiness checks can tell a verified backup from
     # one that merely exists (#18).
     manifest["verified"] = {"at": time.strftime("%Y%m%dT%H%M%S"), "restore_counts_match": True}
-    temporary = Path(manifest_path).with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, manifest_path)
+    # A kill while recording verification leaves the previous complete record,
+    # never a visible search-*.tmp that would poison strict legacy retention.
+    directory = Path(manifest_path).parent
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix=".incomplete-index-")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, manifest_path)
+        _sync_directory(directory)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     return {"verified": True, "counts": restored, "sha256": manifest["sha256"]}
 
 
@@ -209,7 +246,7 @@ def prune(out_dir: Path, *, keep: int = 3, max_age_days: float = 30, apply: bool
           now: float | None = None) -> dict:
     """Expire backups beyond ``keep`` newest that are older than ``max_age_days``.
 
-    Only matched ``search-<stamp>.dump`` / ``.json`` pairs are considered; the
+    Only manifests with a matching legacy or v2 payload are considered; the
     newest verified backup is always kept, so a rollback path survives. Any
     symlink, unmatched file or unreadable manifest stops the run untouched.
     """
@@ -230,7 +267,7 @@ def prune(out_dir: Path, *, keep: int = 3, max_age_days: float = 30, apply: bool
         if path.suffix not in {".dump", ".json"} or not _STAMP.fullmatch(path.stem):
             raise BackupError("Backup directory holds an unexpected search-* file; review it first")
         stems.setdefault(path.stem, set()).add(path.suffix)
-    if any(suffixes != {".dump", ".json"} for suffixes in stems.values()):
+    if any(".json" not in suffixes for suffixes in stems.values()):
         raise BackupError("A backup is missing its dump or manifest; review it first")
     backups = []
     for stem in sorted(stems, reverse=True):
@@ -238,19 +275,26 @@ def prune(out_dir: Path, *, keep: int = 3, max_age_days: float = 30, apply: bool
             manifest = json.loads((out_dir / f"{stem}.json").read_text())
         except ValueError as exc:
             raise BackupError("A backup manifest is unreadable; review it first") from exc
-        if not isinstance(manifest, dict) or manifest.get("dump") != f"{stem}.dump":
+        if not isinstance(manifest, dict) or not valid_dump_reference(f"{stem}.json", manifest.get("dump")):
             raise BackupError("A backup manifest does not name its own dump")
+        dump = out_dir / manifest["dump"]
+        if dump.is_symlink() or not dump.is_file():
+            raise BackupError("A backup is missing its regular dump; review it first")
+        if ".dump" in stems[stem] and dump.name != f"{stem}.dump":
+            raise BackupError("A legacy dump has no matching manifest; review it first")
         created = time.mktime(time.strptime(_STAMP.fullmatch(stem).group(1), "%Y%m%dT%H%M%S"))
         verified = (isinstance(manifest.get("verified"), dict)
                     and manifest["verified"].get("restore_counts_match") is True)
-        backups.append({"stem": stem, "age_days": (now - created) / 86400, "verified": verified})
+        backups.append({"stem": stem, "dump": dump, "age_days": (now - created) / 86400, "verified": verified})
     newest_verified = next((b["stem"] for b in backups if b["verified"]), None)
     expire = [b["stem"] for index, b in enumerate(backups)
               if index >= keep and b["age_days"] > max_age_days and b["stem"] != newest_verified]
     if apply:
-        for stem in expire:
-            for suffix in (".dump", ".json"):
-                (out_dir / f"{stem}{suffix}").unlink()
+        for entry in backups:
+            if entry["stem"] in expire:
+                (out_dir / f"{entry['stem']}.json").unlink()
+                _sync_directory(out_dir)
+                entry["dump"].unlink()
     return {"applied": apply, "kept": len(backups) - len(expire), "expired": expire,
             "newest_verified": newest_verified}
 
@@ -285,7 +329,7 @@ def main(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
     try:
         if args.command == "backup":
             manifest = backup(run, args.container, args.out, args.profile)
-            report = {"manifest": manifest["dump"].replace(".dump", ".json"), "bytes": manifest["bytes"],
+            report = {"manifest": f"search-{manifest['created']}.json", "bytes": manifest["bytes"],
                       "sha256": manifest["sha256"][:12], "counts": manifest["counts"]}
         elif args.command == "schema-check":
             report = schema_check(run, args.container, json.loads(args.profile.read_text()))

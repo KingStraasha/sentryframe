@@ -27,7 +27,7 @@ def main():
     if data["kind"] == "backup":
         value = backend["backup"](run, data["container"], Path(data["output"]),
                                    Path(data["profile"]) if data["profile"] is not None else None)
-        manifest = Path(data["output"]) / value["dump"].replace(".dump", ".json")
+        manifest = Path(data["output"]) / f"search-{value['created']}.json"
     elif data["kind"] == "restore":
         manifest = Path(data["manifest"])
     else:

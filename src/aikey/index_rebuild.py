@@ -53,6 +53,7 @@ from typing import Any, Awaitable, Callable, Protocol
 
 from .embedding_profile import _with_fingerprint
 from .encoding_identity import CLIP_ENCODING
+from .search_backup import valid_dump_reference
 
 DIMENSIONS = 768
 _REVISION = re.compile(r"[0-9a-f]{64}\Z")
@@ -1154,7 +1155,7 @@ def _latest_backup(backups_dir: Path | None, live_rows: int | None, now: float, 
             if len(raw) > 64 * 1024:
                 raise ValueError("oversized backup manifest")
             value = json.loads(raw, object_pairs_hook=unique)
-            if not isinstance(value, dict) or value.get("dump") != name[:-5] + ".dump":
+            if not isinstance(value, dict) or not valid_dump_reference(name, value.get("dump")):
                 raise ValueError("invalid dump reference")
             counts = value["counts"]
             if not isinstance(counts, dict) or not isinstance(counts.get("tables"), dict):

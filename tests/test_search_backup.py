@@ -1,5 +1,6 @@
 """Search-index backup and scratch-restore verification (#18)."""
 
+import hashlib
 import json
 import subprocess
 import time as _time
@@ -60,9 +61,9 @@ def test_backup_then_verify_round_trips_through_a_scratch_database(tmp_path):
     assert manifest["counts"] == COUNTS and manifest["profile"]["revision"] == "a" * 64
     dump = tmp_path / "out" / manifest["dump"]
     assert dump.read_bytes() == b"PGDMP-fixture" and oct(dump.stat().st_mode)[-3:] == "600"
-    result = verify(fake, "pg", tmp_path / "out" / manifest["dump"].replace(".dump", ".json"))
+    result = verify(fake, "pg", tmp_path / "out" / f"search-{manifest['created']}.json")
     assert result["verified"] and result["counts"] == COUNTS
-    saved = json.loads((tmp_path / "out" / manifest["dump"].replace(".dump", ".json")).read_text())
+    saved = json.loads((tmp_path / "out" / f"search-{manifest['created']}.json").read_text())
     assert saved["verified"]["restore_counts_match"] is True
     assert set(fake.databases) == {"unifi-protect"}          # scratch database dropped
     assert fake.databases["unifi-protect"] == COUNTS          # live database untouched
@@ -74,7 +75,7 @@ def test_a_restore_with_different_counts_fails_and_still_drops_the_scratch_datab
     manifest = backup(fake, "pg", tmp_path)
     fake.restore_counts = {**COUNTS, "embeddings": 1}
     with pytest.raises(BackupError, match="differ"):
-        verify(fake, "pg", tmp_path / manifest["dump"].replace(".dump", ".json"))
+        verify(fake, "pg", tmp_path / f"search-{manifest['created']}.json")
     assert set(fake.databases) == {"unifi-protect"}
 
 
@@ -83,7 +84,7 @@ def test_a_tampered_dump_is_refused_before_any_restore(tmp_path):
     manifest = backup(fake, "pg", tmp_path)
     (tmp_path / manifest["dump"]).write_bytes(b"other")
     with pytest.raises(BackupError, match="digest"):
-        verify(fake, "pg", tmp_path / manifest["dump"].replace(".dump", ".json"))
+        verify(fake, "pg", tmp_path / f"search-{manifest['created']}.json")
     assert "createdb" not in fake.calls
 
 
@@ -127,7 +128,7 @@ def _stamp_time(stamp):
 
 def _backup(directory, stamp, *, verified=False):
     (directory / f"search-{stamp}.dump").write_bytes(b"PGDMP-fixture")
-    value = {"dump": f"search-{stamp}.dump", "sha256": "0" * 64, "counts": COUNTS}
+    value = {"dump": f"search-{stamp}.dump", "sha256": hashlib.sha256(b"PGDMP-fixture").hexdigest(), "counts": COUNTS}
     if verified:
         value["verified"] = {"at": stamp, "restore_counts_match": True}
     (directory / f"search-{stamp}.json").write_text(json.dumps(value))
@@ -290,3 +291,130 @@ def test_failed_dump_does_not_block_retention_or_retry(tmp_path, monkeypatch):
         backup(disk_full, "pg", tmp_path)
     assert prune(tmp_path, now=NOW)["newest_verified"] == "search-" + STAMPS[0]
     assert backup(fake, "pg", tmp_path)["counts"] == COUNTS
+
+
+def test_killed_dump_writer_does_not_block_completed_backups(tmp_path):
+    import os
+    from pathlib import Path
+    import signal
+    import sys
+
+    child = """
+import os, signal, sys
+from pathlib import Path
+from aikey import search_backup
+search_backup.counts = lambda *args: {}
+def interrupted(*args, stdout, **kwargs):
+    stdout.write(b'partial')
+    stdout.flush()
+    os.kill(os.getpid(), signal.SIGKILL)
+search_backup.backup(interrupted, 'pg', Path(sys.argv[1]))
+"""
+    _backup(tmp_path, STAMPS[0], verified=True)
+    env = {**os.environ, "PYTHONPATH": str(Path(search_backup.__file__).resolve().parents[1])}
+    result = subprocess.run([sys.executable, "-c", child, str(tmp_path)], env=env, timeout=10)
+    assert result.returncode == -signal.SIGKILL
+    assert prune(tmp_path, apply=True, now=NOW)["newest_verified"] == "search-" + STAMPS[0]
+    assert backup(FakeContainer(), "pg", tmp_path)["counts"] == COUNTS
+
+
+@pytest.mark.parametrize("phase", ["before_commit", "after_commit"])
+def test_sigkill_at_manifest_link_is_none_or_a_complete_pair(tmp_path, monkeypatch, phase):
+    import os
+    from pathlib import Path
+    import signal
+    import sys
+
+    child = """
+import os, signal, sys
+from pathlib import Path
+from aikey import search_backup as mod
+from test_search_backup import FakeContainer
+out, stamp, phase = sys.argv[1:]
+mod.time.strftime = lambda fmt: stamp
+link = os.link
+def interrupted(src, dst):
+    if phase == 'after_commit':
+        link(src, dst)
+    os.kill(os.getpid(), signal.SIGKILL)
+mod.os.link = interrupted
+mod.backup(FakeContainer(), 'pg', Path(out))
+"""
+    prior, current = STAMPS[0], STAMPS[-1]
+    _backup(tmp_path, prior, verified=True)
+    prior_bytes = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, [
+        Path(search_backup.__file__).resolve().parents[1], Path(__file__).parent.resolve()]))}
+    result = subprocess.run([sys.executable, "-c", child, str(tmp_path), current, phase],
+                            env=env, timeout=10)
+    assert result.returncode == -signal.SIGKILL
+    after = phase == "after_commit"
+    manifest = tmp_path / f"search-{current}.json"
+    assert manifest.exists() == after
+    assert not manifest.with_suffix(".dump").exists()
+    assert prune(tmp_path, apply=True, now=NOW)["kept"] == 1 + after
+    assert all(p.read_bytes() == raw for p, raw in prior_bytes.items())
+    fake = FakeContainer()
+    assert verify(fake, "pg", tmp_path / f"search-{prior}.json")["verified"]
+    monkeypatch.setattr(search_backup.time, "strftime", lambda fmt: current)
+    if after:
+        before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+        with pytest.raises(FileExistsError):
+            backup(fake, "pg", tmp_path)
+        assert before == {p: p.read_bytes() for p in tmp_path.iterdir()}
+    else:
+        backup(fake, "pg", tmp_path)  # even the same timestamp can retry
+    assert verify(fake, "pg", manifest)["verified"]
+
+
+def test_prune_v2_only_unlinks_referenced_expired_payload(tmp_path, monkeypatch):
+    stamps = iter(STAMPS)
+    monkeypatch.setattr(search_backup.time, "strftime", lambda fmt: next(stamps))
+    first = backup(FakeContainer(), "pg", tmp_path)
+    second = backup(FakeContainer(), "pg", tmp_path)
+    unrelated = tmp_path / (".index-v2-" + STAMPS[0] + "-" + "0" * 32 + ".dump")
+    unrelated.write_bytes(b"interrupted")
+    assert prune(tmp_path, keep=1, max_age_days=1, now=NOW, apply=True)["expired"] == ["search-" + STAMPS[0]]
+    assert not (tmp_path / first["dump"]).exists()
+    assert unrelated.exists() and (tmp_path / second["dump"]).is_file()
+
+
+def test_v2_manifest_never_claims_an_unrelated_legacy_dump(tmp_path, monkeypatch):
+    stamp = STAMPS[0]
+    monkeypatch.setattr(search_backup.time, "strftime", lambda fmt: stamp)
+    backup(FakeContainer(), "pg", tmp_path)
+    (tmp_path / f"search-{stamp}.dump").write_bytes(b"unknown legacy orphan")
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(BackupError, match="legacy dump"):
+        prune(tmp_path, apply=True, now=NOW)
+    with pytest.raises(BackupError, match="legacy dump"):
+        backup(FakeContainer(), "pg", tmp_path)
+    assert before == {p: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_index_readiness_accepts_only_the_verified_same_stamp_v2_payload(tmp_path):
+    from aikey.index_rebuild import _latest_backup
+
+    manifest = backup(FakeContainer(), "pg", tmp_path)
+    path = tmp_path / f"search-{manifest['created']}.json"
+    verify(FakeContainer(), "pg", path)
+    assert _latest_backup(tmp_path, 2, NOW)["verified"]
+    value = json.loads(path.read_text())
+    value["dump"] = value["dump"].replace(manifest["created"], STAMPS[0])
+    path.write_text(json.dumps(value))
+    assert not _latest_backup(tmp_path, 2, NOW)["verified"]
+
+
+def test_directory_sync_error_after_publication_never_removes_referenced_bytes(tmp_path, monkeypatch):
+    sync = search_backup._sync_directory
+
+    def fail_after_link(directory):
+        if any(directory.glob("search-*.json")):
+            raise OSError("directory sync failed")
+        sync(directory)
+
+    monkeypatch.setattr(search_backup, "_sync_directory", fail_after_link)
+    with pytest.raises(OSError, match="directory sync failed"):
+        backup(FakeContainer(), "pg", tmp_path)
+    monkeypatch.setattr(search_backup, "_sync_directory", sync)
+    assert verify(FakeContainer(), "pg", next(tmp_path.glob("search-*.json")))["verified"]

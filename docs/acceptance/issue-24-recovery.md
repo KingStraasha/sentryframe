@@ -30,3 +30,26 @@ Daily log: date/time and offset | host/revision | uptime/restarts | identity/set
 
 ## What this does not prove
 A mock ledger cannot establish external billing outcomes. A sample cannot exclude every loss.
+
+## Search backup publication and recovery
+
+Discover restore points by `search-<stamp>.json`. Its `dump` field names the
+sibling file to copy or restore. Legacy backups use `search-<stamp>.dump`;
+new backups use a private `.index-v2-<stamp>-<32 hex digits>.dump`. Include
+hidden files when copying backups. Updated verify, readiness, maintenance
+and prune readers accept both layouts; older tools that infer the dump name
+from the manifest or glob only visible files are not compatible with v2.
+Do not mix old and new **writers** in one directory.
+
+The writer syncs the completed payload, staged manifest and directory before
+publishing the manifest with one non-replacing hard link, then syncs the
+directory again. Before the link there is no new restore point; after it
+both files are complete. This requires local filesystem hard-link and
+directory fsync support. Process-kill tests do not qualify hardware power loss.
+
+An interrupted attempt may leave an unreferenced private payload or
+`.incomplete-index-*` staging file. Retention does not guess whether it is
+abandoned. With writers, restores and retention stopped, inventory every
+manifest's exact dump reference before removing confirmed abandoned files;
+never bulk-delete dotfiles. Unknown orphan legacy files still stop pruning
+for manual review. No existing backup needs conversion.
