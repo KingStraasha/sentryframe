@@ -8,6 +8,8 @@ import math
 import shutil
 import ssl
 
+from urllib.parse import parse_qsl
+
 from aiohttp import web
 import pytest
 import pytest_asyncio
@@ -39,6 +41,7 @@ class LocalServices:
         self.release = asyncio.Event()
         self.release.set()
         self.video = b"unsupported UBV fixture"
+        self.video_responder = None
 
     async def image(self, request):
         self.media_requests.append(dict(request.headers))
@@ -49,6 +52,8 @@ class LocalServices:
     async def video_handler(self, request):
         self.media_requests.append(dict(request.headers))
         self.video_queries.append(request.query_string)
+        if self.video_responder is not None:
+            return await self.video_responder(request)
         return web.Response(body=self.video, content_type="video/mp4", headers={"x-start-timestamp": "1000"})
 
     async def model(self, request):
@@ -556,3 +561,276 @@ async def test_worker_mtls_and_pin_checked_before_controller_headers(services, t
     finally:
         await good.stop()
         await runner.cleanup()
+
+
+def _recognize_command(start=1000, end=63000, moments=(1000, 10000, 50000),
+                       event="event-fixture", fmt="mp4"):
+    query = (f"camera=camera-fixture&event={event}&channel=0&start={start}&end={end}"
+             f"&type=rotating&mute=true&format={fmt}&createEvent=false")
+    return {
+        "command": "recognizeKeyFrames",
+        "payload": {
+            "reqUrl": f"/internal/aiprocessors/video/export?{query}",
+            "resUrl": "/internal/aiprocessors/recognize-anything",
+            "ramType": "video",
+            "camera": "camera-fixture",
+            "event": event,
+            "channel": 0,
+            "start": start,
+            "end": end,
+            "type": "rotating",
+            "mute": True,
+            "format": fmt,
+            "createEvent": False,
+            "keyMoments": list(moments),
+            "postVLM": True,
+        },
+    }
+
+
+def _recognize_config(services, ffmpeg, *, max_video_bytes=100 * 1024 * 1024):
+    config = configuration(services)
+    config["worker"]["ffmpeg_path"] = ffmpeg
+    config["worker"]["request_mp4_exports"] = True
+    config["worker"]["max_video_bytes"] = max_video_bytes
+    config["worker"]["test_scope"] = {
+        "permit_id": "permit-adaptive-window",
+        "camera_id": "camera-fixture",
+        "kind": "recognizeKeyFrames",
+    }
+    return config
+
+
+async def _synthetic_mp4(ffmpeg, path, duration_s=12):
+    process = await asyncio.create_subprocess_exec(
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+        "-i", f"color=c=blue:s=32x32:r=1:d={duration_s}", "-c:v", "mpeg4", "-y", str(path))
+    assert await process.wait() == 0
+    return path.read_bytes()
+
+
+def _query_without_interval(query_string):
+    return [(k, v) for k, v in parse_qsl(query_string, keep_blank_values=True)
+            if k not in ("start", "end")]
+
+
+def _query_interval(query_string):
+    values = dict(parse_qsl(query_string, keep_blank_values=True))
+    return int(values["start"]), int(values["end"])
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_narrows_over_cap_video_and_completes(services, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("Real ffmpeg executable unavailable")
+    video = await _synthetic_mp4(ffmpeg, tmp_path / "narrowed.mp4", duration_s=32)
+    cap = len(video) + 1024
+    oversized = b"\x00" * (cap + 512)
+
+    async def responder(request):
+        start, end = int(request.query["start"]), int(request.query["end"])
+        body = oversized if end - start > 35000 else video
+        return web.Response(body=body, content_type="video/mp4",
+                            headers={"x-start-timestamp": str(start)})
+
+    services.video_responder = responder
+    processor = JobProcessor(_recognize_config(services, ffmpeg, max_video_bytes=cap), tmp_path)
+    try:
+        result = await processor.handle(
+            _recognize_command(start=1000, end=63000, moments=(1000, 10000)))
+        assert result["callback"] == "http_accepted"
+        assert len(services.video_queries) == 2
+        first_q, second_q = services.video_queries
+        assert _query_without_interval(first_q) == _query_without_interval(second_q)
+        orig_start, orig_end = _query_interval(first_q)
+        new_start, new_end = _query_interval(second_q)
+        assert orig_start <= new_start < new_end <= orig_end
+        assert (new_start, new_end) != (orig_start, orig_end)
+        assert (new_start, new_end) == (1000, 32000)
+        assert processor.status()["media_window"] == {
+            "narrowed": 1, "exhausted": 0, "skipped_moments": 0}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_exhaustion_is_bounded_and_preserves_error(
+        services, tmp_path, forbidden_video_decoder):
+    cap = 512
+    oversized = b"\x00" * (cap + 256)
+
+    async def responder(request):
+        return web.Response(body=oversized, content_type="video/mp4",
+                            headers={"x-start-timestamp": request.query["start"]})
+
+    services.video_responder = responder
+    processor = JobProcessor(
+        _recognize_config(services, forbidden_video_decoder, max_video_bytes=cap), tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="^HTTP response exceeds configured byte limit$"):
+            await processor.handle(
+                _recognize_command(start=1000, end=63000, moments=(1000, 10000, 50000)))
+        assert len(services.video_queries) == 4  # 1 original + 3 narrowed attempts
+        intervals = [_query_interval(q) for q in services.video_queries]
+        orig_start, orig_end = intervals[0]
+        base_other = _query_without_interval(services.video_queries[0])
+        prev_span = orig_end - orig_start
+        for query, (start, end) in zip(services.video_queries[1:], intervals[1:]):
+            assert _query_without_interval(query) == base_other
+            assert orig_start <= start < end <= orig_end
+            span = end - start
+            assert 5000 <= span < prev_span
+            prev_span = span
+        assert services.requests == services.callbacks == []
+        assert processor.status()["media_window"] == {
+            "narrowed": 0, "exhausted": 1, "skipped_moments": 0}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_does_not_narrow_non_video_kinds(services, tmp_path):
+    services.media = PNG + b"x" * 1000
+    config = configuration(services)
+    config["worker"]["max_media_bytes"] = 100
+    processor = JobProcessor(config, tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="^HTTP response exceeds configured byte limit$"):
+            await processor.handle(command())
+        assert len(services.media_requests) == 1
+
+        # Audio kind over cap must also fail without narrowing even on an mp4 export URL.
+        services.video = b"\x00" * 500
+        audio_url = (services.origin
+                     + "/internal/aiprocessors/video/export?camera=c&start=1000&end=63000&format=mp4")
+        await processor.start()
+        with pytest.raises(WorkerError, match="^HTTP response exceeds configured byte limit$"):
+            await processor._fetch_adaptive(audio_url, "audio", anchors=[1000, 10000])
+        assert len(services.video_queries) == 1
+        assert processor.status()["media_window"] == {
+            "narrowed": 0, "exhausted": 0, "skipped_moments": 0}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_success_path_makes_single_request(services, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("Real ffmpeg executable unavailable")
+    video = await _synthetic_mp4(ffmpeg, tmp_path / "fits.mp4", duration_s=12)
+
+    async def responder(request):
+        return web.Response(body=video, content_type="video/mp4",
+                            headers={"x-start-timestamp": request.query["start"]})
+
+    services.video_responder = responder
+    processor = JobProcessor(_recognize_config(services, ffmpeg), tmp_path)
+    try:
+        result = await processor.handle(
+            _recognize_command(start=1000, end=11000, moments=(1000, 5000)))
+        assert result["callback"] == "http_accepted"
+        assert len(services.video_queries) == 1
+        assert len(services.media_requests) == 1
+        assert processor.status()["media_window"] == {
+            "narrowed": 0, "exhausted": 0, "skipped_moments": 0}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_without_anchors_does_not_narrow(
+        services, tmp_path, forbidden_video_decoder):
+    config = configuration(services)
+    config["worker"]["ffmpeg_path"] = forbidden_video_decoder
+    config["worker"]["max_video_bytes"] = 100
+    services.video = b"\x00" * 500
+    request = command()
+    request["payload"].pop("images")
+    request["payload"]["videos"] = [
+        {"reqUrl": "/internal/aiprocessors/video/export?camera=c&start=1000&end=63000&format=mp4"}]
+    processor = JobProcessor(config, tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="^HTTP response exceeds configured byte limit$"):
+            await processor.handle(request)
+        assert len(services.video_queries) == 1
+        assert processor.status()["media_window"] == {
+            "narrowed": 0, "exhausted": 0, "skipped_moments": 0}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_skips_out_of_span_moments_and_counts_them(
+        services, tmp_path, monkeypatch):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("Real ffmpeg executable unavailable")
+    video = await _synthetic_mp4(ffmpeg, tmp_path / "skip.mp4", duration_s=32)
+    cap = len(video) + 1024
+    oversized = b"\x00" * (cap + 512)
+
+    async def responder(request):
+        start, end = int(request.query["start"]), int(request.query["end"])
+        body = oversized if end - start > 35000 else video
+        return web.Response(body=body, content_type="video/mp4",
+                            headers={"x-start-timestamp": str(start)})
+
+    services.video_responder = responder
+    processor = JobProcessor(_recognize_config(services, ffmpeg, max_video_bytes=cap), tmp_path)
+    decoded_timestamps = []
+    original_video_frame = processor._video_frame
+
+    async def spy_video_frame(data, headers, url, job, *, timestamp=None):
+        decoded_timestamps.append(timestamp)
+        return await original_video_frame(data, headers, url, job, timestamp=timestamp)
+
+    monkeypatch.setattr(processor, "_video_frame", spy_video_frame)
+    try:
+        result = await processor.handle(
+            _recognize_command(start=1000, end=63000, moments=(1000, 10000, 50000, 60000)))
+        assert result["callback"] == "http_accepted"
+        assert len(services.video_queries) == 2
+        new_start, new_end = _query_interval(services.video_queries[1])
+        assert (new_start, new_end) == (1000, 32000)
+        assert decoded_timestamps == [1000, 10000]
+        assert all(new_start <= ts <= new_end for ts in decoded_timestamps)
+        content = services.requests[0]["messages"][0]["content"]
+        image_parts = [part for part in content if part.get("type") == "image_url"]
+        assert len(image_parts) == 2
+        assert processor.status()["media_window"] == {
+            "narrowed": 1, "exhausted": 0, "skipped_moments": 2}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_raises_when_zero_moments_survive(
+        services, tmp_path, forbidden_video_decoder):
+    cap = 512
+    oversized = b"\x00" * (cap + 256)
+    small_mp4_stub = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64
+
+    async def responder(request):
+        start, end = int(request.query["start"]), int(request.query["end"])
+        if end - start > 35000:
+            return web.Response(body=oversized, content_type="video/mp4",
+                                headers={"x-start-timestamp": str(start)})
+        # Controller export snapped its first keyframe past the only in-window moment.
+        return web.Response(body=small_mp4_stub, content_type="video/mp4",
+                            headers={"x-start-timestamp": "15000"})
+
+    services.video_responder = responder
+    processor = JobProcessor(
+        _recognize_config(services, forbidden_video_decoder, max_video_bytes=cap), tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="No key moments remain"):
+            await processor.handle(
+                _recognize_command(start=1000, end=63000, moments=(1000, 50000)))
+        assert len(services.video_queries) == 2
+        assert services.requests == services.callbacks == []
+        assert processor.status()["media_window"] == {
+            "narrowed": 1, "exhausted": 0, "skipped_moments": 2}
+    finally:
+        await processor.stop()
