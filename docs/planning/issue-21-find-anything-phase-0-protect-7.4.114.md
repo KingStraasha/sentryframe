@@ -92,12 +92,19 @@ seeing a result to manufacture separation.
 ## Image-control rule
 
 The positive image control runs through the Protect UI `IMAGE_SEARCH` path from
-the controlled event's detection thumbnail, **using the upload dialog's crop
-step to crop to the detected object**. Measured against the index, the console's
-uncropped object thumbnail reaches only `0.59–0.68` cosine on loosely framed
-cameras while a crop close to the detection box reaches `0.74–0.89`, so an
-uncropped submission is not an admissible image-positive row; if one is made, it
-is recorded as an inconclusive variant, not a failure of the product.
+the controlled event's detection thumbnail. What the console exposes is a
+property of the build, not a choice: on `7.4.114` each event yields exactly one
+fixed 360×360 scene thumbnail (`width`/`height` overrides are ignored) and the
+by-image upload path accepts no region or crop parameter, so the submitted image
+is the whole scene and cannot be cropped to the detection box. The row is
+submitted uncropped and judged on the rows it returns.
+
+Cropping to the detected object is **preferred where the build offers a crop or
+region control**, and the input actually used is recorded with the row. The
+admissibility rule is scoped accordingly: on a build with no crop control there
+is no cropped variant to compare against, so an uncropped row is a test of this
+matrix as written, and a zero or low-rank result is recorded as observed — not
+reclassified as an inconclusive variant.
 
 The synthetic negative image runs through the same path, scope and threshold and
 must return zero results with no encoding failure. Neither row exports the
@@ -115,9 +122,10 @@ contract:
    deployed revision recorded in the private worksheet.
 3. Zero the direct-request counters before the matrix: the Key is restarted
    after any calibration upload, and the restart is recorded.
-4. Complete any image-crop calibration **before** the matrix; calibration rows
-   are not acceptance rows and do not count toward the per-camera budget once
-   the counters are reset.
+4. Complete any image calibration **before** the matrix. Calibration is not an
+   acceptance row and grants no extra upload: there is no separate calibration
+   budget, so a calibration upload is one of that camera's two, and a camera that
+   spends an upload on calibration cannot also run the `I1`/`I2` pair.
 5. Record the wrong-camera concept check from the label inventory in the private
    worksheet.
 
@@ -129,7 +137,7 @@ contract:
 | Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
 | Wrong camera | Positive text, concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **in which a crop meeting the threshold exists on a third camera** (scope-isolation, recorded as such) | Zero results at `30` |
 | Disjoint date | Positive text, non-overlapping half-open range on the target camera, predeclared after verifying the range holds no eligible matches | Zero results at `30` |
-| Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail, cropped to the object | Same object is rank one at `70` and navigates to the original event |
+| Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail as the build exposes it — uncropped where no crop control exists, cropped where one does | Same object is rank one at `70` and navigates to the original event |
 | Synthetic image negative | Correct camera/date, UI `IMAGE_SEARCH` | Zero results at `70`, no encoding failure |
 | Reload/restart | Repeat the positive text readback after an approved normal reload/restart | Same locked profile identity and top-five result |
 
