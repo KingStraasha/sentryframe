@@ -1082,8 +1082,8 @@ class CandidateService:
         detector = self._pool_motion.get(camera_mac)
         if detector is not None and self._pool_event_enabled():
             try:
-                edges = await asyncio.to_thread(
-                    detector.observe, frame, now=time.monotonic())
+                now = time.monotonic() if captured_monotonic_ms is None else captured_monotonic_ms / 1000
+                edges = await asyncio.to_thread(detector.observe, frame, now=now)
             except MotionSettingsError:
                 edges = ()
             else:

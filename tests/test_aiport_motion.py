@@ -21,10 +21,10 @@ def settings(*, enable=True, zones=None, start=1000, stop=2000):
                 "1": {"coord": LEFT_HALF, "level": 50, "triggerLight": True}}}
 
 
-def frame(box=None):
+def frame(box=None, *, brightness=230):
     image = Image.new("RGB", (320, 180), (40, 40, 40))
     if box is not None:
-        ImageDraw.Draw(image).rectangle(box, fill=(230, 230, 230))
+        ImageDraw.Draw(image).rectangle(box, fill=(brightness,) * 3)
     data = BytesIO()
     image.save(data, format="JPEG", quality=85)
     return data.getvalue()
@@ -131,3 +131,48 @@ def test_short_gaps_keep_one_event_and_small_distant_motion_starts():
         assert now < 40
     assert edges[-1].edge == "stop"
     assert sum(detector.snapshot()["change_bands"].values()) == detector.frames - 1
+
+
+def test_missing_frames_do_not_satisfy_motion_start_linger():
+    detector = MotionDetector(parse_motion_settings(settings(), camera_mac=CAMERA))
+    detector.observe(STILL, now=0)
+    assert detector.observe(IN_ZONE, now=0.5) == ()
+    # No observations during a decoder outage.
+    assert detector.observe(IN_ZONE, now=30.5) == ()
+    assert detector.observe(IN_ZONE, now=31.0) == ()
+    edge, = detector.observe(IN_ZONE, now=31.5)
+    assert edge.edge == "start"
+
+
+def test_resumed_motion_drops_old_zone_and_tolerates_one_fps_jitter():
+    right = [500, 0, 1000, 0, 1000, 1000, 500, 1000]
+    detector = MotionDetector(parse_motion_settings(settings(zones={
+        "1": {"coord": LEFT_HALF, "level": 50}, "2": {"coord": right, "level": 50},
+    }), camera_mac=CAMERA))
+    detector.observe(STILL, now=0)
+    detector.observe(frame((40, 40, 110, 160), brightness=80), now=1)
+    assert detector.last_peak_permille > 0
+    assert detector.observe(OUT_OF_ZONE, now=31) == ()
+    start, = detector.observe(OUT_OF_ZONE, now=32.1)
+    assert start.edge == "start" and set(start.levels) == {"2"}
+    assert detector.observe(OUT_OF_ZONE, now=65) == ()
+    stop, = detector.observe(OUT_OF_ZONE, now=333)
+    assert stop.edge == "stop"
+
+
+@pytest.mark.asyncio
+async def test_pool_motion_uses_receive_time_not_callback_time():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+    from aikey.aiport_candidate import CandidateService
+    detector = MotionDetector(parse_motion_settings(settings(), camera_mac=CAMERA))
+    service = SimpleNamespace(_held_followup=SimpleNamespace(tracking=lambda _: False),
+                              _pool_motion={CAMERA: detector}, _pool_event_enabled=lambda: True,
+                              _pool_motion_timeline={}, _publish_motion_edges=AsyncMock(),
+                              _camera_engine=None, _inference=None)
+    spy = Mock(wraps=detector.observe)
+    detector.observe = spy
+    for stamp, image in [(0, STILL), (500, IN_ZONE), (30500, IN_ZONE), (31500, IN_ZONE)]:
+        await CandidateService._observe_pool_frame(service, CAMERA, image, captured_monotonic_ms=stamp)
+    assert [c.kwargs["now"] for c in spy.call_args_list] == [0, 0.5, 30.5, 31.5]
+    assert [len(c.args[1]) for c in service._publish_motion_edges.call_args_list] == [0, 0, 0, 1]
