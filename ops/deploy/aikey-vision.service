@@ -1,0 +1,33 @@
+[Unit]
+Description=aikey local vision server (RAM++ tags + multilingual-e5-small)
+Documentation=file:/srv/aikey/src/docs/model-roles.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aikey
+Group=aikey
+WorkingDirectory=/srv/aikey/vision
+Environment=PYTHONPATH=/srv/aikey/src/src
+Environment=OPENVINO_TELEMETRY_DISABLED=1
+ExecStart=/srv/aikey/vision/venv/bin/python -m aikey.vision_server \
+  --tags /srv/aikey/vision/models/tags \
+  --embeddings /srv/aikey/vision/models/text \
+  --device CPU \
+  --embeddings-device CPU \
+  --cache-dir /srv/aikey/vision/cache \
+  --host 127.0.0.1 --port 8081
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=/srv/aikey/vision/cache
+CapabilityBoundingSet=
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target
