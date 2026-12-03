@@ -6,8 +6,10 @@ retroactive reindex, controller change or camera/media export. Run it only on
 an authorized installation with a recovery path. Source and loopback tests do
 not satisfy this procedure.
 
-Use it only with the frozen
-[Phase-0 acceptance contract](../planning/issue-21-find-anything-phase-0.md).
+Use it only with the frozen Phase-0 acceptance contract for the Protect version under
+test: [7.3.74](../planning/issue-21-find-anything-phase-0.md) or
+[7.4.114](../planning/issue-21-find-anything-phase-0-protect-7.4.114.md), as selected
+by the version-scoped thresholds below.
 
 ## Version-scoped thresholds
 

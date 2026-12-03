@@ -4,7 +4,7 @@
 Phase-4 acceptance evidence.**
 
 This record preserves the sanitized score measurements used to freeze the
-[7.4.114 Phase-0 contract](issue-21-find-anything-phase-0-protect-7.4.114.md).
+[7.4.114 Phase-0 contract](../planning/issue-21-find-anything-phase-0-protect-7.4.114.md).
 Private material (controller address, credentials, pins, camera/event/object IDs,
 raw queries, timestamps precise enough to locate an event, thumbnails, response
 payloads, embeddings) remains outside the repository.
