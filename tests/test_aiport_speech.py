@@ -283,7 +283,7 @@ async def test_the_audio_decoder_feeds_pcm_and_backs_off_when_there_is_no_audio(
         received.append(len(chunk))
 
     spec = StreamSpec(CAMERA, "192.168.10.1", "alias", 1280, 720, 15.0, 2)
-    flowing = fake_decoder(tmp_path, "head -c 28800 /dev/zero; sleep 5")
+    flowing = fake_decoder(tmp_path, "head -c 28800 /dev/zero; exec sleep 5")
     ingress = AiPortIngress(camera_mac=CAMERA, source_ip="192.168.10.1",
                             ffmpeg_path=flowing, audio_observer=observer)
     try:
