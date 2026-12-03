@@ -596,3 +596,25 @@ async def test_replay_after_truncated_success_or_http_rejection(services, tmp_pa
             assert len(services.callbacks) == 1
     finally:
         await worker.stop()
+
+
+@pytest.mark.asyncio
+async def test_job_deadline_with_inflight_post_does_not_authorize_replay(services, tmp_path):
+    services.release.clear()
+    request = {**command(), "timeoutMs": 500}
+    cfg = configuration(services)
+    worker = JobProcessor(cfg, tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="timed out"):
+            await worker.handle(request)
+        assert services.entered.is_set() and len(services.requests) == 1
+    finally:
+        services.release.set()
+        await worker.stop()
+    restarted = JobProcessor(cfg, tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="uncertain"):
+            await restarted.handle(request)
+        assert len(services.requests) == 1 and not services.callbacks
+    finally:
+        await restarted.stop()

@@ -2192,7 +2192,9 @@ class JobProcessor:
                 self.retroactive["failed"] += 1
             callback_states = {"callback_sending", "callback_uncertain"}
             current = self._history.get(job.job_id, {})
-            uncertain = isinstance(exc, _IncompleteVisionResponse)
+            uncertain = isinstance(exc, _IncompleteVisionResponse) or (
+                isinstance(exc, TimeoutError) and
+                getattr(exc.__cause__, "_aikey_pending_provider_result", False) is True)
             if (not uncertain and current.get("state") not in callback_states
                     and job.operation == "on_demand" and self.callback_mode == "enabled"
                     and job.deadline > time.monotonic()):
@@ -2366,6 +2368,11 @@ class JobProcessor:
                         raw = await self._read_response(response, 1024 * 1024)
                     except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError) as exc:
                         raise _IncompleteVisionResponse("Inference response interrupted; outcome uncertain") from exc
+        except asyncio.CancelledError as exc:
+            # asyncio.timeout retains this cancellation as its explicit cause.
+            # Gate waits are outside this block; only an in-flight POST is uncertain.
+            exc._aikey_pending_provider_result = True
+            raise
         except aiohttp.ServerDisconnectedError as exc:
             # The server may have received the entire POST before sending headers.
             raise _IncompleteVisionResponse("Inference response interrupted; outcome uncertain") from exc
