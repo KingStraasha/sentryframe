@@ -75,10 +75,11 @@ ranks and their scores. The per-row image-query counter was not captured for the
 rows (see "Counter readings and what they can support"), so no image row is
 counter-verified and the tally below does not imply otherwise.
 
-18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) pass, and
-all three restart readbacks (R1) reproduce their pre-restart row. `rank` is the
-order Protect returned the controlled event in, which in hybrid mode is **not**
-similarity order; `sim` is the maximum similarity among the returned rows.
+18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) pass on
+their returned results, and all three restart readbacks (R1) reproduce their
+pre-restart row. `rank` is the order Protect returned the controlled event in,
+which in hybrid mode is **not** similarity order; `sim` is the maximum
+similarity among the returned rows.
 
 **Failure categories preserved from the run (neither hidden nor reclassified):**
 
