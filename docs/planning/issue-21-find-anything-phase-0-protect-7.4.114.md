@@ -51,6 +51,22 @@ contract therefore claims nothing about other versions.
 | Provider boundary | Text, object crops and image-search bytes use only the configured local CLIP service (`local-clip-onnx`); no provider fallback |
 | Declared out of scope | `ramDescription` captions; inactive `multilingual-e5-small` (`:8081`) session search; model-quality claims beyond the observed rows |
 
+## Witness rule
+
+A zero result is evidence only to the extent that a search ignoring the tested
+filter would have returned something. Every absence-based row — absent text,
+wrong camera, disjoint date — is therefore admissible only if it has a
+**witness**: a crop that the positive query scores at or above the frozen
+threshold, positioned where a filter-ignoring search would have returned it.
+
+The witness is verified twice: at predeclaration, from the label inventory
+(`ramDetectionLabels` / `ramDetections`); and again immediately before the row is
+submitted, because the index changes under the run — controller row cleanup
+deletes indexed rows, and the positive row's own crop can age out between rows.
+A row whose witness is missing or no longer indexed at submission time is
+recorded as **inconclusive**, never as passed. Each row records its witness set
+in the private worksheet.
+
 ## Control-design rule
 
 At `minSimilarity=30`, a class-level text query matches any crop of that class
@@ -64,16 +80,27 @@ from the wrong-camera target's indexed content **within the predeclared control
 window**. The absence is verified from the label inventory (`ramDetectionLabels`
 / `ramDetections`) at predeclaration time, before any row is submitted.
 
+Class absence is necessary but not sufficient. At `30` a crop of a *different*
+class can still score at or above the frozen threshold for the positive query,
+and a correctly scoped search would return it. The target camera must therefore
+also hold no crop that the positive query scores at or above the frozen
+threshold; where one exists, the row is recorded as inconclusive rather than
+failed.
+
 Where the physical layout makes a class-distinct control camera impossible — for
 example when only one camera can see a vehicle, or when every controllable class
 is already present on the other enrolled cameras — the control window may be
 predeclared so that the control camera holds rows of other classes but none of
-the positive class. That row is recorded as a **scope-isolation control**,
-proving that the query does not cross the **camera** boundary, not as a
-class-discrimination control; the phase-5 record states which kind each row was.
-It is not evidence about the time boundary, and window isolation is attributed
-only to the disjoint-date row, whose range is verified to hold no eligible match
-on the target camera before it is submitted.
+the positive class. That row is recorded as a **scope-isolation control**, not as
+a class-discrimination control, and its claim is limited to the boundaries a
+witness covers: it shows that the search did not return rows from the target
+camera when at least one other enrolled camera held a witness. It does **not**
+show that an off-scope camera holding no witness was excluded, because a search
+that wrongly included such a camera would also have returned zero; those
+boundaries are recorded as **untested**, not as passing. The phase-5 record
+states which kind each row was and which boundaries its witnesses covered.
+Neither is evidence about the time boundary: window isolation is attributed only
+to the disjoint-date row.
 
 An empty control window is **not** by itself evidence of isolation: a search that
 ignored the camera filter would also return zero if nothing anywhere matched. The
@@ -82,7 +109,9 @@ camera inside that same window is one the positive query scores at or above the
 frozen threshold — a crop that merely matches the concept but scores below it
 would not be returned by a filter-ignoring search either, so it cannot carry the
 control. Where no such eligible crop exists, the row is recorded as inconclusive
-rather than passed.
+rather than passed. That witness is re-verified immediately before submission
+under the witness rule: a window whose only eligible crop has aged out of the
+index by then is inconclusive, not passed.
 
 If neither a class-distinct control camera nor a class-free control window can be
 predeclared, the wrong-camera row is **not** run and that camera's acceptance is
@@ -135,16 +164,19 @@ contract:
 | --- | --- | --- |
 | Positive text | Correct camera and date | Predeclared object is in the top five at `30` |
 | Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
-| Wrong camera | Positive text, concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **in which a crop meeting the threshold exists on a third camera** (scope-isolation, recorded as such) | Zero results at `30` |
-| Disjoint date | Positive text, non-overlapping half-open range on the target camera, predeclared after verifying the range holds no eligible matches | Zero results at `30` |
+| Wrong camera | Positive text against a concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **holding a threshold-meeting witness, re-verified at submission** (scope-isolation; claim limited to witnessed boundaries; the target holds no crop scoring at or above `30` for the query) | Zero results at `30` |
+| Disjoint date | Positive text, non-overlapping half-open range on the target camera, predeclared after verifying the range holds no eligible matches, with a threshold-meeting witness outside the range still indexed at submission | Zero results at `30` |
 | Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail as the build exposes it — uncropped where no crop control exists, cropped where one does | Same object is rank one at `70` and navigates to the original event |
 | Synthetic image negative | Correct camera/date, UI `IMAGE_SEARCH` | Zero results at `70`, no encoding failure |
 | Reload/restart | Repeat the positive text readback after an approved normal reload/restart | Same locked profile identity and top-five result |
 
-Both absence-based rows are verified at predeclaration time, not inferred after a
-zero result: the control window is checked for a matching crop on another camera,
-and the disjoint range is checked for eligible matches on the target camera. A zero
-from an unverified range or window proves nothing and is not recorded as a pass.
+Every absence-based row is verified at predeclaration **and** again at
+submission, and is never inferred from a zero result: the control window is
+checked for a threshold-meeting witness on another camera, the wrong-camera
+target for any crop the query scores at or above the threshold, and the disjoint
+range for eligible matches on the target camera plus a witness outside it that is
+still indexed. A zero from a row whose witness is missing or stale proves nothing
+and is not recorded as a pass.
 
 The maximum planned direct activity is seven search submissions and two image
 uploads per camera, excluding only controller-initiated automatic requests,
@@ -174,6 +206,9 @@ which are still recorded.
    every pass, fail, error and inconclusive outcome, and states the opt-in
    version gate and the crop/threshold limitations above.
 4. Post-run corrections (2026-12-03) separate the native-search admission rule
-   from the continuous-caption override and restate control admissibility in
-   threshold terms. They correct the contract's description; they change no
-   observed result and no recorded outcome.
+   from the continuous-caption override, restate control admissibility in
+   threshold terms, describe the image control as the build actually exposes it,
+   and add the witness rule: every absence-based row needs a threshold-meeting
+   witness that is still indexed when the row is submitted. They correct the
+   contract's description; they change no observed result and no recorded
+   outcome.
