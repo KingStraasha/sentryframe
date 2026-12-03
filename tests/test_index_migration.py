@@ -42,7 +42,8 @@ def test_the_current_index_without_a_stage_is_a_no_op(tmp_path):
     assert plan["live"]["revision"] == OLD[:12] and plan["generations"] == [] and plan["no_op"]
     reasons = plan["apply"]["reasons"]
     assert reasons[:2] == list(_FIXED_BLOCKERS) and "No staged generation for a new encoder revision" in reasons
-    assert plan["rollback"]["ready"] is True                        # the verified backup restores it
+    assert plan["rollback"]["ready"] is True
+    assert "not a hybrid-search readiness check" in plan["rollback"]["note"]
     assert [s["status"] for s in plan["steps"]][:1] == ["done"]
 
 
@@ -102,6 +103,7 @@ def test_an_unverified_or_stale_backup_blocks_rollback_readiness(tmp_path):
     backup_manifest(tmp_path / "backups", 5, verified=False)
     plan = migration_plan(tmp_path, backups_dir=tmp_path / "backups", live_rows=5)
     assert plan["rollback"]["ready"] is False and "no recorded scratch-restore" in plan["rollback"]["reason"]
+    assert "No verified backup with matching counts" in plan["rollback"]["note"]
     backup_manifest(tmp_path / "backups", 4)
     plan = migration_plan(tmp_path, backups_dir=tmp_path / "backups", live_rows=5)
     assert "holds 4 rows; the live index holds 5" in plan["backup"]["reason"]
