@@ -65,9 +65,14 @@ half-open window.
 | T2 absent text | pass — 0 | pass — 0 | pass — 0 |
 | T3 wrong camera | pass — 0 | pass — 0 | pass — 0 |
 | T4 disjoint date | pass — 0 | pass — 0 | pass — 0 |
-| I1 positive image (70) | pass — n=2, rank 1, sim 89 | pass — n=1, rank 1, sim 77 | pass — n=2, rank 1, sim 87 |
-| I2 synthetic negative | pass — 0 | pass — 0 | pass — 0 |
+| I1 positive image (70) — result-based | pass — n=2, rank 1, sim 89 | pass — n=1, rank 1, sim 77 | pass — n=2, rank 1, sim 87 |
+| I2 synthetic negative — result-based | pass — 0 | pass — 0 | pass — 0 |
 | R1 after restart | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
+
+Image-row passes are **result-based**: they rest on the returned detections, their
+ranks and their scores. The per-row image-query counter was not captured for these
+rows (see "Counter readings and what they can support"), so no image row is
+counter-verified and the tally below does not imply otherwise.
 
 18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) pass, and
 all three restart readbacks (R1) reproduce their pre-restart row. `rank` is the
@@ -81,8 +86,9 @@ similarity order; `sim` is the maximum similarity among the returned rows.
    index rows. Recorded, investigated, addressed by the disclosed configuration
    change, and the affected event was re-staged rather than retried with a
    different query or threshold.
-2. Image positive on a small distant object — no result at the frozen threshold;
-   root cause measured at 0.5624 and documented below.
+2. Image positive on a small distant object — no result at the frozen threshold.
+   The returned score for that submission was 0.5624, recorded as an observation;
+   this record does not establish it as the cause.
 
 The wrong-camera control — which returned false hits for every camera under
 attribute prompting — is zero on all three cameras here.
@@ -107,8 +113,11 @@ already demonstrate. With the filter set to C2, the C2 crop returned exactly one
 result. Neither observation is a matrix row; every endpoint row passed an explicit
 camera list and no endpoint result escaped its scope.
 
-Activity accounting per camera: 5 direct text submissions and 2 image uploads —
-inside the 7 / 2 caps. No controller-initiated requests were observed. The Key's
+Activity accounting per camera in run 2: 5 direct text submissions and 2 image
+uploads — exactly at the 7 / 2 caps, with no remaining headroom. Across the whole day
+`C1` received a third image upload (the calibration thumbnail), which exceeded the
+two-per-camera cap; that upload is recorded as an over-cap deviation, not as an
+authorized row. No controller-initiated requests were observed. The Key's
 search counters were only ever read at restart boundaries during this run, so they
 cannot evidence per-row activity; the counters are per-process and reset on
 restart. Whether the Console embedded those uploads itself or the reading missed
@@ -134,7 +143,7 @@ Total console activity for the day, counted by kind rather than lumped together:
 | --- | --- | --- |
 | Matrix text submissions | 30 | 5 per camera, per run (2 runs) |
 | Matrix image uploads | 12 | 2 per camera, per run (2 runs) |
-| Calibration upload (retracted) | 1 | C1; measurement source for the 0.5624 figure, not a matrix row |
+| Calibration upload (retracted) | 1 | C1; measurement source for the 0.5624 figure, not a matrix row; a third upload on that camera, so over the two-upload cap |
 | Post-run UI uploads | 4 | one per camera for navigation, plus one issued while the previous camera's filter was still active |
 | Follow-up counter probe | 1 | issued after the run to settle the image-query counter question; see "Counter readings and what they can support" |
 | **Total image uploads** | **18** | 12 + 1 + 4 + 1 |
@@ -162,8 +171,9 @@ evidence per-row activity during the run.
 
 A follow-up probe on the same installation settled the counter behaviour directly:
 one by-image search moved `image_queries` from `3` to `4`, returned 2 results with a
-top similarity of 89, and recorded no image failure. The counter does increment per
-search.
+top similarity of 89, and recorded no image failure. Across that one observed search
+the counter increased by one; a per-search increment for every path and every row is
+not established by a single probe.
 
 What this record therefore does **not** claim is a per-row counter value. Success is
 verified from the returned detections, their ranks and their scores, which the
@@ -226,7 +236,9 @@ a native-resolution crop would change the outcome was not tested.
   is a post-run verification and is not counted as a matrix row.
 - A pre-run calibration upload of a 360 px scene thumbnail was retracted as a
   method error; it is the measurement source for the 0.5624 figure and is not
-  counted as a matrix row.
+  counted as a matrix row. It was a third image upload on `C1` and therefore
+  exceeded the contract's two-upload cap: an overage that was not authorized,
+  disclosed here rather than covered by any later grant.
 
 ## Verdict
 

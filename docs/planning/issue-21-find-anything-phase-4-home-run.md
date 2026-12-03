@@ -110,13 +110,19 @@ These are properties of the tested console, not relaxations of the matrix:
   uncropped submission is an inconclusive variant, not a failure.
 - **Image search is `IMAGE_SEARCH`, not `detection-nls`.** The upload goes to the
   console's by-image path. Record the Key's image-query counter and any image
-  failure around each row. The counter does increment per search, but it resets on
-  restart, so only a reading taken across the row itself is meaningful.
+  failure around each row. A single probe showed the counter increasing by one
+  across a search, but it resets on restart, so only a reading taken across the row
+  itself is meaningful; a per-search increment was not established for every path.
 - **Console writes need `X-Csrf-Token`**, returned by the login response header;
   reuse one persisted session rather than logging in per row (login is
   rate-limited).
-- **Calibrate before the matrix**, then restart the Key so the counters start at
-  zero. Calibration uploads are not acceptance rows.
+- **There is no separate calibration budget.** The contract allows two image
+  uploads per camera, and a calibration upload is an image upload: spending one
+  leaves that camera a single matrix image row, so the `I1`/`I2` pair is only
+  available to a camera that spends neither upload on calibration. Plan calibration
+  elsewhere or not at all. Where a calibration upload was made in addition to the
+  pair, record it as an over-cap deviation — it is not authorized retrospectively,
+  and restarting the Key does not restore the upload budget.
 
 ## Decision and stop rules
 
