@@ -2,7 +2,7 @@
 
 Manual, offline acceptance instrument, not a result or CI job. Use a newly created, disposable systemd Linux VM **with no NIC, shared Docker socket, NAS mounts, other workloads, or automation starting containers**. Use its console. Require a private persisted root disk, systemd-enabled local rootful Docker Engine + Compose v2, nsenter (util-linux), psql 14+, python3, and both locally built project images under the tags in compose.yaml. Do not fetch missing dependencies. Record the source revision and expected image IDs independently. No production config, state, or credentials.
 
-Stage this checkout in the VM with a writable private copy of synthetic Key lab state under `./state` (owned by 10001, including config.json with /state paths, device.crt, device.key, database-password). Example input: the earlier private synthetic `key24-linux-oci.WvNDA6/wire/device` contents; never mount the original. The SQL test needs no live controller or model. The checked-in compose.yaml uses host networking: Key and the database share the guest network, not the hypervisor network. Do not run these commands on a development machine, shared VM or hosted CI worker.
+Stage this checkout in the VM with a writable private copy of synthetic Key lab state under `./state` (owned by 10001, including config.json with /state paths, device.crt, device.key, database-password). Example input: the earlier private synthetic `key24-linux-oci.WvNDA6/wire/device` contents; never mount the original. The SQL test needs no live controller or model. Use compose.key24trial.yaml, not compose.yaml: the Key owns an isolated loopback namespace and PostgreSQL joins it via service:emulator. This models namespace ownership, not the NAS external interface. There is no reverse startup dependency. Do not run these commands on a development machine, shared VM or hosted CI worker.
 
 Inside the VM as root, from the checkout, run this Bash block only after confirming isolation. It deliberately refuses pre-existing containers or volumes:
 
@@ -21,7 +21,7 @@ test -s state/database-password
 test -s state/device.crt
 test -s state/device.key
 printf 'key24trial\n' >/etc/key24-disposable-guest
-CONSOLE_IP=127.0.0.1 "${d[@]}" compose -f compose.yaml -p key24trial --profile search up --pull never --no-build -d
+CONSOLE_IP=127.0.0.1 "${d[@]}" compose -f compose.key24trial.yaml -p key24trial --profile search up --pull never --no-build -d
 python3 tools/key24_guest_restart.py before
 ```
 

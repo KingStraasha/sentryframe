@@ -32,7 +32,7 @@ def sample():
         labels = c["Config"]["Labels"]
         role = labels["com.docker.compose.service"]
         require(labels["com.docker.compose.project"] == "key24trial" and
-                c["HostConfig"]["NetworkMode"] == "host" and c["State"]["Running"] and
+                c["State"]["Running"] and
                 c["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped",
                 "wrong project, network, running state or restart policy")
         roles[role] = c
@@ -41,6 +41,13 @@ def sample():
     key = roles["emulator"]
     require(key["Config"]["Cmd"] == ["run", "--config", "/state/config.json"] and
             key["Config"]["Entrypoint"] == ["local-aikey"], "not Key runtime")
+    require(key["HostConfig"]["NetworkMode"] == "none" and
+            pg["HostConfig"]["NetworkMode"] == "container:" + key["Id"],
+            "wrong namespace owner")
+    key_ns = os.readlink(f"/proc/{key['State']['Pid']}/ns/net")
+    pg_ns = os.readlink(f"/proc/{pg['State']['Pid']}/ns/net")
+    require(key_ns == pg_ns and key_ns != os.readlink("/proc/1/ns/net"),
+            "services do not share a private network namespace")
     pid = str(key["State"]["Pid"])
     ns = ["nsenter", "--target", pid, "--net", "--"]
     netns = os.readlink(f"/proc/{pid}/ns/net")

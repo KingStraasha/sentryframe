@@ -7,13 +7,13 @@ from tools import key24_guest_restart as qa
 
 
 class Trial(unittest.TestCase):
-    def observation(self, tls="t", policy="unless-stopped"):
+    def observation(self, tls="t", policy="unless-stopped", pg_mode=None, split=False):
         ids = ["a"*64, "b"*64]
         rows = [dict(Id=i, Image="image/"+r,
                      Config={"Labels": {"com.docker.compose.service": r,
                                         "com.docker.compose.project": "key24trial"},
                              "Entrypoint": ["local-aikey"], "Cmd": ["run", "--config", "/state/config.json"]},
-                     HostConfig={"NetworkMode": "host", "RestartPolicy": {"Name": policy}},
+                     HostConfig={"NetworkMode": "none" if n == 99 else (pg_mode or "container:"+ids[0]), "RestartPolicy": {"Name": policy}},
                      State={"Pid": n, "Running": True, "StartedAt": "t1"})
                 for n, (i, r) in enumerate(zip(ids, ["emulator", "postgres"]), start=99)]
         sql = "1234|unifi-protect|unifi-protect|0.8.6"
@@ -40,7 +40,7 @@ class Trial(unittest.TestCase):
             self.assertEqual(argv[-4:], ["-c", qa.SQL, "-c", qa.TCP])
             return sql + "\n127.0.0.1|127.0.0.1|" + tls
 
-        with patch.object(qa, "run", run), patch.object(qa.os, "readlink", return_value="net:[7]"), \
+        with patch.object(qa, "run", run), patch.object(qa.os, "readlink", side_effect=lambda path: "net:[8]" if path == "/proc/1/ns/net" or (split and path == "/proc/100/ns/net") else "net:[7]"), \
                 patch.object(qa.Path, "resolve", return_value="/mock/device.crt"), \
                 patch.object(qa.Path, "read_text", return_value="fixture"):
             return qa.sample()
@@ -71,3 +71,11 @@ class Trial(unittest.TestCase):
     def test_rejects_wrong_policy(self):
         with self.assertRaisesRegex(ValueError, "policy"):
             self.observation(policy="always")
+
+    def test_rejects_host_network(self):
+        with self.assertRaisesRegex(ValueError, "owner"):
+            self.observation(pg_mode="host")
+
+    def test_rejects_different_runtime_namespaces(self):
+        with self.assertRaisesRegex(ValueError, "private network"):
+            self.observation(split=True)
