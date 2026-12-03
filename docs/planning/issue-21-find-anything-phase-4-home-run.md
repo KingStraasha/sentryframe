@@ -1,0 +1,159 @@
+# Issue #21 Phase-4 home-run guide
+
+Use this guide only when the installation owner is present, has authorized the
+run, and has an approved recovery path. It is a practical checklist for the
+bounded native acceptance run; the normative requirements are the frozen `7.4.114`
+acceptance contract in `docs/planning/issue-21-find-anything-phase-0-protect-7.4.114.md`,
+which replaces the `7.3.74` thresholds and adds its own control rules.
+
+Do not put controller addresses, credentials, certificate pins, browser
+exports, camera/event/object IDs, raw queries, thumbnails, uploads, response
+payloads, embeddings, or screenshots in Git. Keep the detailed working record
+private and only for the retention period authorized by the installation owner.
+
+## Before travelling to the installation
+
+1. Start from the committed revision that contains the Phase-0 through
+   Phase-3 changes. At the installation, record that commit ID in the private
+   record; do not test a modified or unknown worktree.
+2. Read the 7.4.114 contract in full. This guide does not relax it.
+3. Obtain explicit owner authorization for:
+   - normal Find Anything searches and the two permitted image uploads per
+     camera;
+   - the selected three enrolled cameras;
+   - a controlled object event per camera;
+   - the approved Key restart and recovery/rollback path; and
+   - retention of a private, sanitized-at-source working record.
+4. Prepare a private worksheet. Use aliases `C1`, `C2`, and `C3` only in
+   anything that might later be published. Prepare one harmless synthetic
+   negative image with no camera or personal content.
+
+## Private pre-run worksheet
+
+Before submitting a search, privately record the following for each camera:
+
+| Item | Record privately |
+| --- | --- |
+| Compatibility identity | Tested Protect version and its Phase-0 contract; source commit; `clip-basic-v1`; `clip-ViT-L-14`; 64-hex encoder revision; 768 dimensions; profile fingerprint |
+| Encoding identity | `clip-rgb-shortest224-bicubic-center224-meanstd-v1`; selected installed `text_policy` and tokenizer identifier |
+| Scope | Alias, selected enrolled camera, controller timezone/offset, controlled event/object reference, and bounded half-open date window |
+| Controls | Positive text query, known-absent text query, different enrolled wrong-camera scope, disjoint date scope, expected positive text rank (at most five), and expected image rank (one) |
+| Safety | Owner authorization, recovery contact/path, worker health, queue state, enrolment state, and direct-request/upload counters beginning at zero |
+
+Confirm that the active profile is compatible with the indexed generation.
+Lock the profile fingerprint, encoder revision, preprocessing, and
+tokenizer/text-policy identity. Do not change any of them through the run,
+reload, or restart.
+
+## Per-camera execution order
+
+Run the complete matrix once for `C1`, then independently for `C2` and `C3`.
+Do not retry a failed row with a different query, event, model, threshold, or
+scope. Record controller-initiated automatic requests separately.
+
+1. Create or identify the approved controlled event. Wait for its normal
+   worker/intake path; do not fabricate a crop, callback, or index entry.
+2. Record the intake/worker result for that exact event. A refusal, queue
+   failure, duplicate, or missing index result is an outcome, not a reason to
+   expand the run.
+3. At the correct camera and date scope, submit the predeclared positive text
+   query once at the frozen text threshold. Record the submitted scope and threshold,
+   returned-count bucket, positive-rank bucket, and whether each result remains
+   in scope.
+4. At that unchanged scope and threshold, submit the known-absent text query
+   once. Record every request and any automatic broadening.
+5. At the frozen text threshold, submit the positive text query once with the
+   predeclared different enrolled camera. Record the wrong-camera count bucket
+   and any broadening.
+6. At the frozen text threshold, submit the positive text query once with the
+   predeclared disjoint half-open date range on the target camera. Record the
+   disjoint-date count bucket and any broadening.
+7. Run image search from the controlled event's Protect thumbnail at
+   the frozen image threshold. Record the image-rank bucket, original-event-navigation
+   result, and the Key's image-query counter with any recorded image failure. Read
+   the counters immediately before and after the row: they reset on every Key
+   restart, so a reading taken after a restart evidences nothing. Do not export the
+   thumbnail.
+8. Submit the harmless synthetic negative image once at the same camera/date
+   scope and the frozen image threshold. Record its count bucket and any image
+   encoding failure or broadening. Clear the UI query afterwards; this is not
+   evidence that a controller-side temporary upload was deleted.
+9. Reload the relevant Protect view, perform only the approved controlled Key
+   restart, recheck the locked identity, and repeat the predeclared positive
+   text readback once at the frozen text threshold.
+
+Never exceed seven direct search submissions or two image uploads per camera.
+The matrix normally uses fewer than those caps; the remaining budget is not an
+invitation to investigate or tune. Stop rather than extending the matrix if
+the safety, budget, provider-boundary, profile-identity, or controller-health
+precondition fails.
+
+## Protect 7.4.114 operational notes
+
+These are properties of the tested console, not relaxations of the matrix:
+
+- **Thresholds** come from the version contract: `30` text, `70` image for
+  `7.4.114`; `50`/`70` for `7.3.74`. Never move them between rows.
+- **Scope is verified per row.** `searchCondition` does not echo `minSimilarity`
+  or `cameras`; check every returned row's camera and time bounds. An absent echo
+  is not a broadening.
+- **Counters undercount.** The Key's `queries` counter does not increment once
+  per submitted search; keep the submission count in the private worksheet.
+- **Wrong-camera controls must be concept-level.** At `30`, attribute words
+  inside a class score any crop of that class (observed `35–47`). Predeclare a
+  control camera whose indexed content lacks the positive concept and verify that
+  from the label inventory before submitting; if none exists, record the camera
+  as inconclusive instead of running a meaningless row.
+- **Image rows use the UI crop step.** In the upload dialog, crop to the detected
+  object before submitting. Uncropped object thumbnails measure `0.59–0.68`
+  against the index on loosely framed cameras and `0.74–0.89` when cropped, so an
+  uncropped submission is an inconclusive variant, not a failure.
+- **Image search is `IMAGE_SEARCH`, not `detection-nls`.** The upload goes to the
+  console's by-image path. Record the Key's image-query counter and any image
+  failure around each row. The counter does increment per search, but it resets on
+  restart, so only a reading taken across the row itself is meaningful.
+- **Console writes need `X-Csrf-Token`**, returned by the login response header;
+  reuse one persisted session rather than logging in per row (login is
+  rate-limited).
+- **Calibrate before the matrix**, then restart the Key so the counters start at
+  zero. Calibration uploads are not acceptance rows.
+
+## Decision and stop rules
+
+Treat any of the following as a recorded failure or inconclusive outcome, as
+specified by the contract:
+
+- the controlled event does not complete the normal path;
+- the positive text result is not top five at the frozen text threshold;
+- an absent-text, wrong-camera, or disjoint-date check has a result at the frozen text threshold;
+- Protect broadens threshold or scope, or a result escapes the declared scope;
+- the positive image is not rank one at the frozen image threshold or does not navigate to the
+  original event;
+- the synthetic image negative has a result, is broadened, or cannot be
+  encoded; or
+- restart changes the locked identity, loses the expected readback, or leaves
+  an unexplained failure.
+
+Do not lower thresholds, mix CLIP with E5 or another vector space, add a
+query-specific filter, change labels, post-filter results, mutate the index,
+or treat HTTP success/counters/capability flags as acceptance. Preserve the
+historical broad `train` false positive if it occurs; do not hide it.
+
+## After the home run
+
+1. Keep the private raw working record out of the repository. Preserve pass,
+   fail, error, and inconclusive outcomes exactly as observed.
+2. Decide whether the Phase-4 result is complete for all three cameras. A
+   partial or failed run is still useful evidence but is not broad native
+   acceptance.
+3. For Phase 5, create a new dated sanitized evidence record. Include only:
+   procedure date/timezone; source commit; version/profile/encoding identity;
+   thresholds; automatic-broadening status; per-camera outcome and
+   direct/automatic request counts; rank/count buckets; navigation result;
+   restart result; failure categories; and limitations.
+4. Review the evidence for private information before adding it to Git. Do not
+   overwrite historical evidence or state general retrieval quality, full
+   version coverage, temporary-upload deletion, or hardware equivalence.
+5. Run the relevant documentation checks, then make a separate local commit
+   for the sanitized Phase-5 evidence. Do not push unless the owner explicitly
+   requests it.
