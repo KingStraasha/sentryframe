@@ -236,7 +236,7 @@ async def test_expired_inference_is_cancelled_and_does_not_restore_budget(servic
             await pending
         assert len(services.model) == 1
         assert services.callbacks == []
-        with pytest.raises(WorkerError, match="consumed"):
+        with pytest.raises(WorkerError, match="uncertain"):
             await worker.submit(item)
         with pytest.raises(WorkerError, match="consumed"):
             await worker.submit(command("another-task"))
