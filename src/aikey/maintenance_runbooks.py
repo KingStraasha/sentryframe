@@ -33,7 +33,7 @@ def prepare_search(host: Path, bridge: Path, *, kind: str, config: Path,
             raise maintenance.MaintenanceError("invalid_search_maintenance_plan")
         value = json.loads(maintenance._read(manifest))
         if (not isinstance(value, dict) or not isinstance(value.get("dump"), str)
-                or not re.fullmatch(r"search-[0-9]{8}T[0-9]{6}\.dump", value["dump"])
+                or not search_backup.valid_dump_reference(Path(manifest).name, value["dump"])
                 or not isinstance(value.get("sha256"), str)
                 or not re.fullmatch(r"[0-9a-f]{64}", value["sha256"])):
             raise maintenance.MaintenanceError("invalid_search_maintenance_backup")
