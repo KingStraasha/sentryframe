@@ -30,3 +30,10 @@ Daily log: date/time and offset | host/revision | uptime/restarts | identity/set
 
 ## What this does not prove
 A mock ledger cannot establish external billing outcomes. A sample cannot exclude every loss.
+
+If the backup writer was killed during pg_dump, an owner-only
+`.incomplete-index-*` staging file can remain in the backup directory.
+It is not a restore point and retention deliberately ignores it. After
+confirming no backup process or dump is still writing, inspect such files
+privately and remove only confirmed abandoned staging files. Do not remove
+a published dump or its manifest as part of staging cleanup.

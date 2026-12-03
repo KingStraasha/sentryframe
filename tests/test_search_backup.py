@@ -290,3 +290,28 @@ def test_failed_dump_does_not_block_retention_or_retry(tmp_path, monkeypatch):
         backup(disk_full, "pg", tmp_path)
     assert prune(tmp_path, now=NOW)["newest_verified"] == "search-" + STAMPS[0]
     assert backup(fake, "pg", tmp_path)["counts"] == COUNTS
+
+
+def test_killed_dump_writer_does_not_block_completed_backups(tmp_path):
+    import os
+    from pathlib import Path
+    import signal
+    import sys
+
+    child = """
+import os, signal, sys
+from pathlib import Path
+from aikey import search_backup
+search_backup.counts = lambda *args: {}
+def interrupted(*args, stdout, **kwargs):
+    stdout.write(b'partial')
+    stdout.flush()
+    os.kill(os.getpid(), signal.SIGKILL)
+search_backup.backup(interrupted, 'pg', Path(sys.argv[1]))
+"""
+    _backup(tmp_path, STAMPS[0], verified=True)
+    env = {**os.environ, "PYTHONPATH": str(Path(search_backup.__file__).resolve().parents[1])}
+    result = subprocess.run([sys.executable, "-c", child, str(tmp_path)], env=env, timeout=10)
+    assert result.returncode == -signal.SIGKILL
+    assert prune(tmp_path, apply=True, now=NOW)["newest_verified"] == "search-" + STAMPS[0]
+    assert backup(FakeContainer(), "pg", tmp_path)["counts"] == COUNTS

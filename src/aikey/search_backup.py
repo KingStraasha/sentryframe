@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 from typing import Callable, Sequence
 
@@ -108,22 +109,16 @@ def backup(run: Runner, container: str, out_dir: Path, profile_path: Path | None
     stamp = time.strftime("%Y%m%dT%H%M%S")
     dump = out_dir / f"search-{stamp}.dump"
     before = counts(run, container)
-    descriptor = os.open(dump, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        with os.fdopen(descriptor, "wb") as output:
-            _exec(run, container, ["pg_dump", "-U", USER, "-d", DATABASE, "-Fc", "--no-owner"], stdout=output)
-            output.flush()
-            os.fsync(output.fileno())
-        after = counts(run, container)
-    except Exception:
-        # Only this invocation won the exclusive create. A partial dump is not a backup.
-        dump.unlink()
-        raise
-    if before != after:
-        # Protect wrote while dumping; the dump is consistent but the manifest
-        # would not describe it. Retry when the index is quiet.
-        dump.unlink()
-        raise BackupError("The index changed during the backup; retry")
+    # Do not expose a partial pg_dump as a committed backup. SIGKILL can
+    # leave the private staging file; never treat it as a retention candidate.
+    with tempfile.NamedTemporaryFile(dir=out_dir, prefix=".incomplete-index-", mode="wb") as output:
+        _exec(run, container, ["pg_dump", "-U", USER, "-d", DATABASE, "-Fc", "--no-owner"], stdout=output)
+        output.flush()
+        os.fsync(output.fileno())
+        if before != counts(run, container):
+            raise BackupError("The index changed during the backup; retry")
+        # No replacement: concurrent writers in the same second cannot clobber a dump.
+        os.link(output.name, dump)
     manifest = {"dump": dump.name, "sha256": _sha256(dump), "bytes": dump.stat().st_size,
                 "created": stamp, "counts": before}
     if profile_path is not None and Path(profile_path).is_file():
