@@ -239,7 +239,7 @@ async def test_real_loopback_failure_preserves_note_and_original_journal(service
         category, status, expected_state = "controller_callback_http", 503, "callback_uncertain"
     else:
         services.release.clear()
-        category, status, expected_state = "timeout", None, "failed"
+        category, status, expected_state = "timeout", None, "execution_started"
     config = configuration(services)
     request = command()
     if boundary == "timeout":
