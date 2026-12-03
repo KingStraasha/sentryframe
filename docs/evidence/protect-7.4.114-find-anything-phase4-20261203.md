@@ -16,7 +16,7 @@ appear here. The detailed working record is private and not committed.
 | Run windows | `09:00–13:00` ET positive scope; `2026-12-01 00:00 → 2026-12-02 00:00` ET disjoint |
 | Submitted activity | 5 direct text submissions and 2 image uploads per camera (caps 7 / 2) |
 | Automatic broadening | none observed in any row |
-| Original-event navigation | **not exercised** — this build has no image-search affordance in the UI; image rows were originated through the Console's by-image endpoints, so browser rendering and navigation remain unverified |
+| Original-event navigation | **pass** — the Find Anything bar's image-upload control returned 2 results for the controlled crop (89%, 71%), matching the endpoint row exactly; opening the top result played Driveway at the controlled event's timestamp |
 
 ## Frozen identity (unchanged before, during and after the run)
 
@@ -124,12 +124,17 @@ objects would need a region-aware upload or a native-resolution crop source.
 
 ## Deviations
 
-- This build has no image-search affordance in the UI (no search-from-thumbnail
-  action; drag-and-drop requires a native file drag the operator could not
-  perform). Image rows were originated through the Console's own
-  `detection-search/by-image` endpoints with the thumbnail held in memory — the
-  same endpoints the UI uses. Browser rendering and original-event navigation
-  remain unverified.
+- The matrix image rows were originated through the Console's own
+  `detection-search/by-image` endpoints, with the thumbnail held in memory, rather
+  than through the UI control. **Correction to an earlier claim in this record:** a
+  first pass over the UI bundle concluded there was no image-search affordance and
+  the record said so; that was wrong. The Find Anything panel does expose an
+  image-upload control. The endpoint path was used for the matrix because the UI
+  flow was not available to the operator at the time, not because the UI lacks it.
+  The two paths were then reconciled directly: the same crop through the UI
+  returned the same two results with the same ordering and scores (89, 71) as the
+  endpoint row, and the top result navigated to the original event. That UI check
+  is a post-run verification and is not counted as a matrix row.
 - A pre-run calibration upload of a 360 px scene thumbnail was retracted as a
   method error; it is the measurement source for the 0.5624 figure and is not
   counted as a matrix row.
@@ -139,8 +144,8 @@ objects would need a region-aware upload or a native-resolution crop source.
 **Bounded native acceptance for Protect `7.4.114`** on the tested profile,
 cameras and conditions: text search and image search both return the controlled
 object at the required rank, the negative controls and both scope controls are
-empty, and the behaviour survives a Key restart with the pinned identity
-unchanged.
+empty, the top image result navigates to the original event, and the behaviour
+survives a Key restart with the pinned identity unchanged.
 
 Stated limitation: image search requires the object to dominate the event
 thumbnail; small distant objects cannot self-match through the native by-image
