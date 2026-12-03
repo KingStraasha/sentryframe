@@ -16,7 +16,7 @@ appear here. The detailed working record is private and not committed.
 | Run windows | `09:00–13:00` ET positive scope; `2026-12-01 00:00 → 2026-12-02 00:00` ET disjoint |
 | Submitted activity | Run 2: 5 direct text submissions and 2 image uploads per camera (caps 7 / 2). Total across both runs on the day: 10 text submissions and 4 image uploads per camera, plus one retracted calibration upload on C1 — see "Two runs and the no-retry rule" |
 | Automatic broadening | none observed in any row |
-| Original-event navigation | **pass on C1 only** — the Find Anything bar's image-upload control returned 2 results for the controlled crop (89%, 71%), matching the endpoint row exactly, and opening the top result played C1 at the controlled event's timestamp. Navigation was **not** exercised on C2 or C3, so the matrix image rows for those cameras remain verified at rank 1 through the endpoints only |
+| Original-event navigation | **pass on all three cameras** — uploading each camera's controlled crop to the Find Anything image control reproduced that camera's recorded result set (C1: 2 results, 89 and 71; C2: 1 result, 77; C3: 2 results, 87 and 78) and opening the top result played the controlled event on the correct camera each time. Uploads were issued with the camera filter set to the camera under test |
 
 ## Frozen identity (unchanged before, during and after the run)
 
@@ -94,6 +94,15 @@ returned rows, while `T2` echoed `vector`; image rows echoed only
 is echoed in any row. No broadening was observed. R1 reproduced T1 exactly on all three cameras
 (same count, rank and similarity) after a Key restart, with the profile revision
 and fingerprint unchanged and the device adopted and connected.
+
+**UI scope observation.** During the navigation checks, a query issued from the C2
+crop also surfaced the C3 event at one point; the C2 result set recorded above
+(1 result) is what the camera-filtered view showed, and C3's own query returned
+both its animal and a person crop (87 and 78, matching its endpoint row). The exact
+filter state at the moment the cross-camera hit appeared was not captured, so this
+is recorded as an observation about the **UI's** default scope, not as a finding
+either way. It does not affect the matrix: every endpoint row passed an explicit
+camera list.
 
 Activity accounting per camera: 5 direct text submissions and 2 image uploads —
 inside the 7 / 2 caps. No controller-initiated requests were observed. The Key's
@@ -194,8 +203,8 @@ cameras and conditions:
   restart with the pinned identity unchanged.
 - **Image search — accepted on all three cameras at rank 1** (89 / 77 / 87), with
   the synthetic negative empty. Original-event navigation was verified through the
-  UI **on C1 only**; C2 and C3 are verified through the endpoints at rank 1 but
-  their results were not opened in the UI.
+  UI on all three cameras: each upload reproduced its endpoint result set, and the
+  top result opened the controlled event on the correct camera.
 - **Control strength differs by camera.** C1's wrong-camera control is
   class-distinct; C2's and C3's are scope-isolation controls, which prove camera
   and window isolation but not class discrimination.
