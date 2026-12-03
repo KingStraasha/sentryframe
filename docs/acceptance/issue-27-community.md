@@ -25,3 +25,24 @@ Record install/update/restore versions, recovery outcome, persisted caption read
 
 ## What this does not prove
 A report template or one installation does not establish release readiness.
+
+## Community field report: Protect 7.4.112
+
+[KingStraasha's report (#347)](https://github.com/Olli0103/unifi-protect-local-ai/issues/347)
+covers console firmware 6.1.7 and a **locally patched** emulator based on
+`f57edd2`. These are the reporter's observations, not a reproduction on a
+published release or a change to the validated version list.
+
+| Workflow | What the tester observed |
+|---|---|
+| Adoption | `device-service` completed adoption. With `ucp4` the connection upgraded, but there was no `timeSync` reply and adoption was not confirmed. |
+| Native captions | Five completed jobs received HTTP 200 callbacks. The camera had to be admitted by the continuous worker; an out-of-policy camera returned code 95. Protect showed the camera's AI Summary setting only after the device advertised `supportAiSummary.enabled`. The tester then enabled the setting to receive requests with `postVLM: true`. |
+| Speech-to-text | After the device advertised `supportTts` for the configured speech camera and the camera detected speech, one request returned four segments and an HTTP 200 callback. Transcript accuracy was not assessed. |
+
+If caption inference returns no text, inspect the provider's finish reason.
+In this setup a reasoning model ran out of completion tokens; a non-reasoning
+vision model with a larger budget returned a description.
+
+**Acceptance decision:** useful evidence for these workflows, not a community
+gate pass. The report does not document a published-release update, backup
+restore, or persisted caption readback. Callback success is not UI readback.
