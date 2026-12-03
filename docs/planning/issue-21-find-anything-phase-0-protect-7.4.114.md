@@ -1,0 +1,151 @@
+# Issue #21 Phase-0 acceptance contract (Protect 7.4.114 / UNVR-Instant)
+
+**Status: `frozen` for the next bounded owner acceptance run.** Frozen by the
+installation owner on 3 December 2026 after the 2 December compatibility probe
+and the 3 December CLIP score/output calibration. This contract extends the
+native search matrix to Protect `7.4.114` on UNVR-Instant; it does not replace
+or relax the frozen `7.3.74` contract in
+[issue-21-find-anything-phase-0.md](issue-21-find-anything-phase-0.md). A phase-4
+run on `7.4.114` is valid only under this document, and only as a bounded native
+observation of the tested version, profile, camera scope and conditions.
+
+It is a test plan, not acceptance evidence. Camera, event, object and query
+mappings remain in the owner's private working record and are never committed.
+
+## Basis for the frozen values
+
+The [2 December compatibility probe](../evidence/protect-7.4.114-find-anything-probe-20261202.md)
+and the [3 December score calibration](../evidence/protect-7.4.114-clip-score-calibration-20261203.md)
+established, on this hardware:
+
+- `minSimilarity` is an integer `0–100` percentage (fractional values are rejected);
+- healthy `clip-ViT-L-14` text-to-crop `vectorSimilarity` scores sit in the
+  `27–47` band on these cameras, so `minSimilarity=50` filters out healthy
+  matches and returns `[]`;
+- `searchCondition.searchMode` reports a mode (`"hybrid"` on matched phrases,
+  `"vector"` on zero-result queries) that is not defined in the `7.3.74`
+  contract;
+- image search is the search-socket `IMAGE_SEARCH` flow, not `detection-nls`;
+- the console does not echo `minSimilarity` or `cameras` in `searchCondition`,
+  so declared scope must be verified against every returned row.
+
+The integer `minSimilarity` and CLIP score band cannot be attributed
+exclusively to `7.4.114` without a `7.3.74` baseline on the same hardware; this
+contract therefore claims nothing about other versions.
+
+## Fixed compatibility contract
+
+| Item | Frozen value |
+| --- | --- |
+| Native acceptance target | Protect `7.4.114` on UNVR-Instant only |
+| Version gate | Explicit operator opt-in override (`UNVERIFIED_OVERRIDE_VERSIONS` in `src/aikey/protocol.py`). The override admits the version; it does not supply compatibility evidence, and every run under it must be recorded as opt-in. |
+| Basic search profile | `clip-basic-v1` |
+| Paired text/image model | `clip-ViT-L-14` |
+| Vector contract | 768 finite, L2-normalized values; cosine similarity |
+| Preprocessing | `clip-rgb-shortest224-bicubic-center224-meanstd-v1` |
+| Tokenizer / text policy | `literal` (`checkpoint-tokenizer-json-lowercase-context77-v1`) |
+| Encoder identity | `revision` `77d5c9711edb956c6b79c98d127d9c43a36fb7bc88174af12ac6892ef101bdb6` and profile `fingerprint` `b53d3859f2d78a92ae8843e10e5feee5023326b64ec061f63791f01312c98200` locked in `search-profile.json` before the run and unchanged through reload and restart |
+| Fixed text threshold | `30` (integer `0–100`; frozen before the run, never changed mid-run) |
+| Fixed image threshold | `70` (integer `0–100`; frozen before the run, submitted through the UI `IMAGE_SEARCH` path) |
+| Camera matrix | Three independently enrolled index-camera aliases: `C1`, `C2`, `C3` |
+| Provider boundary | Text, object crops and image-search bytes use only the configured local CLIP service (`local-clip-onnx`); no provider fallback |
+| Declared out of scope | `ramDescription` captions; inactive `multilingual-e5-small` (`:8081`) session search; model-quality claims beyond the observed rows |
+
+## Control-design rule
+
+At `minSimilarity=30`, a class-level text query matches any crop of that class
+regardless of attribute words: measured scores for "person" phrasing against
+any person crop span `35–47`, so colour, clothing or similar attribute words
+cannot separate cameras. Attribute-level controls are therefore not admissible
+under this contract.
+
+For each camera, the positive text query must name a **concept** that is absent
+from the wrong-camera target's indexed content **within the predeclared control
+window**. The absence is verified from the label inventory (`ramDetectionLabels`
+/ `ramDetections`) at predeclaration time, before any row is submitted.
+
+Where the physical layout makes a class-distinct control camera impossible — for
+example when only one camera can see a vehicle, or when every controllable class
+is already present on the other enrolled cameras — the control window may be
+predeclared so that the control camera holds rows of other classes but none of
+the positive class. That row is recorded as a **scope-isolation control**,
+proving the query does not cross camera or window boundaries, not as a
+class-discrimination control; the phase-5 record states which kind each row was.
+
+If neither a class-distinct control camera nor a class-free control window can be
+predeclared, the wrong-camera row is **not** run and that camera's acceptance is
+recorded as inconclusive. Thresholds and query scope are never adjusted after
+seeing a result to manufacture separation.
+
+## Image-control rule
+
+The positive image control runs through the Protect UI `IMAGE_SEARCH` path from
+the controlled event's detection thumbnail, **using the upload dialog's crop
+step to crop to the detected object**. Measured against the index, the console's
+uncropped object thumbnail reaches only `0.59–0.68` cosine on loosely framed
+cameras while a crop close to the detection box reaches `0.74–0.89`, so an
+uncropped submission is not an admissible image-positive row; if one is made, it
+is recorded as an inconclusive variant, not a failure of the product.
+
+The synthetic negative image runs through the same path, scope and threshold and
+must return zero results with no encoding failure. Neither row exports the
+thumbnail: the image is supplied to the console's own upload path and is not
+written to repository or public storage.
+
+## Preconditions specific to this contract
+
+In addition to the private `C1`–`C3` matrix and budget caps in
+[issue-21-find-anything-phase-0.md](issue-21-find-anything-phase-0.md) and the
+[owner acceptance procedure](../acceptance/issue-21-find-anything.md):
+
+1. Confirm `find_anything.retroactive` and the intake queue are settled and not
+   replaying before the run.
+2. Confirm the profile identity above and the `7.4.114` opt-in build are the
+   deployed revision recorded in the private worksheet.
+3. Zero the direct-request counters before the matrix: the Key is restarted
+   after any calibration upload, and the restart is recorded.
+4. Complete any image-crop calibration **before** the matrix; calibration rows
+   are not acceptance rows and do not count toward the per-camera budget once
+   the counters are reset.
+5. Record the wrong-camera concept check from the label inventory in the private
+   worksheet.
+
+## Frozen test matrix
+
+| Control | Scope | Required result |
+| --- | --- | --- |
+| Positive text | Correct camera and date | Predeclared object is in the top five at `30` |
+| Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
+| Wrong camera | Positive text, concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera (scope-isolation, recorded as such) | Zero results at `30` |
+| Disjoint date | Positive text, non-overlapping half-open range on the target camera | Zero results at `30` |
+| Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail, cropped to the object | Same object is rank one at `70` and navigates to the original event |
+| Synthetic image negative | Correct camera/date, UI `IMAGE_SEARCH` | Zero results at `70`, no encoding failure |
+| Reload/restart | Repeat the positive text readback after an approved normal reload/restart | Same locked profile identity and top-five result |
+
+The maximum planned direct activity is seven search submissions and two image
+uploads per camera, excluding only controller-initiated automatic requests,
+which are still recorded.
+
+## Interpretation rules
+
+- `searchCondition` on `7.4.114` does not echo the threshold or the camera set.
+  A declared scope is verified by checking every returned row's camera and time
+  bounds; an echo is not evidence of scope and its absence is not a broadening.
+- The Key's `search.queries` counter does not increment once per submitted
+  search and undercounts direct activity; submissions are counted in the
+  private worksheet. Counters alone are not acceptance evidence.
+- `searchMode` values are recorded as observed. A change of mode between a hit
+  row and a zero-result row is not by itself an automatic broadening.
+- Do not change the profile, encoder revision, preprocessing or tokenizer to
+  make a row pass; that invalidates the fingerprint and the index generation.
+- Do not post-filter results, add query-specific rules, or remove a
+  wrong-camera/wrong-date row before judging scope behavior.
+
+## Phase gates
+
+1. This contract is committed before the run, with no `TBD` fields. **Done.**
+2. Run phase 4 on the clean committed revision with explicit owner
+   authorization and a private working record.
+3. Publish phase 5 as a new dated, sanitized evidence record that preserves
+   every pass, fail, error and inconclusive outcome, and states the opt-in
+   version gate and the crop/threshold limitations above.

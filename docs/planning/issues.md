@@ -36,6 +36,12 @@ The [AI Port controller contract](../evidence/ai-port-controller-contract.md) an
 | [#21 Implement native basic Find Anything and image search](https://github.com/Olli0103/unifi-protect-local-ai/issues/21) | [#10](https://github.com/Olli0103/unifi-protect-local-ai/issues/10), [#14](https://github.com/Olli0103/unifi-protect-local-ai/issues/14), [#8](https://github.com/Olli0103/unifi-protect-local-ai/issues/8), [#18](https://github.com/Olli0103/unifi-protect-local-ai/issues/18) |
 | [#22 Implement deep session descriptions and native semantic retrieval](https://github.com/Olli0103/unifi-protect-local-ai/issues/22) | [#10](https://github.com/Olli0103/unifi-protect-local-ai/issues/10), [#8](https://github.com/Olli0103/unifi-protect-local-ai/issues/8), [#12](https://github.com/Olli0103/unifi-protect-local-ai/issues/12), [#18](https://github.com/Olli0103/unifi-protect-local-ai/issues/18) |
 
+The public-source ownership and data-flow map for #21 is
+[issue-21-find-anything-source-map.md](issue-21-find-anything-source-map.md). Its frozen
+[Phase-0 acceptance contract](issue-21-find-anything-phase-0.md) defines the next bounded
+owner-run matrix. The [Phase-4 home-run guide](issue-21-find-anything-phase-4-home-run.md)
+summarizes the owner-only preparation, execution, and sanitized follow-up steps.
+
 ## 3. Recognition, audio and protection
 
 | Issue | Prerequisites |
