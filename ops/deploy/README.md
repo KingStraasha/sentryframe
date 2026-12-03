@@ -31,6 +31,18 @@ pct exec 112 -- docker build -t local-aikey:0.1.0-<newsha> /srv/aikey/src
 pct exec 112 -- docker compose -f /srv/aikey/deploy/compose.yaml up -d --force-recreate
 ```
 
+Images built from `/srv/aikey/src` do **not** record their commit: the build's `git rev-parse`
+fails on the aikey/root ownership split, so the image ends up with no revision label. Always pass it
+explicitly, otherwise a tag is the only provenance you have:
+
+```sh
+SHA=$(pct exec 112 -- git -c safe.directory=/srv/aikey/src -C /srv/aikey/src rev-parse --short HEAD)
+pct exec 112 -- docker build --network=host \
+  --label org.opencontainers.image.revision="$SHA" \
+  --label org.opencontainers.image.source=https://github.com/Olli0103/unifi-protect-local-ai \
+  -t local-aikey:0.1.0-$SHA /srv/aikey/src
+```
+
 Verify immediately afterwards: `/healthz` → `device.adopted`, `device.connected`, `search.connected`,
 and a `worker.ram_tagging` block. A start that loops on a version error is the signature of a
 missing override.
