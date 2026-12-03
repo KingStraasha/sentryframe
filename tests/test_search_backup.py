@@ -418,3 +418,14 @@ def test_directory_sync_error_after_publication_never_removes_referenced_bytes(t
         backup(FakeContainer(), "pg", tmp_path)
     monkeypatch.setattr(search_backup, "_sync_directory", sync)
     assert verify(FakeContainer(), "pg", next(tmp_path.glob("search-*.json")))["verified"]
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_prune_preserves_older_verified_dump_if_newest_verified_bytes_changed(tmp_path, apply):
+    for stamp in STAMPS[:2]:
+        _backup(tmp_path, stamp, verified=True)
+    (tmp_path / f"search-{STAMPS[1]}.dump").write_bytes(b"PGDMP-damaged")
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    with pytest.raises(BackupError, match="digest"):
+        prune(tmp_path, keep=1, max_age_days=1, now=NOW, apply=apply)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
