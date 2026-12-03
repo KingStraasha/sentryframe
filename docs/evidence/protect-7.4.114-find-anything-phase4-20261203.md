@@ -38,7 +38,7 @@ false hits at 36–46. This run used **class-orthogonal concepts**, one per came
 
 | Alias | Concept | Controlled event | Wrong-camera control | Control kind |
 | --- | --- | --- | --- | --- |
-| C1 | vehicle | truck parked nose-in, filling the frame | C2 | class-distinct (C2 has no vehicle rows at any time) |
+| C1 | vehicle | truck parked nose-in, filling the frame | C2 | class-distinct (C2 held no vehicle rows when the index was verified before the run) |
 | C2 | animal | dog pass at the camera | C1 | scope-isolation (C1 holds persons and vehicles, no animals in window) |
 | C3 | animal | dog pass at the camera | C1 | scope-isolation (same) |
 
@@ -47,8 +47,9 @@ in the window = 0; C2 rows of the positive class = 0 (C2 held 9 index rows at th
 time, none of them a vehicle).
 
 The two control strengths are **not equivalent**, and the distinction is load
-bearing: C1's control is class-distinct — the control camera has never held a row
-of the positive class — while C2's and C3's are scope-isolation controls, proving
+bearing: C1's control is class-distinct — the control camera held no row of the
+positive class when the index was verified immediately before the run — while C2's
+and C3's are scope-isolation controls, proving
 the query does not cross the camera or window boundary but not proving class
 discrimination. The contract requires that difference to be recorded, and it is:
 only C1's wrong-camera row carries the stronger claim.
@@ -109,9 +110,9 @@ came from the C2 crop. The search returned only C3's own animal event. Read
 strictly, that is evidence **for** scope enforcement on the image path: a query
 restricted to one camera returned rows from that camera only, even when the query
 image originated on another camera — the opposite of a cross-camera leak. It also
-shows the same object matching across cameras, which is expected for one shared
-embedding space and consistent with the concept-level matching the text rows
-already demonstrate. With the filter set to C2, the C2 crop returned exactly one
+shows a crop from one camera matching an event on the filtered camera within the
+shared embedding space — consistent with the concept-level matching the text rows
+demonstrate, and **not** evidence that both cameras recorded the same individual. With the filter set to C2, the C2 crop returned exactly one
 result. Neither observation is a matrix row; every endpoint row passed an explicit
 camera list and no endpoint result escaped its scope.
 
@@ -200,6 +201,12 @@ stored row; it is **not** a score returned by the matrix search, which returned
 nothing to score. The truck's figure coincides with its returned similarity because
 the search returned the row that the calibration compared against.
 
+The guide's "uncropped submission is an inconclusive variant" rule applies only to a
+build that exposes a crop control. This one exposes none: the console serves a single
+fixed scene thumbnail and the by-image path accepts no region or crop parameter, so
+there is no cropped variant to compare against. The run-1 image row therefore stands
+as a failure of the frozen acceptance test, not as an inconclusive variant.
+
 **Observation, not a general conclusion.** At the frozen threshold of 70 on this
 build, the small distant object returned no result while the frame-filling object
 ranked first. That is the whole of what the measurement supports: it does not
@@ -259,8 +266,10 @@ frozen-contract criterion:
   restart with the pinned identity unchanged.
 - **Image search — accepted on results at rank 1 on all three cameras**
   (89 / 77 / 87), with the synthetic negative empty. Original-event navigation was
-  verified through the UI on all three cameras: each upload reproduced its endpoint
-  result set, and the top result opened the controlled event on the correct camera.
+  verified through the UI on all three cameras: each of the three camera checks
+  reproduced its recorded result set, and the top result opened the controlled event
+  on the correct camera. The separate wrong-filter upload is not one of those three
+  and is described under Results.
   **Caveat:** the contract's per-row image-query counter criterion was not captured
   for the matrix — the counters were only read at restart boundaries. The single
   follow-up probe shows the counter increments, but does not retroactively verify

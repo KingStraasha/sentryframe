@@ -83,7 +83,8 @@ scope. Record controller-initiated automatic requests separately.
    text readback once at the frozen text threshold.
 
 Never exceed seven direct search submissions or two image uploads per camera.
-The matrix normally uses fewer than those caps; the remaining budget is not an
+The image rows consume the two-upload cap exactly, while the text rows normally
+leave headroom in the seven-submission cap; the remaining budget is not an
 invitation to investigate or tune. Stop rather than extending the matrix if
 the safety, budget, provider-boundary, profile-identity, or controller-health
 precondition fails.
@@ -104,10 +105,13 @@ These are properties of the tested console, not relaxations of the matrix:
   control camera whose indexed content lacks the positive concept and verify that
   from the label inventory before submitting; if none exists, record the camera
   as inconclusive instead of running a meaningless row.
-- **Image rows use the UI crop step.** In the upload dialog, crop to the detected
-  object before submitting. Uncropped object thumbnails measure `0.59–0.68`
-  against the index on loosely framed cameras and `0.74–0.89` when cropped, so an
-  uncropped submission is an inconclusive variant, not a failure.
+- **This build exposes no crop step.** The console serves one fixed scene thumbnail
+  per event and the by-image upload path takes no region or crop parameter, so the
+  row is submitted from that thumbnail as it stands; there is no cropped variant to
+  compare against. An object occupying a small fraction of the square is recorded as
+  a limitation of the exposed input, not as a procedure error. On a build that does
+  expose a crop control, use it and treat an uncropped submission as inconclusive
+  rather than a failure.
 - **Image search is `IMAGE_SEARCH`, not `detection-nls`.** The upload goes to the
   console's by-image path. Record the Key's image-query counter and any image
   failure around each row. A single probe showed the counter increasing by one
