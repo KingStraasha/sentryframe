@@ -5,8 +5,19 @@
 The client uses exactly two GET routes, `/v1/meta/info` and `/v1/cameras`, under
 the local `/proxy/protect/integration` prefix. The [actual reader](../src/aikey/camera_inventory.py)
 currently accepts the exact metadata versions **7.3.60, 7.3.68, 7.3.70, 7.3.74 and 7.4.96**.
-Other values, including unreviewed patch releases and prerelease suffixes, remain
-blocked. This is inventory-schema support, not blanket feature/native parity or
+Other versions are blocked by default. For **7.4.110 only**, operators can add
+`--allow-unverified-version` to an inventory invocation. This permits a trial;
+it does not add the version to the validated set. Other unlisted versions
+(including 7.4.111 and 7.4.112) remain blocked even with that flag.
+
+For the continuous worker, the CLI flag is not sufficient: set
+`worker.continuous.allow_unverified_controller_version` to `true` and
+`controller.protect_version` to `7.4.110`. Runtime admission requires the
+controller to report that exact version for the override. When used, status
+shows `unverified_controller_version_override: true` and
+`controller_version_evidence: unknown_evidence`.
+
+This is inventory-schema support, not blanket feature/native parity or
 permission to process cameras. Authentication failure, redirect, invalid JSON,
 duplicate ID, unexpected camera state or expired/mismatched certificate also
 stops the read. It does not reuse an old report as fresh processing authority.
