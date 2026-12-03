@@ -4,7 +4,10 @@ Use this guide only when the installation owner is present, has authorized the
 run, and has an approved recovery path. It is a practical checklist for the
 bounded native acceptance run; the normative requirements are the
 [Phase-0 acceptance contract](issue-21-find-anything-phase-0.md) and the
-[owner acceptance procedure](../acceptance/issue-21-find-anything.md).
+[owner acceptance procedure](../acceptance/issue-21-find-anything.md). On
+Protect `7.4.114` the frozen
+[version contract](issue-21-find-anything-phase-0-protect-7.4.114.md) replaces
+the `7.3.74` thresholds and adds its own control rules.
 
 Do not put controller addresses, credentials, certificate pins, browser
 exports, camera/event/object IDs, raw queries, thumbnails, uploads, response
@@ -35,7 +38,7 @@ Before submitting a search, privately record the following for each camera:
 
 | Item | Record privately |
 | --- | --- |
-| Compatibility identity | Protect `7.3.74`; source commit; `clip-basic-v1`; `clip-ViT-L-14`; 64-hex encoder revision; 768 dimensions; profile fingerprint |
+| Compatibility identity | Tested Protect version and its Phase-0 contract; source commit; `clip-basic-v1`; `clip-ViT-L-14`; 64-hex encoder revision; 768 dimensions; profile fingerprint |
 | Encoding identity | `clip-rgb-shortest224-bicubic-center224-meanstd-v1`; selected installed `text_policy` and tokenizer identifier |
 | Scope | Alias, selected enrolled camera, controller timezone/offset, controlled event/object reference, and bounded half-open date window |
 | Controls | Positive text query, known-absent text query, different enrolled wrong-camera scope, disjoint date scope, expected positive text rank (at most five), and expected image rank (one) |
@@ -58,28 +61,28 @@ scope. Record controller-initiated automatic requests separately.
    failure, duplicate, or missing index result is an outcome, not a reason to
    expand the run.
 3. At the correct camera and date scope, submit the predeclared positive text
-   query once at `minSimilarity=50`. Record the submitted scope and threshold,
+   query once at the frozen text threshold. Record the submitted scope and threshold,
    returned-count bucket, positive-rank bucket, and whether each result remains
    in scope.
 4. At that unchanged scope and threshold, submit the known-absent text query
    once. Record every request and any automatic broadening.
-5. At `minSimilarity=50`, submit the positive text query once with the
+5. At the frozen text threshold, submit the positive text query once with the
    predeclared different enrolled camera. Record the wrong-camera count bucket
    and any broadening.
-6. At `minSimilarity=50`, submit the positive text query once with the
+6. At the frozen text threshold, submit the positive text query once with the
    predeclared disjoint half-open date range on the target camera. Record the
    disjoint-date count bucket and any broadening.
 7. Run image search from the controlled event's Protect thumbnail at
-   `minSimilarity=70`. Record the image-rank bucket, original-event-navigation
+   the frozen image threshold. Record the image-rank bucket, original-event-navigation
    result, and whether the active Key records one successful image query with
    no image failure. Do not export the thumbnail.
 8. Submit the harmless synthetic negative image once at the same camera/date
-   scope and `minSimilarity=70`. Record its count bucket and any image
+   scope and the frozen image threshold. Record its count bucket and any image
    encoding failure or broadening. Clear the UI query afterwards; this is not
    evidence that a controller-side temporary upload was deleted.
 9. Reload the relevant Protect view, perform only the approved controlled Key
    restart, recheck the locked identity, and repeat the predeclared positive
-   text readback once at `minSimilarity=50`.
+   text readback once at the frozen text threshold.
 
 Never exceed seven direct search submissions or two image uploads per camera.
 The matrix normally uses fewer than those caps; the remaining budget is not an
@@ -87,16 +90,45 @@ invitation to investigate or tune. Stop rather than extending the matrix if
 the safety, budget, provider-boundary, profile-identity, or controller-health
 precondition fails.
 
+## Protect 7.4.114 operational notes
+
+These are properties of the tested console, not relaxations of the matrix:
+
+- **Thresholds** come from the version contract: `30` text, `70` image for
+  `7.4.114`; `50`/`70` for `7.3.74`. Never move them between rows.
+- **Scope is verified per row.** `searchCondition` does not echo `minSimilarity`
+  or `cameras`; check every returned row's camera and time bounds. An absent echo
+  is not a broadening.
+- **Counters undercount.** The Key's `queries` counter does not increment once
+  per submitted search; keep the submission count in the private worksheet.
+- **Wrong-camera controls must be concept-level.** At `30`, attribute words
+  inside a class score any crop of that class (observed `35–47`). Predeclare a
+  control camera whose indexed content lacks the positive concept and verify that
+  from the label inventory before submitting; if none exists, record the camera
+  as inconclusive instead of running a meaningless row.
+- **Image rows use the UI crop step.** In the upload dialog, crop to the detected
+  object before submitting. Uncropped object thumbnails measure `0.59–0.68`
+  against the index on loosely framed cameras and `0.74–0.89` when cropped, so an
+  uncropped submission is an inconclusive variant, not a failure.
+- **Image search is `IMAGE_SEARCH`, not `detection-nls`.** The upload goes to the
+  console's by-image path; the Key records one image query per search and must
+  show no image failure.
+- **Console writes need `X-Csrf-Token`**, returned by the login response header;
+  reuse one persisted session rather than logging in per row (login is
+  rate-limited).
+- **Calibrate before the matrix**, then restart the Key so the counters start at
+  zero. Calibration uploads are not acceptance rows.
+
 ## Decision and stop rules
 
 Treat any of the following as a recorded failure or inconclusive outcome, as
 specified by the owner acceptance procedure:
 
 - the controlled event does not complete the normal path;
-- the positive text result is not top five at 50;
-- an absent-text, wrong-camera, or disjoint-date check has a result at 50;
+- the positive text result is not top five at the frozen text threshold;
+- an absent-text, wrong-camera, or disjoint-date check has a result at the frozen text threshold;
 - Protect broadens threshold or scope, or a result escapes the declared scope;
-- the positive image is not rank one at 70 or does not navigate to the
+- the positive image is not rank one at the frozen image threshold or does not navigate to the
   original event;
 - the synthetic image negative has a result, is broadened, or cannot be
   encoded; or
