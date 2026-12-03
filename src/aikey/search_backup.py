@@ -285,10 +285,15 @@ def prune(out_dir: Path, *, keep: int = 3, max_age_days: float = 30, apply: bool
         created = time.mktime(time.strptime(_STAMP.fullmatch(stem).group(1), "%Y%m%dT%H%M%S"))
         verified = (isinstance(manifest.get("verified"), dict)
                     and manifest["verified"].get("restore_counts_match") is True)
-        backups.append({"stem": stem, "dump": dump, "age_days": (now - created) / 86400, "verified": verified})
+        backups.append({"stem": stem, "dump": dump, "age_days": (now - created) / 86400,
+                        "verified": verified, "sha256": manifest.get("sha256")})
     newest_verified = next((b["stem"] for b in backups if b["verified"]), None)
     expire = [b["stem"] for index, b in enumerate(backups)
               if index >= keep and b["age_days"] > max_age_days and b["stem"] != newest_verified]
+    if expire and newest_verified is not None:
+        retained = next(b for b in backups if b["stem"] == newest_verified)
+        if _sha256(retained["dump"]) != retained["sha256"]:
+            raise BackupError("Retained backup digest differs from its manifest; review it first")
     if apply:
         for entry in backups:
             if entry["stem"] in expire:
