@@ -5,6 +5,19 @@ Protect `7.4.114` (UNVR-Instant). Cameras appear only as `C1`, `C2`, `C3`; no
 controller addresses, object/event identifiers, thumbnails or response payloads
 appear here. The detailed working record is private and not committed.
 
+## Run provenance
+
+| Item | Value |
+| --- | --- |
+| Procedure date | 2026-12-03, `America/New_York` (EST) |
+| Native target | Protect `7.4.114` on UNVR-Instant, explicit operator opt-in |
+| Source commit | `f11b640` (7.4.114 opt-in override) |
+| Key image | `local-aikey:0.1.0-74114-20261202` |
+| Run windows | `09:00–13:00` ET positive scope; `2026-12-01 00:00 → 2026-12-02 00:00` ET disjoint |
+| Submitted activity | 5 direct text submissions and 2 image uploads per camera (caps 7 / 2) |
+| Automatic broadening | none observed in any row |
+| Original-event navigation | **not exercised** — this build has no image-search affordance in the UI; image rows were originated through the Console's by-image endpoints, so browser rendering and navigation remain unverified |
+
 ## Frozen identity (unchanged before, during and after the run)
 
 | Item | Value |
@@ -48,7 +61,17 @@ half-open window.
 | I2 synthetic negative | pass — 0 | pass — 0 | pass — 0 |
 | R1 after restart | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
 
-**18 of 18 matrix rows pass on all three cameras.**
+18 of 18 matrix rows pass on all three cameras.
+
+**Failure categories preserved from the run (neither hidden nor reclassified):**
+
+1. `media_fetch` / `worker_error` — a controlled event was refused intake with
+   `HTTP response exceeds configured byte limit`; the job failed and produced zero
+   index rows. Recorded, investigated, addressed by the disclosed configuration
+   change, and the affected event was re-staged rather than retried with a
+   different query or threshold.
+2. Image positive on a small distant object — no result at the frozen threshold;
+   root cause measured at 0.5624 and documented below.
 
 The wrong-camera control — which returned false hits for every camera under
 attribute prompting — is zero on all three cameras here.
