@@ -86,9 +86,11 @@ similarity order; `sim` is the maximum similarity among the returned rows.
    index rows. Recorded, investigated, addressed by the disclosed configuration
    change, and the affected event was re-staged rather than retried with a
    different query or threshold.
-2. Image positive on a small distant object — no result at the frozen threshold.
-   The returned score for that submission was 0.5624, recorded as an observation;
-   this record does not establish it as the cause.
+2. Image positive on a small distant object — the matrix submission returned no
+   rows at the frozen threshold. A separate calibration measurement of the exposed
+   thumbnail against the stored row read 0.5624 (calibration, not a returned
+   score): the search returned nothing to score. It is an observation and does not
+   establish the cause of the empty response.
 
 The wrong-camera control — which returned false hits for every camera under
 attribute prompting — is zero on all three cameras here.
@@ -188,10 +190,15 @@ Console exposes exactly one image per event — a fixed 360×360 scene thumbnail
 endpoint) — and the by-image upload path has no region or crop parameter, so the
 whole scene is embedded. The index row is a crop of the native-resolution frame.
 
-| Controlled object | Cosine: exposed thumbnail vs stored row | Outcome at 70 |
+| Controlled object | Calibration cosine: exposed thumbnail vs stored row | Matrix row at 70 |
 | --- | --- | --- |
-| Car on the roadway (~100 px wide in the square) | **0.5624** | no result |
-| Truck parked nose-in (fills the frame) | **0.8946** | rank 1, similarity 89 |
+| Car on the roadway (~100 px wide in the square) | **0.5624** — from the retracted calibration upload | no rows returned |
+| Truck parked nose-in (fills the frame) | **0.8946** — same value as the returned similarity | rank 1, similarity 89 |
+
+The car's figure is a measurement of how closely the exposed thumbnail sits to the
+stored row; it is **not** a score returned by the matrix search, which returned
+nothing to score. The truck's figure coincides with its returned similarity because
+the search returned the row that the calibration compared against.
 
 **Observation, not a general conclusion.** At the frozen threshold of 70 on this
 build, the small distant object returned no result while the frame-filling object
@@ -267,7 +274,9 @@ frozen-contract criterion:
   the lens. Both runs, both tallies and the full day's console activity are
   disclosed above.
 
-Stated observation: at the frozen threshold of 70, a small distant object scored
-0.5624 and returned no result, while a frame-filling object scored 0.8946 and
-ranked first. The record does not extend this to other thresholds, request shapes
+Stated observation: at the frozen threshold of 70, the matrix image positive on a
+small distant object returned no result, while a frame-filling object ranked first
+with similarity 89. A separate calibration measurement of the small object's exposed
+thumbnail against the stored row read 0.5624; the frame-filling object's calibration
+cosine was 0.8946. The record does not extend this to other thresholds, request shapes
 or configurations.
