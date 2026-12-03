@@ -30,6 +30,8 @@ _MIN_FRACTION, _FRACTION_RANGE = 0.002, 0.03
 # At 2 fps a moving person can leave one sample unchanged. Such a short gap
 # neither restarts the start linger nor counts as quiet time.
 _START_GAP_SECONDS = 1.0
+# Allow jitter at 1 fps; a longer observation gap cannot establish sustained motion.
+_MAX_PENDING_SAMPLE_GAP_SECONDS = 3.0
 # Protect's own cameras merge intermittent movement into one event; a short
 # stop delay alone split a seated person into an event every few seconds.
 _MIN_STOP_HOLD_MS = 8000
@@ -143,6 +145,7 @@ class MotionDetector:
             raise MotionSettingsError("invalid_motion_settings")
         self.policy = policy
         self._background: list[float] | None = None
+        self._last_sample: float | None = None
         self._moving_since: float | None = None
         self._last_motion: float | None = None
         self._started_at: float | None = None
@@ -187,6 +190,11 @@ class MotionDetector:
             self.last_kind = "disabled"
             return self.stop(now=now) if self.active else ()
         thumbnail = self._thumbnail(frame)
+        if (not self.active and self._last_sample is not None
+                and now - self._last_sample > _MAX_PENDING_SAMPLE_GAP_SECONDS):
+            self._moving_since = self._last_motion = None
+            self._peak.clear()
+        self._last_sample = now
         self.frames += 1
         background = self._background
         if background is None:
