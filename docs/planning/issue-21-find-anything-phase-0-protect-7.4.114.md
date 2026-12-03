@@ -37,7 +37,8 @@ contract therefore claims nothing about other versions.
 | Item | Frozen value |
 | --- | --- |
 | Native acceptance target | Protect `7.4.114` on UNVR-Instant only |
-| Version gate | Explicit operator opt-in override (`UNVERIFIED_OVERRIDE_VERSIONS` in `src/aikey/protocol.py`). The override admits the version; it does not supply compatibility evidence, and every run under it must be recorded as opt-in. |
+| Continuous-caption version gate | Explicit operator opt-in override (`UNVERIFIED_OVERRIDE_VERSIONS` in `src/aikey/protocol.py`). The override admits the version for continuous-caption configuration and inventory only; it does not supply compatibility evidence, and every run under it must be recorded as opt-in. |
+| Native index-session gate | Separate from the override, and separate from the console Find Anything feature this contract measures. `NativeIndexSession.__aenter__` (`src/aikey/index_native.py`, used by native pairing and the index commands) checks the controller's reported version through `is_supported_protect_version()` **without** passing `allow_unverified`, so neither `UNVERIFIED_OVERRIDE_VERSIONS` nor `allow_unverified_controller_version` can admit that session. Unless `7.4.114` is in the validated set it fails at start with "The native index controller version is unsupported". |
 | Basic search profile | `clip-basic-v1` |
 | Paired text/image model | `clip-ViT-L-14` |
 | Vector contract | 768 finite, L2-normalized values; cosine similarity |
@@ -68,15 +69,20 @@ example when only one camera can see a vehicle, or when every controllable class
 is already present on the other enrolled cameras — the control window may be
 predeclared so that the control camera holds rows of other classes but none of
 the positive class. That row is recorded as a **scope-isolation control**,
-proving the query does not cross camera or window boundaries, not as a
+proving that the query does not cross the **camera** boundary, not as a
 class-discrimination control; the phase-5 record states which kind each row was.
+It is not evidence about the time boundary, and window isolation is attributed
+only to the disjoint-date row, whose range is verified to hold no eligible match
+on the target camera before it is submitted.
 
 An empty control window is **not** by itself evidence of isolation: a search that
 ignored the camera filter would also return zero if nothing anywhere matched. The
-window is therefore admissible only when at least one crop matching the positive
-concept exists on **another** enrolled camera inside that same window, so a
-filter-ignoring search would have returned something. Where no such crop exists,
-the row is recorded as inconclusive rather than passed.
+window is therefore admissible only when at least one crop on **another** enrolled
+camera inside that same window is one the positive query scores at or above the
+frozen threshold — a crop that merely matches the concept but scores below it
+would not be returned by a filter-ignoring search either, so it cannot carry the
+control. Where no such eligible crop exists, the row is recorded as inconclusive
+rather than passed.
 
 If neither a class-distinct control camera nor a class-free control window can be
 predeclared, the wrong-camera row is **not** run and that camera's acceptance is
@@ -121,7 +127,7 @@ contract:
 | --- | --- | --- |
 | Positive text | Correct camera and date | Predeclared object is in the top five at `30` |
 | Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
-| Wrong camera | Positive text, concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **in which a matching crop exists on a third camera** (scope-isolation, recorded as such) | Zero results at `30` |
+| Wrong camera | Positive text, concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **in which a crop meeting the threshold exists on a third camera** (scope-isolation, recorded as such) | Zero results at `30` |
 | Disjoint date | Positive text, non-overlapping half-open range on the target camera, predeclared after verifying the range holds no eligible matches | Zero results at `30` |
 | Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail, cropped to the object | Same object is rank one at `70` and navigates to the original event |
 | Synthetic image negative | Correct camera/date, UI `IMAGE_SEARCH` | Zero results at `70`, no encoding failure |
@@ -159,3 +165,7 @@ which are still recorded.
 3. Publish phase 5 as a new dated, sanitized evidence record that preserves
    every pass, fail, error and inconclusive outcome, and states the opt-in
    version gate and the crop/threshold limitations above.
+4. Post-run corrections (2026-12-03) separate the native-search admission rule
+   from the continuous-caption override and restate control admissibility in
+   threshold terms. They correct the contract's description; they change no
+   observed result and no recorded outcome.
