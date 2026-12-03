@@ -109,11 +109,16 @@ def backup(run: Runner, container: str, out_dir: Path, profile_path: Path | None
     dump = out_dir / f"search-{stamp}.dump"
     before = counts(run, container)
     descriptor = os.open(dump, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "wb") as output:
-        _exec(run, container, ["pg_dump", "-U", USER, "-d", DATABASE, "-Fc", "--no-owner"], stdout=output)
-        output.flush()
-        os.fsync(output.fileno())
-    after = counts(run, container)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            _exec(run, container, ["pg_dump", "-U", USER, "-d", DATABASE, "-Fc", "--no-owner"], stdout=output)
+            output.flush()
+            os.fsync(output.fileno())
+        after = counts(run, container)
+    except Exception:
+        # Only this invocation won the exclusive create. A partial dump is not a backup.
+        dump.unlink()
+        raise
     if before != after:
         # Protect wrote while dumping; the dump is consistent but the manifest
         # would not describe it. Retry when the index is quiet.

@@ -273,3 +273,20 @@ def test_the_schema_check_cli_exits_nonzero_on_a_mismatch(tmp_path, capsys):
     assert main(["schema-check", "--profile", str(profile)],
                 run=SchemaDouble(embedding_type="vector(384)", widths=(384,))) == 2
     assert json.loads(capsys.readouterr().out)["compatible"] is False
+
+
+def test_failed_dump_does_not_block_retention_or_retry(tmp_path, monkeypatch):
+    fake = FakeContainer()
+    _backup(tmp_path, STAMPS[0], verified=True)
+    monkeypatch.setattr(search_backup.time, "strftime", lambda fmt: STAMPS[-1])
+
+    def disk_full(command, **kwargs):
+        if "pg_dump" in command:
+            kwargs["stdout"].write(b"partial")
+            return subprocess.CompletedProcess(command, 1, b"", b"out of space")
+        return fake(command, **kwargs)
+
+    with pytest.raises(BackupError, match="pg_dump failed"):
+        backup(disk_full, "pg", tmp_path)
+    assert prune(tmp_path, now=NOW)["newest_verified"] == "search-" + STAMPS[0]
+    assert backup(fake, "pg", tmp_path)["counts"] == COUNTS
