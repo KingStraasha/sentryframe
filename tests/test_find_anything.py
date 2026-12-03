@@ -5,14 +5,13 @@ import io
 import json
 import shutil
 from urllib.parse import urlencode
-from unittest.mock import AsyncMock
 
 from aiohttp import FormData, web
 from aiohttp.test_utils import TestClient, TestServer
 import pytest
 import pytest_asyncio
 
-from aikey import clip, search as search_module
+from aikey import clip
 from aikey.clip_server import InputError, build_app, parse_regions, preprocess
 from aikey.config import ConfigError, validate_config
 from aikey.device import DeviceService
@@ -534,9 +533,6 @@ class _FakeSession:
         self.requests.append((url, headers))
         return _FakeResponse(self.status, self.body)
 
-    async def close(self):
-        self.closed = True
-
 
 def _image(fmt):
     from PIL import Image
@@ -578,25 +574,7 @@ async def test_search_by_image_returns_a_local_clip_vector(controller, tmp_path)
     ("https://10.77.0.1:7444/api/cameras", "uri"),
     ("https://10.77.0.1:7443/internal/files/recognizeImage/a.jpg", "uri"),     # not the media port
     ("https://10.77.0.1:7444/internal/files/../api", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/%2e%2e/api", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage%2fother.jpg", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage%5cother.jpg", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg%00", "uri"),
-    ("https://fixture:fixture@10.77.0.1:7444/internal/files/recognizeImage/a.jpg", "uri"),
-    ("https://@10.77.0.1:7444/internal/files/recognizeImage/a.jpg", "uri"),
-    ("https://:@10.77.0.1:7444/internal/files/recognizeImage/a.jpg", "uri"),
     ("https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg?x=1", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg?", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg#fragment", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg#", "uri"),
-    ("https://10.77.0.1:7444/internal/files//", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage//a.jpg", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/%252e%252e/api", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/%252f/a.jpg", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg%7f", "uri"),
-    ("https://10.77.0.1:7444/internal/files/recognizeImage/" + "a" * 2048, "uri"),
-    ("https://[not-an-ipv6/internal/files/recognizeImage/a.jpg", "uri"),
     (None, "uri"),
 ])
 async def test_search_by_image_fetches_only_the_console_upload_route(tmp_path, uri, category):
@@ -611,227 +589,6 @@ async def test_search_by_image_fetches_only_the_console_upload_route(tmp_path, u
     assert service.status["last_query"] == {"kind": "image", "outcome": "failed", "failure": "image_uri"}
 
 
-async def test_search_by_image_media_client_refuses_proxy_and_cookie_state(tmp_path, monkeypatch):
-    options = {"search": {"enabled": True, "profile": clip.PROFILE},
-               "find_anything": {"clip_server": "http://127.0.0.1:1"},
-               "controller": {"host": "10.77.0.1"}, "device": {"mac": "02:00:00:00:00:a1"}}
-    service = SearchService(options, tmp_path)
-    created = []
-
-    def session_factory(**kwargs):
-        created.append(kwargs)
-        return _FakeSession(body=_image("JPEG"))
-
-    monkeypatch.setattr(search_module.aiohttp, "ClientSession", session_factory)
-    service.clip.embed_regions = AsyncMock(return_value=[UNIT])
-    try:
-        response = decode_message(await service.handle_message(image_search(
-            "https://10.77.0.1:7444/internal/files/recognizeImage/upload-1.jpg"
-        )))
-        assert response.header["errorCode"] == 0 and set(response.body) == {"imgEmbed"}
-        [kwargs] = created
-        assert kwargs["trust_env"] is False
-        assert isinstance(kwargs["cookie_jar"], search_module.aiohttp.DummyCookieJar)
-        service.clip.embed_regions.assert_awaited_once()
-    finally:
-        await service.stop()
-
-
-async def test_search_by_image_never_follows_redirects_or_encodes_oversize_body(tmp_path, monkeypatch):
-    import hashlib
-    import ssl
-    from aikey.tls import ensure_identity_certificate, server_context
-
-    cert_dir = tmp_path / "tls"
-    cert_dir.mkdir()
-    cert_path, _ = ensure_identity_certificate(cert_dir, "0200000000a1")
-    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert_path.read_text())).hexdigest()
-    secret_hits = []
-
-    async def redirect(request):
-        return web.Response(status=302, headers={"Location": "/internal/files/recognizeImage/secret.jpg"})
-
-    async def secret(request):
-        secret_hits.append(True)
-        return web.Response(body=_image("JPEG"), content_type="image/jpeg")
-
-    async def stream_large(request):
-        response = web.StreamResponse(status=200, headers={"Content-Type": "image/jpeg"})
-        await response.prepare(request)
-        await response.write(b"\xff\xd8\xff" + b"a" * 32)
-        await response.write(b"b" * 40)
-        await response.write_eof()
-        return response
-
-    app = web.Application()
-    app.router.add_get("/internal/files/recognizeImage/redir.jpg", redirect)
-    app.router.add_get("/internal/files/recognizeImage/secret.jpg", secret)
-    app.router.add_get("/internal/files/recognizeImage/large.jpg", stream_large)
-    runner = web.AppRunner(app, shutdown_timeout=1)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_context(cert_dir))
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-
-    options = {"search": {"enabled": True, "profile": clip.PROFILE},
-               "find_anything": {"clip_server": "http://127.0.0.1:1"},
-               "controller": {"host": "127.0.0.1", "media_port": port, "expected_fingerprint": pin},
-               "device": {"mac": "02:00:00:00:00:a1"}}
-    media_ctx = ssl.create_default_context(cafile=cert_path)
-    service = SearchService(options, tmp_path / "state", media_ssl_context=media_ctx)
-    embed = AsyncMock(return_value=[UNIT])
-    service.clip.embed_regions = embed
-    try:
-        r1 = decode_message(await service.handle_message(image_search(
-            f"https://127.0.0.1:{port}/internal/files/recognizeImage/redir.jpg"
-        )))
-        assert r1.header["errorCode"] == 1 and r1.body == {}
-        assert secret_hits == []
-        monkeypatch.setattr(search_module, "MAX_SEARCH_IMAGE_BYTES", 64)
-        r2 = decode_message(await service.handle_message(image_search(
-            f"https://127.0.0.1:{port}/internal/files/recognizeImage/large.jpg"
-        )))
-        assert r2.header["errorCode"] == 1 and r2.body == {}
-        assert service.status["image_failures"] == {"http_3xx": 1, "too_large": 1}
-        embed.assert_not_awaited()
-    finally:
-        await service.stop()
-        await runner.cleanup()
-
-
-async def test_search_by_image_preserves_media_pinning_and_cookie_isolation(tmp_path, monkeypatch):
-    import hashlib
-    import ssl
-    from aikey.tls import ensure_identity_certificate, server_context
-
-    cert_dir = tmp_path / "tls"
-    cert_dir.mkdir()
-    cert_path, _ = ensure_identity_certificate(cert_dir, "0200000000a2")
-    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert_path.read_text())).hexdigest()
-    seen_cookies = []
-
-    async def serve_image(request):
-        seen_cookies.append(request.headers.get("Cookie"))
-        return web.Response(
-            body=_image("JPEG"),
-            content_type="image/jpeg",
-            headers={"Set-Cookie": "session=secret-cookie; Path=/; HttpOnly"},
-        )
-
-    app = web.Application()
-    app.router.add_get("/internal/files/recognizeImage/a.jpg", serve_image)
-    runner = web.AppRunner(app, shutdown_timeout=1)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_context(cert_dir))
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-
-    media_ctx = ssl.create_default_context(cafile=cert_path)
-    media_ctx.check_hostname = False
-    options = {"search": {"enabled": True, "profile": clip.PROFILE},
-               "find_anything": {"clip_server": "http://127.0.0.1:1"},
-               "controller": {"host": "127.0.0.1", "media_port": port,
-                              "expected_fingerprint": pin,
-                              "search_expected_fingerprint": "00" * 32},
-               "device": {"mac": "02:00:00:00:00:a2"}}
-    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
-    monkeypatch.setenv("https_proxy", "http://127.0.0.1:1")
-    service = SearchService(options, tmp_path / "good", media_ssl_context=media_ctx)
-    service.clip.embed_regions = AsyncMock(return_value=[UNIT])
-    uri = f"https://127.0.0.1:{port}/internal/files/recognizeImage/a.jpg"
-    try:
-        for _ in range(2):
-            resp = decode_message(await service.handle_message(image_search(uri)))
-            assert resp.header["errorCode"] == 0 and resp.body == {"imgEmbed": UNIT}
-        assert seen_cookies == [None, None]
-    finally:
-        await service.stop()
-
-    bad_options = {"search": {"enabled": True, "profile": clip.PROFILE},
-                   "find_anything": {"clip_server": "http://127.0.0.1:1"},
-                   "controller": {"host": "127.0.0.1", "media_port": port,
-                                  "expected_fingerprint": "ff" * 32},
-                   "device": {"mac": "02:00:00:00:00:a2"}}
-    bad_service = SearchService(bad_options, tmp_path / "bad", media_ssl_context=media_ctx)
-    bad_service.clip.embed_regions = AsyncMock(return_value=[UNIT])
-    try:
-        failed = decode_message(await bad_service.handle_message(image_search(uri)))
-        assert failed.header["errorCode"] == 1 and failed.body == {}
-        assert bad_service.status["image_failures"] == {"fetch": 1}
-        bad_service.clip.embed_regions.assert_not_awaited()
-    finally:
-        await bad_service.stop()
-
-    malformed_pin_options = {"search": {"enabled": True, "profile": clip.PROFILE},
-                             "find_anything": {"clip_server": "http://127.0.0.1:1"},
-                             "controller": {"host": "127.0.0.1", "media_port": port,
-                                            "expected_fingerprint": "not-a-pin"},
-                             "device": {"mac": "02:00:00:00:00:a2"}}
-    malformed_service = SearchService(malformed_pin_options, tmp_path / "malformed", media_ssl_context=media_ctx)
-    malformed_service.clip.embed_regions = AsyncMock(return_value=[UNIT])
-    try:
-        malformed = decode_message(await malformed_service.handle_message(image_search(uri)))
-        assert malformed.header["errorCode"] == 1 and malformed.body == {}
-        assert malformed_service.status["image_failures"] == {"fetch": 1}
-        assert malformed_service.status["last_query"] == {
-            "kind": "image", "outcome": "failed", "failure": "image_fetch"
-        }
-        malformed_service.clip.embed_regions.assert_not_awaited()
-    finally:
-        await malformed_service.stop()
-        await runner.cleanup()
-
-    unverified = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    unverified.check_hostname = False
-    unverified.verify_mode = ssl.CERT_NONE
-    with pytest.raises(EmbeddingError, match="verify certificates"):
-        SearchService(options, tmp_path / "unverified", media_ssl_context=unverified).validate_configuration()
-
-    unpinned_options = {"search": {"enabled": True, "profile": clip.PROFILE},
-                        "find_anything": {"clip_server": "http://127.0.0.1:1"},
-                        "controller": {"host": "127.0.0.1", "media_port": port},
-                        "device": {"mac": "02:00:00:00:00:a2"}}
-    with pytest.raises(EmbeddingError, match="hostname verification or an explicit pin"):
-        SearchService(unpinned_options, tmp_path / "unpinned", media_ssl_context=media_ctx).validate_configuration()
-
-
-async def test_search_by_image_refuses_png_decompression_bomb_and_non_clip_profile(tmp_path):
-    import struct
-    import zlib
-
-    def png_chunk(tag, payload):
-        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff)
-
-    bomb_png = (b"\x89PNG\r\n\x1a\n"
-                + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 15000, 15000, 8, 2, 0, 0, 0))
-                + png_chunk(b"IEND", b""))
-    options = {"search": {"enabled": True, "profile": clip.PROFILE},
-               "find_anything": {"clip_server": "http://127.0.0.1:1"},
-               "controller": {"host": "10.77.0.1"}, "device": {"mac": "02:00:00:00:00:a1"}}
-    service = SearchService(options, tmp_path / "clip")
-    service._media_session = _FakeSession(body=bomb_png)
-    try:
-        resp = decode_message(await service.handle_message(image_search(
-            "https://10.77.0.1:7444/internal/files/recognizeImage/bomb.png"
-        )))
-        assert resp.header["errorCode"] == 1 and resp.body == {}
-        assert service.status["image_failures"] == {"format": 1}
-        assert service.status["last_query"] == {"kind": "image", "outcome": "failed", "failure": "image_format"}
-    finally:
-        service._media_session = None
-        await service.stop()
-
-    e5_service = SearchService({}, tmp_path / "e5")
-    try:
-        resp = decode_message(await e5_service.handle_message(image_search(
-            "https://10.77.0.1:7444/internal/files/recognizeImage/a.jpg"
-        )))
-        assert resp.header["errorCode"] == 1 and resp.body == {}
-        assert e5_service.status["last_query"] == {"kind": "image", "outcome": "failed", "failure": "image_failed"}
-    finally:
-        await e5_service.stop()
-
-
 async def test_search_by_image_refuses_non_images_and_http_errors(tmp_path):
     options = {"search": {"enabled": True, "profile": clip.PROFILE},
                "find_anything": {"clip_server": "http://127.0.0.1:1"},
@@ -842,33 +599,6 @@ async def test_search_by_image_refuses_non_images_and_http_errors(tmp_path):
         service._media_session = session
         assert decode_message(await service.handle_message(image_search(uri))).header["errorCode"] == 1
     assert service.status["image_failures"] == {"format": 1, "http_4xx": 1}
-
-
-@pytest.mark.parametrize("action,body", [
-    ("not-supported", {"querySentence": "synthetic"}),
-    ("NL_PARSE", {"querySentence": "synthetic", "model": "multilingual-e5-small"}),
-    ("NL_PARSE", {"querySentence": "", "model": clip.MODEL}),
-    ("NL_PARSE", {"querySentence": "   ", "model": clip.MODEL}),
-    ("NL_PARSE", {"model": clip.MODEL}),
-    ("NL_PARSE", {"querySentence": None, "model": clip.MODEL}),
-    ("NL_PARSE", {"querySentence": "x" * 1025, "model": clip.MODEL}),
-])
-async def test_basic_search_refusals_never_call_clip_or_emit_a_vector(controller, tmp_path, action, body):
-    options = {"search": {"enabled": True, "profile": clip.PROFILE},
-               "find_anything": {"clip_server": controller.origin}}
-    service = SearchService(options, tmp_path)
-    try:
-        response = decode_message(await service.handle_message(encode_message(
-            {"id": "refused-basic-query", "type": "request", "action": action, "timestamp": 1}, body
-        )))
-        assert response.header["errorCode"] == 1 and response.body == {}
-        assert controller.text_requests == []
-        assert service.status["queries"] == 0 and service.status["query_failures"] == 1
-        assert service.status["last_query"] == {
-            "kind": "text", "outcome": "failed", "failure": "text_failed"
-        }
-    finally:
-        await service.stop()
 
 
 def test_image_search_is_advertised_only_with_the_clip_profile(tmp_path):

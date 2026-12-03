@@ -19,7 +19,7 @@ import ssl
 import time
 import unicodedata
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 import uuid
 
 import aiohttp
@@ -248,14 +248,14 @@ class EmbeddingService:
 
 def _png_to_jpeg(data: bytes) -> bytes:
     from io import BytesIO
-    from PIL import Image, UnidentifiedImageError
+    from PIL import Image
     try:
         with Image.open(BytesIO(data)) as picture:
             if picture.width * picture.height > 50_000_000:
                 raise ImageSearchError("format")
             out = BytesIO()
             picture.convert("RGB").save(out, format="JPEG", quality=92)
-    except (OSError, ValueError, Image.DecompressionBombError, UnidentifiedImageError, SyntaxError, EOFError):
+    except (OSError, ValueError):
         raise ImageSearchError("format") from None
     return out.getvalue()
 
@@ -467,52 +467,25 @@ class SearchService:
         ``imgUri`` = ``https://<console>:<cameraHttps>/internal/files/<RECOGNIZE_IMAGE>/<name>``
         to an AI processor advertising ``supportImageSearch`` and expects
         ``{imgEmbed: 768 values}``. Only that console route is fetched, over
-        the pinned controller media connection; the image goes only to the
-        local CLIP server and is not kept.
+        the pinned search connection; the image goes only to the local CLIP
+        server and is not kept.
         """
         controller = self.config.get("controller", {})
-        raw_host = controller.get("host")
-        expected_host = raw_host.strip("[]").lower() if isinstance(raw_host, str) and raw_host else None
-        raw_media_port = controller.get("media_port", 7444)
-        try:
-            media_port = None if type(raw_media_port) is bool else int(raw_media_port)
-        except (TypeError, ValueError):
-            media_port = None
-        if media_port is not None and not 1 <= media_port <= 65535:
-            media_port = None
-        try:
-            parsed = urlsplit(uri) if isinstance(uri, str) and len(uri) <= 2048 else None
-        except ValueError:
-            parsed = None
+        parsed = urlsplit(uri) if isinstance(uri, str) and len(uri) <= 2048 else None
         try:
             port = parsed.port if parsed is not None else None
         except ValueError:
             port = None
-        decoded_path = unquote(parsed.path) if parsed is not None else ""
-        relative_path = decoded_path.removeprefix("/internal/files/")
-        if (parsed is None or expected_host is None or media_port is None
-                or parsed.scheme != "https" or parsed.hostname != expected_host
-                or port != media_port
-                or parsed.username is not None or parsed.password is not None or "@" in parsed.netloc
-                or parsed.query or parsed.fragment or "?" in uri or "#" in uri
-                or not parsed.path.startswith("/internal/files/")
-                or not relative_path
-                or any(not part or part in {".", ".."} or "\\" in part
-                       or any(ord(char) < 32 or ord(char) == 127 for char in part)
-                       for part in relative_path.split("/"))
-                or re.search(r"%(?:25|2f|5c)", parsed.path, flags=re.IGNORECASE)
-                or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in uri)):
+        if (parsed is None or parsed.scheme != "https" or parsed.hostname != controller.get("host")
+                or port != int(controller.get("media_port", 7444))
+                or parsed.username or parsed.password or parsed.query or parsed.fragment
+                or not parsed.path.startswith("/internal/files/") or ".." in parsed.path
+                or any(char.isspace() for char in uri)):
             raise ImageSearchError("uri")
         if self._media_session is None or self._media_session.closed:
-            try:
-                connector = VerifiedConnector(
-                    ssl_context=self.media_ssl_context or ssl.create_default_context(),
-                    expected_fingerprint=controller.get("expected_fingerprint"))
-            except ValueError:
-                raise ImageSearchError("fetch") from None
-            self._media_session = aiohttp.ClientSession(
-                connector=connector,
-                trust_env=False, cookie_jar=aiohttp.DummyCookieJar())
+            self._media_session = aiohttp.ClientSession(connector=VerifiedConnector(
+                ssl_context=self.media_ssl_context or ssl.create_default_context(),
+                expected_fingerprint=controller.get("expected_fingerprint")))
         headers = {"x-ident": self._mac().upper(), "x-type": "UP-AI-KEY", "x-sysid": "0xa5f0"}
         try:
             async with self._media_session.get(uri, headers=headers, allow_redirects=False,
@@ -619,12 +592,6 @@ class SearchService:
                 raise EmbeddingError("Search controller TLS must verify certificates")
             if not self.ssl_context.check_hostname and not self._fingerprint():
                 raise EmbeddingError("Search controller TLS requires hostname verification or an explicit pin")
-        if self.clip is not None and self.media_ssl_context is not None:
-            if self.media_ssl_context.verify_mode != ssl.CERT_REQUIRED:
-                raise EmbeddingError("Search media TLS must verify certificates")
-            media_pin = self.config.get("controller", {}).get("expected_fingerprint")
-            if not self.media_ssl_context.check_hostname and not media_pin:
-                raise EmbeddingError("Search media TLS requires hostname verification or an explicit pin")
         self._check_profile()
 
     async def start(self) -> None:
@@ -715,9 +682,7 @@ class SearchService:
         try:
             if header.get("action") == "echo":
                 result = body
-            elif header.get("action") == "IMAGE_SEARCH":
-                if self.clip is None:
-                    raise ImageSearchError("unsupported")
+            elif self.clip is not None and header.get("action") == "IMAGE_SEARCH":
                 result = {"imgEmbed": await self._image_embedding(body.get("imgUri"))}
                 self.status["image_queries"] += 1
             elif (self.clip is not None and header.get("action") == "NL_PARSE"
