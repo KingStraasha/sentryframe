@@ -1313,9 +1313,11 @@ def migration_plan(state_dir: Path, *, backups_dir: Path | None = None, live_row
         rollback = {"ready": ready, "reason": None if ready else "A cut-over generation lacks its previous profile",
                     "note": "The snapshot table is checked when the rollback runs"}
     else:
-        rollback = {"ready": backup["verified"] and backup["matches_live"] is True,
+        ready = backup["verified"] and backup["matches_live"] is True
+        rollback = {"ready": ready,
                     "reason": backup["reason"] or None,
-                    "note": "No cutover happened; the verified backup restores the live index"}
+                    "note": ("Scratch-restore counts matched; this is not a hybrid-search readiness check"
+                             if ready else "No verified backup with matching counts is established")}
     source_recorded = any(g.get("qualification", {}).get("source_recorded") for g in generations)
     quality_recorded = any(g.get("qualification", {}).get("quality_recorded") for g in generations)
     native_recorded = any(g.get("qualification", {}).get("native_verified_recorded") for g in generations)
