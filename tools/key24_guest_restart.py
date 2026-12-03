@@ -48,6 +48,11 @@ def sample():
     pg_ns = os.readlink(f"/proc/{pg['State']['Pid']}/ns/net")
     require(key_ns == pg_ns and key_ns != os.readlink("/proc/1/ns/net"),
             "services do not share a private network namespace")
+    guest_arch = platform.machine()
+    image_platforms = {
+        role: run(DOCKER + ["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", c["Image"]])
+        for role, c in roles.items()
+    }
     pid = str(key["State"]["Pid"])
     ns = ["nsenter", "--target", pid, "--net", "--"]
     netns = os.readlink(f"/proc/{pid}/ns/net")
@@ -68,7 +73,9 @@ def sample():
         state = json.loads(run(DOCKER + ["inspect", "--format", "{{json .State}}", c["Id"]]))
         require(state["Running"] and state["Pid"] == c["State"]["Pid"] and
                 state["StartedAt"] == c["State"]["StartedAt"], "container changed during probe")
-    return {"machine": Path("/etc/machine-id").read_text().strip(),
+    return {"guest_arch": guest_arch, "image_platforms": image_platforms,
+            "nas_arch_match": guest_arch == "x86_64" and set(image_platforms.values()) == {"linux/amd64"},
+            "machine": Path("/etc/machine-id").read_text().strip(),
             "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
             "engine": run(DOCKER + ["info", "--format", "{{.ID}}"]), "netns": netns,
             "sql": remote.splitlines(), "containers": {
@@ -76,7 +83,7 @@ def sample():
 
 
 def compare(a, b):
-    for k in ("machine", "engine", "sql"):
+    for k in ("machine", "engine", "sql", "guest_arch", "image_platforms"):
         require(a[k] and a[k] == b[k], "guest, engine or cluster changed")
     require(a["boot"] != b["boot"], "guest has not rebooted")
     for role in ("postgres", "emulator"):

@@ -7,7 +7,7 @@ from tools import key24_guest_restart as qa
 
 
 class Trial(unittest.TestCase):
-    def observation(self, tls="t", policy="unless-stopped", pg_mode=None, split=False):
+    def observation(self, tls="t", policy="unless-stopped", pg_mode=None, split=False, guest_arch="x86_64", pg_arch="amd64"):
         ids = ["a"*64, "b"*64]
         rows = [dict(Id=i, Image="image/"+r,
                      Config={"Labels": {"com.docker.compose.service": r,
@@ -21,6 +21,8 @@ class Trial(unittest.TestCase):
         def run(argv, **kwargs):
             if argv[:len(qa.DOCKER)] == qa.DOCKER:
                 a = argv[len(qa.DOCKER):]
+                if a[:2] == ["image", "inspect"]:
+                    return "linux/" + (pg_arch if a[-1] == "image/postgres" else "amd64")
                 if a[0] == "ps":
                     return "\n".join(ids)
                 if a == ["inspect", *ids]:
@@ -40,10 +42,15 @@ class Trial(unittest.TestCase):
             self.assertEqual(argv[-4:], ["-c", qa.SQL, "-c", qa.TCP])
             return sql + "\n127.0.0.1|127.0.0.1|" + tls
 
-        with patch.object(qa, "run", run), patch.object(qa.os, "readlink", side_effect=lambda path: "net:[8]" if path == "/proc/1/ns/net" or (split and path == "/proc/100/ns/net") else "net:[7]"), \
+        with patch.object(qa.platform, "machine", return_value=guest_arch), patch.object(qa, "run", run), patch.object(qa.os, "readlink", side_effect=lambda path: "net:[8]" if path == "/proc/1/ns/net" or (split and path == "/proc/100/ns/net") else "net:[7]"), \
                 patch.object(qa.Path, "resolve", return_value="/mock/device.crt"), \
                 patch.object(qa.Path, "read_text", return_value="fixture"):
             return qa.sample()
+
+    def test_architecture_scope(self):
+        self.assertTrue(self.observation()["nas_arch_match"])
+        self.assertFalse(self.observation(guest_arch="aarch64")["nas_arch_match"])
+        self.assertFalse(self.observation(pg_arch="arm64")["nas_arch_match"])
 
     def test_compare(self):
         a = self.observation()
