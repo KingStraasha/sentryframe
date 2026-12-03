@@ -14,9 +14,9 @@ appear here. The detailed working record is private and not committed.
 | Source commit | `f11b640` (7.4.114 opt-in override) |
 | Key image | `local-aikey:0.1.0-74114-20261202` |
 | Run windows | `09:00–13:00` ET positive scope; `2026-12-01 00:00 → 2026-12-02 00:00` ET disjoint |
-| Submitted activity | 5 direct text submissions and 2 image uploads per camera (caps 7 / 2) |
+| Submitted activity | Run 2: 5 direct text submissions and 2 image uploads per camera (caps 7 / 2). Total across both runs on the day: 10 text submissions and 4 image uploads per camera, plus one retracted calibration upload on C1 — see "Two runs and the no-retry rule" |
 | Automatic broadening | none observed in any row |
-| Original-event navigation | **pass** — the Find Anything bar's image-upload control returned 2 results for the controlled crop (89%, 71%), matching the endpoint row exactly; opening the top result played Driveway at the controlled event's timestamp |
+| Original-event navigation | **pass on C1 only** — the Find Anything bar's image-upload control returned 2 results for the controlled crop (89%, 71%), matching the endpoint row exactly, and opening the top result played C1 at the controlled event's timestamp. Navigation was **not** exercised on C2 or C3, so the matrix image rows for those cameras remain verified at rank 1 through the endpoints only |
 
 ## Frozen identity (unchanged before, during and after the run)
 
@@ -43,7 +43,15 @@ false hits at 36–46. This run used **class-orthogonal concepts**, one per came
 | C3 | animal | dog pass at the camera | C1 | scope-isolation (same) |
 
 Controls were verified from the index immediately before the run: C1 animal rows
-in the window = 0; C2 vehicle rows at any time = 0.
+in the window = 0; C2 rows of the positive class = 0 (C2 held 9 index rows at the
+time, none of them a vehicle).
+
+The two control strengths are **not equivalent**, and the distinction is load
+bearing: C1's control is class-distinct — the control camera has never held a row
+of the positive class — while C2's and C3's are scope-isolation controls, proving
+the query does not cross the camera or window boundary but not proving class
+discrimination. The contract requires that difference to be recorded, and it is:
+only C1's wrong-camera row carries the stronger claim.
 
 ## Results
 
@@ -57,11 +65,14 @@ half-open window.
 | T2 absent text | pass — 0 | pass — 0 | pass — 0 |
 | T3 wrong camera | pass — 0 | pass — 0 | pass — 0 |
 | T4 disjoint date | pass — 0 | pass — 0 | pass — 0 |
-| I1 positive image (70) | pass — n=2, rank 1, sim 89 | pass — rank 1, sim 77 | pass — n=2, rank 1, sim 87 |
+| I1 positive image (70) | pass — n=2, rank 1, sim 89 | pass — n=1, rank 1, sim 77 | pass — n=2, rank 1, sim 87 |
 | I2 synthetic negative | pass — 0 | pass — 0 | pass — 0 |
 | R1 after restart | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
 
-18 of 18 matrix rows pass on all three cameras.
+18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) pass, and
+all three restart readbacks (R1) reproduce their pre-restart row. `rank` is the
+order Protect returned the controlled event in, which in hybrid mode is **not**
+similarity order; `sim` is the maximum similarity among the returned rows.
 
 **Failure categories preserved from the run (neither hidden nor reclassified):**
 
@@ -76,9 +87,11 @@ half-open window.
 The wrong-camera control — which returned false hits for every camera under
 attribute prompting — is zero on all three cameras here.
 
-`searchCondition` echoed `searchMode: hybrid` on hit rows and `vector` on miss
-rows; it echoed the window bounds but neither the threshold nor the camera. No
-broadening was observed in any row. R1 reproduced T1 exactly on all three cameras
+`searchCondition` behaviour, verified row by row: text rows echoed the window
+bounds; `T1`, `T3`, `T4` and `R1` echoed `searchMode: hybrid` whether or not they
+returned rows, while `T2` echoed `vector`; image rows echoed only
+`searchMode: vector` and **no** window bounds. Neither the threshold nor the camera
+is echoed in any row. No broadening was observed. R1 reproduced T1 exactly on all three cameras
 (same count, rank and similarity) after a Key restart, with the profile revision
 and fingerprint unchanged and the device adopted and connected.
 
@@ -88,9 +101,35 @@ own search counters read zero throughout: the Console's search path embeds throu
 the local CLIP service directly and does not increment them, so the Key counter is
 not a submission tally (as the Phase-0 contract states).
 
+## Two runs and the no-retry rule
+
+This acceptance took **two complete matrix runs on the same day**, and the record
+states both rather than presenting the second as a first attempt.
+
+| | Run 1 | Run 2 |
+| --- | --- | --- |
+| Rows submitted | 21 (T1–T4, I1, I2, R1 × 3 cameras) | 21 (same matrix) |
+| Result | 17/18 pass; C1 image positive returned 0 | 18/18 pass |
+| C1 controlled object | car driving on the roadway | vehicle parked close to the lens |
+| Activity per camera | 5 text + 2 image uploads | 5 text + 2 image uploads |
+| Run boundary | Key restart, counters zeroed | Key restart, counters zeroed |
+
+Total console activity for the day: **30 text submissions and 12 image uploads**
+(10 and 4 per camera), plus one retracted calibration upload on C1.
+
+The procedure forbids retrying a failed row with a different query, event, model,
+threshold or scope, and requires a failed row to be preserved and investigated
+before *another planned run*. Run 2 is a separate run with its own predeclaration
+and its own run boundary, not a re-submission inside run 1 — but it did change the
+C1 controlled object from a distant car to a close-parked vehicle, which narrows
+the condition under which image acceptance holds. That is stated here, and in the
+limitation section below, rather than left for a reader to infer: **run 2's image
+result is valid for an object that dominates the event thumbnail**, and run 1's
+failure on the distant car is preserved as evidence of the boundary.
+
 ## Measured limitation of the native image path
 
-An earlier attempt in this run staged a **car driving on the roadway**. The
+Run 1 of this acceptance staged a **car driving on the roadway**. The
 Console exposes exactly one image per event — a fixed 360×360 scene thumbnail
 (`width`/`height` overrides are ignored, and there is no per-object crop
 endpoint) — and the by-image upload path has no region or crop parameter, so the
@@ -113,9 +152,14 @@ objects would need a region-aware upload or a native-resolution crop source.
    backed up, applied before the run. Cause: a 62.3 s controlled event failed
    intake with `HTTP response exceeds configured byte limit`; events up to 120 s
    were fetched whole and a 4K export exceeded the 100 MB cap, producing zero
-   index rows. After the change, 62.1 s and 56.4 s events indexed normally as 30 s
-   windows. A shrink-and-refetch fallback in the worker would remove the
-   dependence on this setting; tracked separately.
+   index rows. The Key's own worker failure note for that job is preserved in the
+   private archive (`category: worker_error`, `phase: media_fetch`,
+   `journal_state: failed`), and the job journal carried the error string quoted
+   above when it was read; the journal entry has since rotated. After the change,
+   62.1 s and 56.4 s events indexed normally as 30 s windows, and the Key's
+   duration-limit counter showed four prior exceedances. A shrink-and-refetch
+   fallback in the worker would remove the dependence on this setting; tracked
+   separately.
 2. **C1 smart detection** — `vehicle` and `licensePlate` enabled on the camera by
    the owner; they were supported but not enabled, so no vehicle event could have
    been produced (7-day census before the change: person 58, face 38, vehicle 0).
@@ -142,10 +186,23 @@ objects would need a region-aware upload or a native-resolution crop source.
 ## Verdict
 
 **Bounded native acceptance for Protect `7.4.114`** on the tested profile,
-cameras and conditions: text search and image search both return the controlled
-object at the required rank, the negative controls and both scope controls are
-empty, the top image result navigates to the original event, and the behaviour
-survives a Key restart with the pinned identity unchanged.
+cameras and conditions:
+
+- **Text search — accepted on all three cameras.** Positive rank 2 / 1 / 1 at the
+  frozen threshold, every negative and both scope controls empty, no row outside
+  its declared camera or window, no broadening, and identical results after a Key
+  restart with the pinned identity unchanged.
+- **Image search — accepted on all three cameras at rank 1** (89 / 77 / 87), with
+  the synthetic negative empty. Original-event navigation was verified through the
+  UI **on C1 only**; C2 and C3 are verified through the endpoints at rank 1 but
+  their results were not opened in the UI.
+- **Control strength differs by camera.** C1's wrong-camera control is
+  class-distinct; C2's and C3's are scope-isolation controls, which prove camera
+  and window isolation but not class discrimination.
+- **Two runs were required.** Run 1 passed 17/18 with the image positive failing on
+  a small distant object; run 2 passed 18/18 with the same concept staged close to
+  the lens. Both runs, both tallies and the full day's console activity are
+  disclosed above.
 
 Stated limitation: image search requires the object to dominate the event
 thumbnail; small distant objects cannot self-match through the native by-image

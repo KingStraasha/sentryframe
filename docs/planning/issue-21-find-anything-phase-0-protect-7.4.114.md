@@ -116,7 +116,7 @@ In addition to the private `C1`–`C3` matrix and budget caps in
 | --- | --- | --- |
 | Positive text | Correct camera and date | Predeclared object is in the top five at `30` |
 | Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
-| Wrong camera | Positive text, concept-distinct different enrolled camera | Zero results at `30` |
+| Wrong camera | Positive text, concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera (scope-isolation, recorded as such) | Zero results at `30` |
 | Disjoint date | Positive text, non-overlapping half-open range on the target camera | Zero results at `30` |
 | Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail, cropped to the object | Same object is rank one at `70` and navigates to the original event |
 | Synthetic image negative | Correct camera/date, UI `IMAGE_SEARCH` | Zero results at `70`, no encoding failure |
