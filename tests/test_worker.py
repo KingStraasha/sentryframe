@@ -30,6 +30,7 @@ class LocalServices:
         self.video_queries = []
         self.media = PNG
         self.media_status = 200
+        self.truncate = False
         self.model_status = 200
         self.callback_status = 200
         self.model_content = DESCRIPTION
@@ -55,6 +56,12 @@ class LocalServices:
         self.requests.append(await request.json())
         self.entered.set()
         await self.release.wait()
+        if self.truncate:
+            response = web.StreamResponse(headers={"Content-Length": "500"})
+            await response.prepare(request)
+            await response.write(b'{"choices":[')
+            request.transport.close()
+            return response
         return web.json_response({"choices": [{"finish_reason": self.finish_reason,
                                               "message": {"content": self.model_content}}]},
                                  status=self.model_status)
@@ -556,3 +563,33 @@ async def test_worker_mtls_and_pin_checked_before_controller_headers(services, t
     finally:
         await good.stop()
         await runner.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("truncated", [True, False])
+async def test_replay_after_truncated_success_or_http_rejection(services, tmp_path, truncated):
+    services.truncate = truncated
+    services.model_status = 200 if truncated else 503
+    worker = JobProcessor(configuration(services), tmp_path)
+    try:
+        with pytest.raises(WorkerError):
+            await worker.handle(command())
+        assert len(services.requests) == 1
+        assert not services.callbacks
+    finally:
+        await worker.stop()
+    services.truncate = False
+    services.model_status = 200
+    worker = JobProcessor(configuration(services), tmp_path)
+    try:
+        if truncated:
+            with pytest.raises(WorkerError, match="uncertain"):
+                await worker.handle(command())
+            assert len(services.requests) == 1
+            assert not services.callbacks
+        else:
+            assert (await worker.handle(command()))["callback"] == "http_accepted"
+            assert len(services.requests) == 2
+            assert len(services.callbacks) == 1
+    finally:
+        await worker.stop()
