@@ -380,7 +380,7 @@ class FaceStore:
             if self.match_policy is not None:
                 scores.append((name, best))
             elif best >= MATCH_THRESHOLD:
-                scores.append((name, round(best, 4)))
+                scores.append((name, best))
         scores.sort(key=lambda item: -item[1])
         if self.match_policy is not None:
             threshold, margin = self.match_policy
@@ -388,7 +388,7 @@ class FaceStore:
                         (len(scores) == 1 or scores[0][1] - scores[1][1] >= margin))
             return (scores[0][0] if accepted else None,
                     [(name, round(score, 4)) for name, score in scores[:3]])
-        return (scores[0][0] if scores else None), scores[:3]
+        return (scores[0][0] if scores else None), [(name, round(score, 4)) for name, score in scores[:3]]
 
 
 def _validate_store(data):

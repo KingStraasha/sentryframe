@@ -484,3 +484,15 @@ def test_existing_camera_fixture_gallery_with_both_rules(tmp_path, options):
     store.enroll("Synthetic Alice", ALICE, embedding_space=space)
     assert store.match(ALICE, embedding_space=space)[0] == "Synthetic Alice"
     assert store.match(STRANGER, embedding_space=space)[0] is None
+
+
+def test_default_match_ranks_by_full_precision_before_display_rounding(tmp_path):
+    import math
+
+    store = FaceStore(tmp_path)
+    for name, score in (("lower", 0.700011), ("higher", 0.700039)):
+        template = [score, math.sqrt(1 - score**2)] + [0.0] * 126
+        store.enroll(name, template, embedding_space="a" * 64)
+    assert store.match(ALICE, embedding_space="a" * 64) == (
+        "higher", [("higher", 0.7), ("lower", 0.7)]
+    )
