@@ -133,7 +133,7 @@ class WorkerError(RuntimeError):
 
 
 class _IncompleteVisionResponse(WorkerError):
-    """A provider accepted the request but its response body was interrupted."""
+    """The provider may have processed the request before the connection was lost."""
 
 
 class _VisionHTTPError(WorkerError):
@@ -2366,6 +2366,9 @@ class JobProcessor:
                         raw = await self._read_response(response, 1024 * 1024)
                     except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError) as exc:
                         raise _IncompleteVisionResponse("Inference response interrupted; outcome uncertain") from exc
+        except aiohttp.ServerDisconnectedError as exc:
+            # The server may have received the entire POST before sending headers.
+            raise _IncompleteVisionResponse("Inference response interrupted; outcome uncertain") from exc
         finally:
             if gate is not None:
                 gate.release()

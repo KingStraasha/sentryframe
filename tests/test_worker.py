@@ -56,6 +56,9 @@ class LocalServices:
         self.requests.append(await request.json())
         self.entered.set()
         await self.release.wait()
+        if self.truncate == "before_headers":
+            request.transport.close()
+            return web.Response()
         if self.truncate:
             response = web.StreamResponse(headers={"Content-Length": "500"})
             await response.prepare(request)
@@ -566,7 +569,7 @@ async def test_worker_mtls_and_pin_checked_before_controller_headers(services, t
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("truncated", [True, False])
+@pytest.mark.parametrize("truncated", [True, "before_headers", False])
 async def test_replay_after_truncated_success_or_http_rejection(services, tmp_path, truncated):
     services.truncate = truncated
     services.model_status = 200 if truncated else 503
