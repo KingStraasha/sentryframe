@@ -81,6 +81,8 @@ The other native multi-slot, camera, restart and sustained-operation requirement
 remain open. ONVIF ingest is not implemented; face enrollment stays outside
 this alpha qualification. Search has known unrelated-query false positives.
 
+For an isolated Apple silicon CLI check of either profile, see the [Apple container smoke procedure](apple-container.md#try-either-alpha-image-without-deploying-it).
+
 ## Install only an actually published subject
 
 1. Obtain the release's signed manifest and verify its source/digest/provenance
