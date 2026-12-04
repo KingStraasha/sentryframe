@@ -39,7 +39,7 @@ and inspect the retained directory, not an existing installation.
     { echo 'Expected the verified immutable Key image reference' >&2; exit 1; }
   : "${CONTROLLER:?}" "${DEVICE_IP:?}" "${PROTECT_VERSION:?}" "${VISION_MODEL:?}"
   mkdir -m 700 key-release-install
-  cd key-release-install
+  cd ./key-release-install
   mkdir -m 700 first-run-state first-run-admin
   printf 'AIKEY_UID=%s\nAIKEY_GID=%s\n' "$(id -u)" "$(id -g)" > .env
   sed "s|VERIFIED_KEY_INDEX|$VERIFIED_KEY_INDEX|" > compose.yaml <<'COMPOSE'
@@ -100,8 +100,8 @@ Do not delete the signing key or password record.
 To inspect the prepared Key, start **only management**:
 
 ```sh
-cd key-release-install
-docker compose -p key-release-install -f compose.yaml up -d --no-deps management
+cd ./key-release-install &&
+  docker compose -p key-release-install -f compose.yaml up -d --no-deps management
 ```
 
 Open `http://127.0.0.1:8765/` on the Docker host; for remote access use an

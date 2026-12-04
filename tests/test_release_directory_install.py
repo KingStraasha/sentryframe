@@ -80,6 +80,24 @@ exec """ + shlex.quote(sys.executable) + """ -m "$mod" "${args[@]}"
         self.assertNotEqual(self.invoke().returncode, 0)
         self.assertEqual((admin.read_bytes(), key.read_bytes()), previous)
 
+    def test_cdpath_cannot_redirect_installation(self):
+        other = self.parent / "other"
+        existing = other / self.project.name
+        existing.mkdir(parents=True)
+        result = self.invoke(CDPATH=str(other))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.project / "first-run-admin/admin-password-record").is_file())
+        self.assertEqual(list(existing.iterdir()), [])
+
+    def test_missing_start_directory_never_invokes_docker(self):
+        [start] = re.findall(r"^```sh\n(.*?)^```$", GUIDE, re.M | re.S)
+        marker = self.parent / "docker-called"
+        self.executable("docker", "#!/bin/sh\ntouch docker-called\n")
+        result = subprocess.run(["bash", "-c", start], cwd=self.parent,
+                                capture_output=True, env=self.env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists())
+
     def test_bad_image_or_missing_model_creates_nothing(self):
         for env in ({"VERIFIED_KEY_INDEX": REF + "\nx"}, {"VERIFIED_KEY_INDEX": "fixture:latest"},
                     {"VISION_MODEL": ""}):
