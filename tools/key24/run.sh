@@ -40,7 +40,8 @@ git -C "$root" archive "$rev" Dockerfile .dockerignore pyproject.toml LICENSE TH
 git -C "$root" show "$rev:tools/key24/build-guest.sh" >build.sh
 cat >user-data <<'CLOUD'
 #!/bin/bash
-set -eu
+set -Eeuo pipefail
+trap 'echo "KEY24 BUILD-FAILED seed" >/dev/ttyS0; systemctl --no-block poweroff' ERR
 mkdir -p /run/key24-seed
 mount -o ro /dev/disk/by-label/cidata /run/key24-seed
 cp /run/key24-seed/build.sh /run/key24-build

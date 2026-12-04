@@ -38,7 +38,7 @@ class Trial(unittest.TestCase):
                 return "net:[7]"
             self.assertEqual(argv[5], "psql")
             self.assertEqual(argv[argv.index("-h")+1], "127.0.0.1")
-            self.assertEqual(kwargs["env"]["PGSSLMODE"], "verify-ca")
+            self.assertEqual(kwargs["env"]["PGSSLMODE"], "verify-full")
             self.assertEqual(argv[-4:], ["-c", qa.SQL, "-c", qa.TCP])
             return sql + "\n127.0.0.1|127.0.0.1|" + tls
 

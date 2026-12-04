@@ -63,7 +63,7 @@ def sample():
     local = run(DOCKER + ["exec", pg["Id"], *args, "-c", SQL])
     # Synthetic guest-only password: passed in child environment, never printed.
     env = {"PATH": os.environ["PATH"], "LC_ALL": "C", "PGCONNECT_TIMEOUT": "3",
-           "PGSSLMODE": "verify-ca", "PGSSLROOTCERT": str(Path("state/device.crt").resolve()),
+           "PGSSLMODE": "verify-full", "PGSSLROOTCERT": str(Path("state/device.crt").resolve()),
            "PGPASSWORD": Path("state/database-password").read_text().rstrip("\r\n")}
     remote = run(ns + [*args, "-h", "127.0.0.1", "-p", "5432", "-c", SQL, "-c", TCP], env=env)
     fields = local.split("|")
