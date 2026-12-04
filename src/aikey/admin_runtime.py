@@ -124,6 +124,8 @@ def _normalize(kind, value):
             "admitted", "exhausted", "deferred_fair_share")} if captions is not None else None)
         result["caption_policy"] = _caption_policy(worker)
         result["speech"] = _counters(worker, "speech", ("refused_long", "clipped"))
+        result["media_window"] = _counters(worker, "media_window",
+            ("narrowed", "exhausted", "skipped_moments"))
         result["reverification"] = _counters(worker, "reverification",
             ("narrowed", "confirmed", "retyped", "unchanged"))
         result["deep"] = _counters(worker, "deep", ("embed_tasks", "crops_embedded",
