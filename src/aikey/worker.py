@@ -512,12 +512,12 @@ def _mp4_export_interval(url):
     parsed = urlsplit(url)
     if parsed.path != "/internal/aiprocessors/video/export":
         return None
-    parts = parsed.query.split("&")
-    if (sum(p.startswith("start=") for p in parts) != 1
-            or sum(p.startswith("end=") for p in parts) != 1):
-        return None
     pairs = parse_qsl(parsed.query, keep_blank_values=True)
-    if sum(k == "format" for k, _ in pairs) != 1:
+    # Check uniqueness on the decoded pairs before dict(pairs) discards duplicates.
+    start_count = sum(k == "start" for k, _ in pairs)
+    end_count = sum(k == "end" for k, _ in pairs)
+    format_count = sum(k == "format" for k, _ in pairs)
+    if start_count != 1 or end_count != 1 or format_count != 1:
         return None
     values = dict(pairs)
     if values.get("format") != "mp4":
@@ -2605,7 +2605,7 @@ class JobProcessor:
                     self.media_window_counts["skipped_moments"] += skipped
                 if not kept_faces and not kept_index:
                     raise WorkerError("No key moments remain inside narrowed media window")
-                payload = {**job.payload, "start": narrowed[0], "end": narrowed[1],
+                payload = {**job.payload, "start": narrowed[0],
                            "_faces": kept_faces}
                 if "_index" in payload:
                     payload["_index"] = kept_index
@@ -2800,7 +2800,7 @@ class JobProcessor:
             if not kept:
                 raise WorkerError("No key moments remain inside narrowed media window")
             decode_job = replace(job, payload={**job.payload, "_start": narrowed[0],
-                                               "_end": narrowed[1], "_objects": kept})
+                                               "_objects": kept})
         prepared = time.monotonic()
         by_time = {}
         for tracker, ts, region, kind in decode_job.payload["_objects"]:
@@ -3158,7 +3158,7 @@ class JobProcessor:
             if not kept:
                 raise WorkerError("No key moments remain inside narrowed media window")
             decode_job = replace(job, payload={**job.payload, "start": narrowed[0],
-                                               "end": narrowed[1], "_index": kept})
+                                               "_index": kept})
         prepared = time.monotonic()
         tags, moments, images = await self._index_objects(decode_job, data, headers, url)
         inferred = time.monotonic()
@@ -3210,7 +3210,7 @@ class JobProcessor:
                     self, url, kind, anchors=moments)
                 if narrowed is not None:
                     eff_start, eff_end = _effective_media_window(headers, narrowed)
-                    payload = {**decode_job.payload, "start": narrowed[0], "end": narrowed[1]}
+                    payload = {**decode_job.payload, "start": narrowed[0]}
                     if "_index" in payload:
                         payload["_index"] = [target for target in payload["_index"]
                                              if eff_start <= target[1] <= eff_end]

@@ -14,7 +14,7 @@ from aiohttp import web
 import pytest
 import pytest_asyncio
 
-from aikey.worker import JobProcessor, WorkerError
+from aikey.worker import JobProcessor, WorkerError, _mp4_export_interval
 
 
 PNG = base64.b64decode(
@@ -893,5 +893,63 @@ async def test_adaptive_media_window_raises_when_zero_moments_survive(
         assert services.requests == services.callbacks == []
         assert processor.status()["media_window"] == {
             "narrowed": 1, "exhausted": 0, "skipped_moments": 2}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_export_end_is_not_the_original_task_end(services, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("Real ffmpeg executable unavailable")
+    video = await _synthetic_mp4(ffmpeg, tmp_path / "short.mp4", duration_s=11)
+    cap = len(video) + 128
+
+    async def responder(request):
+        start, end = _query_interval(request.query_string)
+        if end - start > 35000:
+            return web.Response(body=bytes(cap + 1))
+        return web.Response(body=video, content_type="video/mp4",
+                            headers={"x-start-timestamp": "6000"})
+
+    services.video_responder = responder
+    processor = JobProcessor(_recognize_config(services, ffmpeg, max_video_bytes=cap), tmp_path)
+    try:
+        # The retry asks through 32000, but the supplied media ends before 17000.
+        # Only the original task end (63000) may use the last-frame fallback.
+        with pytest.raises(WorkerError, match="extract a bounded video frame"):
+            await processor.handle(_recognize_command(moments=(1000, 7000, 32000, 50000)))
+        assert [_query_interval(q) for q in services.video_queries] == [(1000, 63000), (1000, 32000)]
+        assert services.requests == services.callbacks == []
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.asyncio
+async def test_adaptive_media_window_rejects_duplicate_query_params(
+        services, tmp_path, forbidden_video_decoder):
+    # _recognize_media rejects duplicate query keys during command normalization,
+    # so exercise _mp4_export_interval and _fetch_adaptive directly.
+    base = "http://h/internal/aiprocessors/video/export?camera=c"
+    assert _mp4_export_interval(
+        f"{base}&st%61rt=1000&start=1000&end=2000&format=mp4") is None
+    assert _mp4_export_interval(
+        f"{base}&start=1000&e%6ed=2000&end=2000&format=mp4") is None
+    assert _mp4_export_interval(
+        f"{base}&start=1000&end=2000&form%61t=mp4&format=mp4") is None
+
+    cap = 512
+    services.video = b"\x00" * (cap + 256)
+    processor = JobProcessor(
+        _recognize_config(services, forbidden_video_decoder, max_video_bytes=cap), tmp_path)
+    try:
+        await processor.start()
+        url = (f"{services.origin}/internal/aiprocessors/video/export"
+               "?camera=c&st%61rt=1000&start=1000&end=63000&format=mp4")
+        with pytest.raises(WorkerError, match="^HTTP response exceeds configured byte limit$"):
+            await processor._fetch_adaptive(url, "video", anchors=[1000, 10000])
+        assert len(services.video_queries) == 1
+        assert processor.status()["media_window"] == {
+            "narrowed": 0, "exhausted": 0, "skipped_moments": 0}
     finally:
         await processor.stop()
