@@ -47,7 +47,7 @@ async def test_profile_config_and_role_registry_are_authenticated_private_saved_
             assert response.headers["Referrer-Policy"] == "no-referrer"
             assert "management-password" not in json.dumps(data)
             assert "database-password" not in json.dumps(data)
-            assert len(data["roles"]["roles"]) == (9 if profile == "aikey" else 4)
+            assert len(data["roles"]["roles"]) == (10 if profile == "aikey" else 4)
             response = await client.get(ROOT + f"/profiles/{profile}/identity")
             assert response.status == 200
             identity = (await response.json())["identity"]

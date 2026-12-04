@@ -384,6 +384,19 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
     profile = config["search"].get("profile", "e5-session-v1")
     if profile not in ("e5-session-v1", "clip-basic-v1"):
         raise ConfigError("search.profile must be e5-session-v1 or clip-basic-v1")
+    nl_parser = config["search"].get("nl_parser")
+    if nl_parser is not None:
+        if not isinstance(nl_parser, dict):
+            raise ConfigError("search.nl_parser must be a configuration object")
+        if nl_parser.get("api_key"):
+            raise ConfigError("Use search.nl_parser.api_key_file instead of an inline API key")
+        if nl_parser.get("api_key_file"):
+            nl_parser["api_key_file"] = str((base / Path(nl_parser["api_key_file"]).expanduser()).resolve())
+        from .search import EmbeddingError as _NLParserError, validate_nl_parser_config
+        try:
+            validate_nl_parser_config(nl_parser, lab=runtime["mode"] == "lab", require_api_key=False)
+        except _NLParserError as exc:
+            raise ConfigError(str(exc)) from None
     if config.get("find_anything") is not None or profile == "clip-basic-v1":
         from .clip import ClipError, validate_find_anything_config
         try:
