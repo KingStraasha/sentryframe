@@ -159,3 +159,18 @@ Record the digest, architecture and exit status; a proxy refusal is not a
 registry visibility verdict. This checks anonymous delivery only, not the
 release signature, the startup configuration, or the first Protect result.
 Do not change the visibility of the private alpha package for this test.
+
+After both download checks succeed, release maintainers can generate a
+standalone Compose file for a compatible **fresh Key** build:
+
+```sh
+python3 tools/install/render-key-project.py "$VERIFIED_KEY_INDEX" > compose.key-install.yaml
+docker compose -f compose.key-install.yaml config --quiet
+```
+
+Generate and validate the file in release staging, not on the user's NAS.
+Distribute it only with the matching verified release. It has no build step,
+retains the restrictions of the source project, and refuses to create the
+state mount implicitly. Prepare a new private state directory and initialize
+its config as described above before starting. This is not an existing-Key
+migration, a registry visibility change, or a tested Synology wizard.
