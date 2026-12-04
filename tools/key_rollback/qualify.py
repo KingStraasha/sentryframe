@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import uuid
 
 
 def qualify(a, b):
@@ -27,13 +28,22 @@ def qualify(a, b):
             raise SystemExit("not a native preloaded digest-pinned Linux AI Key image")
 
     def run(ref, phase, args=(), state=None):
-        command = docker + ["run", "--rm", "-i", "--network=none", "--pull=never",
+        name = "aikey-rollback-" + uuid.uuid4().hex
+        command = docker + ["run", "--name", name, "--rm", "-i", "--network=none", "--pull=never",
                             "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
                             "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:mode=1777"]
         if state is not None:
             command += ["--volume", f"{state}:/state"]
-        return subprocess.check_output(command + ["--entrypoint", "python", ref, "-", phase,
+        try:
+            return subprocess.check_output(command + ["--entrypoint", "python", ref, "-", phase,
                                                   *args], input=script, timeout=150).decode().strip()
+        except BaseException:
+            subprocess.run(docker + ["rm", "-f", name], capture_output=True, timeout=30)
+            remaining = subprocess.check_output(docker + ["ps", "-aq", "--filter",
+                                                          f"name=^/{name}$"], timeout=30)
+            if remaining.strip():
+                raise RuntimeError("failed to remove isolated test container")
+            raise
 
     av = run(a, "version")
     bv = run(b, "version", [av])
