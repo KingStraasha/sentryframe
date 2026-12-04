@@ -1,5 +1,51 @@
 # Apple container on macOS
 
+## Try either alpha image without deploying it
+
+Apple's `container` CLI runs the project's **Linux ARM64 OCI images** on Apple
+silicon. There is no project macOS installer in this path. On a host with an
+already running Apple container system, check `container --version` and
+`container system status`. The commands here were exercised with 1.6.1.
+
+**Published images:** first [verify the alpha manifest and select the two
+profile-specific immutable references](alpha-release.md#exact-published-subjects).
+Both profiles share a private staging package that also retains an earlier incident version. Do not make that package public to enable these downloads; see the [registry recovery record](legal/private-registry-recovery.md#incident-retained-not-erased). With appropriate registry access, set `KEY_IMAGE` and
+`PORT_IMAGE` to those verified references, then pull:
+
+```sh
+container image pull --platform linux/arm64 "${KEY_IMAGE:?verified AI Key digest required}" &&
+container image pull --platform linux/arm64 "${PORT_IMAGE:?verified AI Port digest required}"
+```
+
+If either pull fails, stop. Do not retry with a mutable tag or disable TLS.
+An alternative without registry access is to build both profiles locally from
+a clean, verified alpha source tree, with a running builder. Choose unused
+local tags. These are **local builds, not the signed GHCR subjects**:
+
+```sh
+KEY_IMAGE=local-aikey-alpha:arm64-test
+PORT_IMAGE=local-aiport-alpha:arm64-test
+container build --platform linux/arm64 --file Dockerfile --tag "$KEY_IMAGE" . &&
+container build --platform linux/arm64 --file Dockerfile.aiport-candidate --tag "$PORT_IMAGE" .
+```
+
+Only after both pulls or both builds succeed, check the **default entrypoints**
+without a network interface other than loopback, published ports, credentials,
+state mounts, or a running application service:
+
+```sh
+container run --rm --platform linux/arm64 --network none --read-only "$KEY_IMAGE" --help &&
+container run --rm --platform linux/arm64 --network none --read-only "$PORT_IMAGE" --help
+```
+
+Expect `usage: local-aikey` and `usage: local-aiport-candidate`, respectively.
+The disposable guests exit after printing help. This smoke does not qualify
+adoption, inference or upgrades. See the [dated smoke result](evidence/apple-alpha-cli-20261204.md).
+For actual deployment, Key and Port have different state and network needs:
+see the historical Key recipe below and the [AI Port host procedure](aiport-apple-reconcile.md).
+
+## Historical AI Key deployment
+
 This guide uses Apple container 1.4.1 on an Apple silicon Mac. The Linux ARM64 image has been built and run against Protect 7.3.56 on a UniFi console. Native discovery, adoption, an online control connection, matching time synchronization, management-password rotation and reconnect after a planned restart were observed. Factory authentication was rejected after enrollment.
 
 Later tests on Protect 7.3.60 verified one native on-demand description and automatic event captions on G5 Flex and G4 Instant through OpenAI. The on-demand route returned its caption without persisting it. An exact-event GET verified the G5 Flex caption; the G4 Instant caption matched the worker result in the native event panel. Both remained visible after a full Safari page reload. Each used a separate single-use permit. Search and PostgreSQL remained disabled in **those Apple-container trials**. The static protocol research uses Protect 7.2.105 and AI Key firmware 2.2.8, distinct from these live checks.
@@ -218,6 +264,34 @@ On 26 Sep 2026 at 08:41:14 the pinned Mac AI Port was stopped, with no event ope
 For permanent removal or recovery, follow the [uninstall/restore
 boundaries](uninstall-restore.md); retain identity, journals and indexes and
 hold the specific supervisor before removing a container.
+
+## Accessing the management service from the Mac
+
+The Key process and the management web service are separate. Starting the Key
+alone does not start the web interface. The management pages described here
+were checked in a local development image, **not** the published alpha.
+
+On Apple Container 1.6.1, a Mac HTTPS client could reach a disposable
+management service directly at the container's private IPv4 address without a
+published host port. Use the address reported by `container ls` for the
+management container. For this route, configure the service's `--bind` with
+that address, its `--origin` with the exact HTTPS URL including port, and its
+TLS certificate with that IP in the subject alternative names. The client must
+trust the certificate chain. Recheck the address after recreating a container;
+do not disable certificate checks or switch to a wildcard bind as a workaround.
+
+**Observed:** an unauthenticated request to `/management` redirected to
+`/login`. After signing in with a disposable administrator account, both
+`/management` and `/management/models` returned HTTP 200 and their expected
+page content. A non-persistent macOS WebKit view then followed the login
+redirect, submitted the HTML form, and verified the headings on both
+authenticated pages. Its TLS delegate validated the guest IP and certificate
+chain against the fixture certificate for that session only. This did not
+test default Safari trust, change the Mac trust store, or use a published
+release image. A separate plain HTTP control returned the expected body via
+the guest IP but reset via the published Mac loopback port. Do not rely on that
+forwarding path on the basis of this test. A private IP alone is not an
+access-control boundary; keep authentication and TLS enabled.
 
 ## Networking limits and later search work
 

@@ -8,6 +8,7 @@ import json
 
 from aiohttp import web
 
+from . import __version__
 from .admin_maintenance import MaintenanceError, _identifier, _REQUEST
 from .config_store import ConfigurationStoreError
 
@@ -97,13 +98,19 @@ class MaintenanceConsole:
             return _error("Maintenance records are unavailable. Viewing this page has not submitted an operation.", 503)
         if not self.api.authenticated(request):
             raise web.HTTPSeeOther("/login")
+        version = ("<section aria-label='Version and recovery'><h2>Version and recovery</h2>"
+                   f"<p>Management application version: <strong>{escape(__version__)}</strong>. "
+                   "This is the console version, not the running Key or Port image digest.</p>"
+                   "<p>This console does not check for new public releases. "
+                   "<a href='/state-backup-preflight'>Check backup readiness</a> before planning an update. "
+                   "A readiness check does not create a backup.</p></section>")
         if view is None:
-            return _page("<h2>No host maintenance connection</h2><p>No operations can be submitted "
+            return _page(version + "<h2>No host maintenance connection</h2><p>No operations can be submitted "
                          "from this installation. Nothing is queued by viewing this page.</p>")
         catalog, history, revisions = view
         catalog = [row for row in catalog if self.api.store(row["profile"]) is not None]
         blocked = any(row["state"] in _UNRESOLVED for row in history)
-        body = ("<p>Only operations reviewed and published by the host are offered. "
+        body = version + ("<p>Only operations reviewed and published by the host are offered. "
                 "Submission does not start a host worker; its availability is not known here. "
                 "A submitted request is not proof of execution or success.</p>")
         if self.site.audit is None:
