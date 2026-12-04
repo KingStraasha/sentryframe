@@ -10,7 +10,9 @@ Use the repository's Releases and its signed manifest for actual availability.
   confirm delivery to Protect.
 - Added caption-model selection and side-by-side comparison at the configured
   provider. Comparison uses the same generated image for both requests and
-  does not send camera frames or change the saved model.
+  does not send camera frames or change the saved model. Processing details separately show
+  the model ID reported by the provider for the last finished caption job;
+  when no ID was reported, the saved model is not substituted.
 - Added a digest-pinned Docker Compose project with optional management service,
   an Apple Container setup guide for ARM64, and recovery instructions for the
   separate administrator state. The Compose login was exercised on Linux AMD64;
