@@ -61,16 +61,22 @@ boot() {
 }
 diagnose() {
     # Never stream an unfiltered serial console (cloud-init may print key material).
-    local msg
-    msg=$(tr -d '\r' <"$1.serial" | grep -Ex 'KEY24 (BUILD-FAILED (seed|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-FAILED (preflight|initialize|compose|readiness|probe))' | tail -1) || msg='no sanitized stage marker'
-    die "$1: $msg"
+    local msg reason
+    case $2 in
+        receipt) reason='guest exited without expected receipt' ;;
+        124) reason='host boot timeout' ;;
+        137) reason='QEMU killed (possibly timeout escalation)' ;;
+        *) reason="QEMU/timeout exit $2" ;;
+    esac
+    msg=$(tr -d '\r' <"$1.serial" | grep -aEx 'KEY24 (BUILD-FAILED (seed|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-(FAILED|STAGE) (preflight|engine|initialize|compose|readiness|probe))' | tail -1) || msg='no sanitized stage marker'
+    die "$1: $reason; $msg"
 }
-boot build 70m -nic user,model=virtio-net-pci -drive file=seed.iso,media=cdrom,readonly=on,format=raw || diagnose build
-grep -qx 'KEY24 BUILD-OK' <(tr -d '\r' <build.serial) || diagnose build
+boot build 70m -nic user,model=virtio-net-pci -drive file=seed.iso,media=cdrom,readonly=on,format=raw || diagnose build "$?"
+grep -qx 'KEY24 BUILD-OK' <(tr -d '\r' <build.serial) || diagnose build receipt
 printf 'source=%s\ncloud_image_sha256=%s\n' "$rev" "$hash" >../inputs.txt
 for phase in before after; do
-    boot "$phase" 10m -nic none || diagnose "$phase"
-    grep -q "^KEY24 RESULT $phase " "$phase.serial" || diagnose "$phase"
+    boot "$phase" 10m -nic none || diagnose "$phase" "$?"
+    grep -q "^KEY24 RESULT $phase " "$phase.serial" || diagnose "$phase" receipt
     python3 - "$phase" <<'PY'
 import json, sys
 from pathlib import Path

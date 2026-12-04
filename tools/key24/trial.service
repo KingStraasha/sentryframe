@@ -1,11 +1,12 @@
 [Unit]
 Description=Isolated key24 reboot observation
 After=docker.service
-Requires=docker.service
+Wants=docker.service
 [Service]
-Type=oneshot
+# Do not hold multi-user.target open while Docker creates transient units.
+Type=exec
 WorkingDirectory=/opt/key24
 ExecStart=/bin/bash /opt/key24/tools/key24/offline-guest.sh
-TimeoutStartSec=7min
+RuntimeMaxSec=7min
 [Install]
 WantedBy=multi-user.target
