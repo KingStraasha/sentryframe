@@ -1260,6 +1260,9 @@ matching/grouping/search, quality or a currently running worker using this state
 
 ### Management with the generated Linux Docker project
 
+For a fresh Linux installation with a verified image and no checkout, use the
+[release-directory Key and management recipe](release-directory-install.md).
+
 For a fresh, prepared Key project the release-side Compose generator accepts
 `--management`. This adds an optional service using the same pinned Key image
 and the same state paths; it does not initialize or start either service.

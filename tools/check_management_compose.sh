@@ -37,7 +37,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=management-fixture'
   -out first-run-admin/test.pem >/dev/null 2>&1
 chmod 600 first-run-admin/test.{pem,key}
 run=(run --rm -T --pull never --no-deps)
-"${compose[@]}" "${run[@]}" emulator init --state-dir /state/key/state --config /state/key/config.json --controller 127.0.0.1
+# Exercise the release-directory operator's offline preparation command, not
+# low-level init. These documentation addresses are never contacted by setup.
+"${compose[@]}" "${run[@]}" emulator setup --directory /state/key \
+  --controller 192.0.2.1 --device-ip 192.0.2.110 --protect-version 7.3.74 \
+  --provider ollama --model fixture-vision
 "${compose[@]}" "${run[@]}" management init --state-dir /admin --generate
 "${compose[@]}" up --no-deps --pull never -d management
 origin=https://127.0.0.1:8765
