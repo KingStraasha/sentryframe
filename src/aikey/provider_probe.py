@@ -165,11 +165,15 @@ async def probe_vision(provider) -> dict:
                 attempted = True
                 async with session.post(url, headers=headers, json=payload,
                                         allow_redirects=False) as response:
-                    reply = provider.parse_response(await _read_reply(response))
+                    body = await _read_reply(response)
+                    reply = provider.parse_response(body)
+                    reported = body.get("model")
             finished = time.monotonic()
             if not started <= finished < deadline:
                 raise ProbeError("probe_unavailable")
             return {"synthetic_image_matched": reply == answer,
+                    "reported_model_matches_request": (reported == provider.model
+                        if isinstance(reported, str) and reported else None),
                     "elapsed_ms": round((finished - started) * 1000),
                     "model_identity_verified": False, "quality_verified": False}
     except ProbeError:

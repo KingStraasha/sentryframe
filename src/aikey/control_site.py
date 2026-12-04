@@ -75,6 +75,7 @@ button { margin-top: 1.2rem; border: 0; border-radius: 6px; padding: .7rem 1rem;
 table { width: 100%; border-collapse: collapse; background: white; }
 th, td { padding: .65rem; text-align: left; border-bottom: 1px solid #d9e2eb; }
 .scroll, .table-scroll { max-width: 100%; overflow-x: auto; }
+.fleet-entry { display:inline-block; padding:.45rem .8rem; border-radius:.5rem; background:#075953; color:white; text-decoration:none; }
 :focus-visible { outline: 3px solid #075bd8; outline-offset: 3px; }
 .skip-link { position: absolute; top: .5rem; left: .5rem; transform: translateY(-200%);
              background: white; color: #075bd8; padding: .6rem; z-index: 1; }
@@ -92,13 +93,13 @@ def _safe(value: object) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
-def _page(title: str, body: str, *, landmark: bool = True, status: int = 200) -> web.Response:
+def _page(title: str, body: str, *, landmark: bool = True, status: int = 200, extra_style: str = "") -> web.Response:
     if landmark:
         body = ("<a class='skip-link' href='#main'>Skip to main content</a>"
                 f"<main id='main' tabindex='-1'>{body}</main>")
     markup = ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
               "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-              f"<title>{_safe(title)}</title><style>{_STYLE}</style></head>"
+              f"<title>{_safe(title)}</title><style>{_STYLE}{extra_style}</style></head>"
               f"<body>{body}</body></html>")
     return web.Response(text=markup, status=status, content_type="text/html", headers={
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
@@ -229,6 +230,8 @@ class ControlSite:
     def app(self) -> web.Application:
         app = web.Application(client_max_size=8192)
         app.router.add_get("/", self.index)
+        app.router.add_get("/management", self.management)
+        app.router.add_get("/management/models", self.caption_workspace)
         app.router.add_get("/cameras", self.cameras)
         app.router.add_get("/camera-status", self.native_camera_status_page)
         app.router.add_get("/aiport-rollout", self.rollout_page)
@@ -909,6 +912,24 @@ class ControlSite:
         return "<nav aria-label='Configuration areas'><p>"+' · '.join(
             f"<a href='{url}'>{_safe(label)}</a>" for url,label in links)+'</p></nav>'
 
+    async def management(self, request):
+        from .management import overview
+        return await overview(self, request)
+
+    async def caption_workspace(self, request):
+        from .management import STYLE
+        cookie = self._session(request)
+        csrf = self.security.csrf_token(cookie) if cookie else None
+        if not csrf:
+            raise web.HTTPSeeOther("/login")
+        if not self.aikey:
+            raise web.HTTPNotFound()
+        return _page("Caption model", "<div class='ops'><header class='mast'><span>Local AI / Operations</span>"
+                     "<a href='/management'>Fleet overview</a></header><div class='hero'>"
+                     "<span class='eyebrow'>Model workspace / AI Key</span><h1>Caption model</h1>"
+                     "<p>Choose the model used to describe camera events.</p></div>"
+                     + self._role_models_section(csrf, caption_only=True) + "</div>", extra_style=STYLE)
+
     async def index(self, request: web.Request) -> web.Response:
         cookie = self._session(request)
         if cookie is None:
@@ -933,7 +954,7 @@ class ControlSite:
                   if request.query.get("rolledback") == "1" else "")
         undo_form = self._undo_form("aikey", "AI Key", self.aikey.provider_rollback_status(), csrf) if key is not None else ''
         body = ("<div class='row'><div><h1>Local AI processor</h1>"
-                "<p class='muted'>Provider and model settings for configured Protect profiles.</p>"
+                "<p class='muted'>Provider and model settings for configured Protect profiles. <a class='fleet-entry' href='/management'>Open fleet overview →</a></p>"
                 "</div><form method='post' action='/logout'>"
                 f"<input type='hidden' name='csrf' value='{_safe(csrf)}'>"
                 "<button>Sign out</button></form></div>" + notice +
@@ -1569,13 +1590,15 @@ class ControlSite:
                          "<p><a href='/'>Back to settings</a></p>")
         self._audit("speech_provider", "saved", "aikey")
         raise web.HTTPSeeOther("/?saved=1")
-    def _role_models_section(self, csrf: str) -> str:
+    def _role_models_section(self, csrf: str, *, caption_only=False) -> str:
         """Per-role models, one revision-checked form per editable role (#17)."""
         rows = []
         stores = ([("aikey", "AI Key", self.aikey)] if self.aikey is not None else []) + [
             (profile, "this AI Port" if profile == "aiport" else "AI Port " + profile.partition(":")[2],
              store) for profile, store in self.aiports.items()]
         for profile, title, store in stores:
+            if caption_only and profile != "aikey":
+                continue
             try:
                 revision = store.snapshot().revision
                 roles = store.role_models()
@@ -1583,6 +1606,8 @@ class ControlSite:
                 rows.append(f"<tr><td>{_safe(title)}</td><td colspan='3'>unavailable</td></tr>")
                 continue
             for role, info in roles.items():
+                if caption_only and role != "caption":
+                    continue
                 label = self._ROLE_LABELS.get(role, role)
                 if info["editable"]:
                     control = ("<form method='post' action='/role-model-preview'>"
@@ -1610,6 +1635,9 @@ class ControlSite:
                         pass
                 else:
                     control = _safe(self._ROLE_REASONS.get(info["reason"], info["reason"]))
+                if caption_only:
+                    return ("<section class='workspace'><h2>Saved selection</h2><p>" + _safe(info["model"] or "Not configured")
+                            + "</p>" + control + "</section>")
                 rows.append(f"<tr><td>{_safe(title)}</td><td>{_safe(label)}</td>"
                             f"<td>{_safe(info['model'] or '—')}</td><td>{control}</td></tr>")
         return ("<section><h2 id='models-by-role'>Models by role</h2><p class='muted'>Changes only the model of one role; "
@@ -1723,12 +1751,16 @@ class ControlSite:
                            "No model was selected, no audio permission or configuration changed, "
                            "and no camera audio was sent. Provider charges may apply.</p>"
                            "<p><a href='/'>Settings</a></p>")
+        reported = report.get("reported_model_matches_request")
+        identity_note = ("Provider reported the requested model ID." if reported is True else
+                         "Provider reported a different model ID." if reported is False else
+                         "Provider did not report a model ID.")
         return _page("Synthetic vision test", "<h1>Synthetic vision test</h1>"
                      + f"<p>Profile: {_safe(profile)}; role: {_safe(role)}; "
                        f"model: {_safe(selection['model'])}; destination: {_safe(provider.base_url)}.</p>"
                      + ("<p>The generated image answer matched.</p>" if matched else
                         "<p>The API replied, but the generated image answer did not match.</p>")
-                     + f"<p>Elapsed: {report['elapsed_ms']} ms. This tests one synthetic API path, "
+                     + f"<p>{identity_note}</p><p>Elapsed: {report['elapsed_ms']} ms. This tests one synthetic API path, "
                        "not general modality, internal model identity or recognition quality. "
                        "No model was selected and no configuration changed. No camera media was sent. "
                        "Provider charges may apply.</p><p><a href='/'>Settings</a></p>")
