@@ -83,3 +83,7 @@ abandoned. With writers, restores and retention stopped, inventory every
 manifest's exact dump reference before removing confirmed abandoned files;
 never bulk-delete dotfiles. Unknown orphan legacy files still stop pruning
 for manual review. No existing backup needs conversion.
+
+For isolated AI Key image rollback with a settings change under the newer
+version, use the [digest-pinned qualification](key-image-rollback.md).
+A single-version fixture run does not satisfy this gate.
