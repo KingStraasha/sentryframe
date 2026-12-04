@@ -12,4 +12,14 @@ trap 'rm -rf -- "$tmp"' EXIT
 # Fresh destination per check: a cached host image is not public delivery proof.
 skopeo --override-os linux --override-arch "$2" copy --src-no-creds \
   "docker://$1" "dir:$tmp/image"
+# Check the actual downloaded config; a requested platform alone is not evidence.
+skopeo inspect --config "dir:$tmp/image" > "$tmp/config.json"
+python3 - "$tmp/config.json" "$2" <<'PYCONFIG'
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as file:
+    config = json.load(file)
+if (config.get("os"), config.get("architecture")) != ("linux", sys.argv[2]):
+    sys.exit("Downloaded image does not match the requested platform")
+PYCONFIG
 echo "Anonymous image download completed: linux/$2 $1"

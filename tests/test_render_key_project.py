@@ -29,3 +29,21 @@ class KeyProject(unittest.TestCase):
                        SOURCE.replace("first-run-state:/state", "existing:/state")):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 render(REF, source)
+
+    def test_compose_cli(self):
+        import json
+        import shutil
+        import subprocess
+        import tempfile
+        if not shutil.which("docker"):
+            self.skipTest("Docker CLI not installed")
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "compose.yaml"
+            project.write_text(render(REF, SOURCE))
+            raw = subprocess.check_output(
+                ["docker", "compose", "-f", str(project), "config", "--format", "json"])
+            service = json.loads(raw)["services"]["emulator"]
+            self.assertEqual(service["image"], REF)
+            self.assertNotIn("build", service)
+            self.assertEqual(service["volumes"][0]["target"], "/state")
+            self.assertFalse(service["volumes"][0]["bind"].get("create_host_path", False))
