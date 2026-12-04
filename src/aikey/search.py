@@ -480,11 +480,9 @@ def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[st
 
     # 1a. "N in the evening/afternoon/morning" or "N at night" -> clock hour +/- 30 min
     spoken = re.search(r"\b(?:at|around|about)?\s*(\d{1,2})(?::(\d{2}))?\s+(?:in the\s+(morning|afternoon|evening)|at\s+night)\b", lowered)
-    if spoken:
-        hour, minute, period = int(spoken.group(1)), int(spoken.group(2) or "0"), spoken.group(3) or "night"
-        if 1 <= hour <= 12 and 0 <= minute <= 59:
-            hour = (0 if hour == 12 else hour) if period == "morning" else (12 if hour == 12 else hour + 12)
-            return _clock_window(hour, minute)
+    spoken_window = _resolve_nl_spoken_clock(spoken, anchor_date, _ms, _clock_window) if spoken else None
+    if spoken_window is not None:
+        return spoken_window
 
     # 1b. Explicit digits ("at 7pm", "around 7:30 pm", "at 19:00", "8pm") -> target +/- 30 min
     explicit = (
@@ -518,7 +516,7 @@ def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[st
     if re.search(r"\b(?:dusk|sunset|after dark)\b", lowered):
         return {"startTime": _ms(anchor_date, 18, 0), "endTime": _ms(next_anchor, 0, 0), "timeTag": "evening"}
 
-    # 2. Rolling hours and days
+    # 2. Rolling hours/days and calendar "N days ago"
     hours_match = (re.search(r"\b(\d{1,2})\s+hours?\s+ago\b", lowered)
                    or re.search(r"\b(?:last|past)\s+(\d{1,2})\s+hours?\b", lowered)
                    or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,2})\s+stunden\b", lowered))
@@ -526,12 +524,14 @@ def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[st
         return {"startTime": now_ms - int(hours_match.group(1)) * 3_600_000, "endTime": now_ms, "timeTag": "last_hours"}
     if re.search(r"\b(?:last|past|an?)\s+hour\b|\bhour ago\b|\bletzten?\s+stunde\b", lowered):
         return {"startTime": now_ms - 3_600_000, "endTime": now_ms, "timeTag": "last_hour"}
-    days_match = (re.search(r"\b(\d{1,3})\s+days?\s+ago\b", lowered)
-                  or re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", lowered)
+    days_ago = _resolve_nl_days_ago(lowered, anchor_date, _ms)
+    if days_ago is not None:
+        return days_ago
+    days_match = (re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", lowered)
                   or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,3})\s+tagen?\b", lowered))
     if days_match and 1 <= int(days_match.group(1)) <= 365:
         return {"startTime": now_ms - int(days_match.group(1)) * 86_400_000, "endTime": now_ms, "timeTag": "last_days"}
-    if re.search(r"\b(?:last|past|a)\s+day\b|\bday ago\b", lowered):
+    if re.search(r"\b(?:last|past)\s+day\b", lowered):
         return {"startTime": now_ms - 86_400_000, "endTime": now_ms, "timeTag": "last_days"}
 
     # 3. Cross-midnight "last night"
@@ -1237,3 +1237,34 @@ def _apply_time_rule_tag(result: dict[str, Any], time_tag: Any, now_ms: int | No
         raise NLParseFallbackError("invalid_schema")
     result.update(resolved)
     return result
+
+
+def _resolve_nl_spoken_clock(spoken: re.Match[str], anchor_date: Any, ms_fn: Any, clock_fn: Any) -> dict[str, Any] | None:
+    from datetime import timedelta
+
+    hour, minute, period = int(spoken.group(1)), int(spoken.group(2) or "0"), spoken.group(3) or "night"
+    if not (1 <= hour <= 12 and 0 <= minute <= 59):
+        return None
+    if period == "night":
+        if hour == 12:
+            next_anchor = anchor_date + timedelta(days=1)
+            if minute == 0:
+                return {"startTime": ms_fn(anchor_date, 23, 30), "endTime": ms_fn(next_anchor, 0, 30), "timeTag": "midnight"}
+            target_ms = ms_fn(next_anchor, 0, minute)
+            return {"startTime": target_ms - 1_800_000, "endTime": target_ms + 1_800_000, "timeTag": "midnight"}
+        return clock_fn(hour if hour <= 5 else hour + 12, minute)
+    resolved_hour = (0 if hour == 12 else hour) if period == "morning" else (12 if hour == 12 else hour + 12)
+    return clock_fn(resolved_hour, minute)
+
+
+def _resolve_nl_days_ago(lowered: str, anchor_date: Any, ms_fn: Any) -> dict[str, Any] | None:
+    from datetime import timedelta
+
+    days_ago_match = re.search(r"\b(\d{1,3})\s+days?\s+ago\b", lowered)
+    if days_ago_match and 1 <= int(days_ago_match.group(1)) <= 365:
+        target_date = anchor_date - timedelta(days=int(days_ago_match.group(1)))
+        return {"startTime": ms_fn(target_date, 0, 0), "endTime": ms_fn(target_date + timedelta(days=1), 0, 0), "timeTag": "days_ago"}
+    if not days_ago_match and re.search(r"\b(?:a\s+)?day\s+ago\b", lowered):
+        target_date = anchor_date - timedelta(days=1)
+        return {"startTime": ms_fn(target_date, 0, 0), "endTime": ms_fn(target_date + timedelta(days=1), 0, 0), "timeTag": "days_ago"}
+    return None

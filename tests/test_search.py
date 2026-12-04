@@ -17,6 +17,7 @@ import pytest
 from aikey.protocol import decode_message, encode_message
 from aikey.search import (
     EmbeddingError, EmbeddingService, SearchService, normalize_embedding, parse_query_filters,
+    resolve_nl_time_window,
 )
 from aikey.tls import ensure_identity_certificate, server_context
 
@@ -685,7 +686,7 @@ async def test_image_search_instrumentation_success_fetch_width_and_non_image(tm
     ("someone at the front door at 7pm", "2026-12-03T18:30:00-05:00", "2026-12-03T19:30:00-05:00", "explicit_time"),
     ("car at 7:30pm yesterday", "2026-12-02T19:00:00-05:00", "2026-12-02T20:00:00-05:00", "explicit_time"),
     ("person 2 hours ago", "2026-12-03T13:15:00-05:00", "2026-12-03T15:15:00-05:00", "last_hours"),
-    ("vehicle 3 days ago", "2026-11-30T15:15:00-05:00", "2026-12-03T15:15:00-05:00", "last_days"),
+    ("vehicle 3 days ago", "2026-11-30T00:00:00-05:00", "2026-12-01T00:00:00-05:00", "days_ago"),
     ("parcel at the side door yesterday afternoon", "2026-12-02T12:00:00-05:00", "2026-12-02T18:00:00-05:00", "yesterday_afternoon"),
     ("a neighbour wheeling bins out yesterday evening", "2026-12-02T18:00:00-05:00", "2026-12-03T00:00:00-05:00", "yesterday_evening"),
     ("person around 8 in the evening", "2026-12-03T19:30:00-05:00", "2026-12-03T20:30:00-05:00", "explicit_time"),
@@ -943,3 +944,46 @@ async def test_nl_parser_rule_id_resolution_and_negative_precedence(tmp_path, mo
     finally:
         await service.stop()
         await runner.cleanup()
+
+
+@pytest.mark.parametrize("phrase,expected_start_iso,expected_end_iso,expected_tag", [
+    ("12 at night", "2026-12-03T23:30:00-05:00", "2026-12-04T00:30:00-05:00", "midnight"),
+    ("11 at night", "2026-12-03T22:30:00-05:00", "2026-12-03T23:30:00-05:00", "explicit_time"),
+    ("1 at night", "2026-12-03T00:30:00-05:00", "2026-12-03T01:30:00-05:00", "explicit_time"),
+    ("5 at night", "2026-12-03T04:30:00-05:00", "2026-12-03T05:30:00-05:00", "explicit_time"),
+    ("6 at night", "2026-12-03T17:30:00-05:00", "2026-12-03T18:30:00-05:00", "explicit_time"),
+    ("3 days ago", "2026-11-30T00:00:00-05:00", "2026-12-01T00:00:00-05:00", "days_ago"),
+    ("a day ago", "2026-12-02T00:00:00-05:00", "2026-12-03T00:00:00-05:00", "days_ago"),
+    ("day ago", "2026-12-02T00:00:00-05:00", "2026-12-03T00:00:00-05:00", "days_ago"),
+    ("past 3 days", "2026-11-30T22:00:00-05:00", "2026-12-03T22:00:00-05:00", "last_days"),
+    ("last 3 days", "2026-11-30T22:00:00-05:00", "2026-12-03T22:00:00-05:00", "last_days"),
+    ("past day", "2026-12-02T22:00:00-05:00", "2026-12-03T22:00:00-05:00", "last_days"),
+    ("last day", "2026-12-02T22:00:00-05:00", "2026-12-03T22:00:00-05:00", "last_days"),
+    ("last night", "2026-12-02T20:00:00-05:00", "2026-12-03T06:00:00-05:00", "last_night"),
+    ("yesterday", "2026-12-02T00:00:00-05:00", "2026-12-03T00:00:00-05:00", "yesterday"),
+    ("this morning", "2026-12-03T00:00:00-05:00", "2026-12-03T12:00:00-05:00", "this_morning"),
+    ("around 8 in the evening", "2026-12-03T19:30:00-05:00", "2026-12-03T20:30:00-05:00", "explicit_time"),
+])
+def test_resolve_nl_time_window_night_and_days_ago_fixed_clock(
+    phrase, expected_start_iso, expected_end_iso, expected_tag,
+):
+    now_ms = int(datetime.fromisoformat("2026-12-03T22:00:00-05:00").timestamp() * 1000)
+    expected_start = int(datetime.fromisoformat(expected_start_iso).timestamp() * 1000)
+    expected_end = int(datetime.fromisoformat(expected_end_iso).timestamp() * 1000)
+    assert resolve_nl_time_window(phrase, now_ms, zone="America/New_York") == {
+        "startTime": expected_start,
+        "endTime": expected_end,
+        "timeTag": expected_tag,
+    }
+
+
+def test_resolve_nl_time_window_days_ago_dst_fall_back_25h():
+    now_ms = int(datetime.fromisoformat("2026-11-02T12:00:00-05:00").timestamp() * 1000)
+    expected_start = int(datetime.fromisoformat("2026-11-01T00:00:00-04:00").timestamp() * 1000)
+    expected_end = int(datetime.fromisoformat("2026-11-02T00:00:00-05:00").timestamp() * 1000)
+    assert expected_end - expected_start == 25 * 3_600_000
+    assert resolve_nl_time_window("1 day ago", now_ms, zone="America/New_York") == {
+        "startTime": expected_start,
+        "endTime": expected_end,
+        "timeTag": "days_ago",
+    }
