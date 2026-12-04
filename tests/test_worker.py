@@ -35,6 +35,7 @@ class LocalServices:
         self.truncate = False
         self.model_status = 200
         self.callback_status = 200
+        self.model_metadata = {}
         self.model_content = DESCRIPTION
         self.finish_reason = "stop"
         self.redirect = None
@@ -70,7 +71,7 @@ class LocalServices:
             await response.write(b'{"choices":[')
             request.transport.close()
             return response
-        return web.json_response({"choices": [{"finish_reason": self.finish_reason,
+        return web.json_response({**self.model_metadata, "choices": [{"finish_reason": self.finish_reason,
                                               "message": {"content": self.model_content}}]},
                                  status=self.model_status)
 
@@ -152,7 +153,11 @@ async def test_real_http_media_model_callback_and_persistent_dedup(services, tmp
     config = configuration(services)
     processor = JobProcessor(config, tmp_path)
     try:
+        assert processor.status()["last_caption_model"] == {"observation": "not_observed", "model": None}
+        services.model_metadata = {"model": "fixture/served-v2:quant"}
         result = await processor.handle(command())
+        assert processor.status()["last_caption_model"] == {
+            "observation": "reported", "model": "fixture/served-v2:quant"}
         assert result["callback"] == "http_accepted"
         assert services.callbacks[0]["path"].endswith("/task-1")
         assert services.callbacks[0]["payload"] == {
@@ -169,6 +174,7 @@ async def test_real_http_media_model_callback_and_persistent_dedup(services, tmp
     restarted = JobProcessor(config, tmp_path)
     try:
         assert await restarted.handle(command()) == result
+        assert restarted.status()["last_caption_model"]["observation"] == "not_observed"
         assert len(services.requests) == len(services.callbacks) == 1
         changed = command()
         changed["payload"]["event"] = "different-event"
@@ -176,6 +182,100 @@ async def test_real_http_media_model_callback_and_persistent_dedup(services, tmp
             await restarted.submit(changed)
     finally:
         await restarted.stop()
+
+
+async def test_last_caption_tracks_finish_order_even_when_callback_fails(services, tmp_path, monkeypatch):
+    config = configuration(services)
+    config["worker"]["max_concurrency"] = 2
+    processor = JobProcessor(config, tmp_path)
+    waiting, release = asyncio.Event(), asyncio.Event()
+    post = processor._post_callback
+
+    async def hold_first(job, *args, **kwargs):
+        if job.callback.endswith("/task-A"):
+            waiting.set()
+            await release.wait()
+        return await post(job, *args, **kwargs)
+
+    monkeypatch.setattr(processor, "_post_callback", hold_first)
+    services.model_metadata = {"model": "model-A"}
+    first = asyncio.create_task(processor.handle(command("task-A")))
+    try:
+        await asyncio.wait_for(waiting.wait(), 2)
+        services.model_metadata = {"model": "model-B"}
+        await processor.handle(command("task-B"))
+        assert processor.status()["last_caption_model"] == {"observation": "reported", "model": "model-B"}
+        services.callback_status = 503
+        release.set()
+        with pytest.raises(WorkerError):
+            await first
+        assert processor.status()["last_caption_model"] == {"observation": "reported", "model": "model-A"}
+    finally:
+        release.set()
+        await asyncio.gather(first, return_exceptions=True)
+        await processor.stop()
+
+
+async def test_player_summary_preserves_caption_model(services, tmp_path, monkeypatch):
+    async def frame(*args, **kwargs):
+        return PNG
+
+    processor = JobProcessor(configuration(services), tmp_path)
+    monkeypatch.setattr(processor, "_video_frame", frame)
+    try:
+        services.model_metadata = {"model": "captioner"}
+        await processor.handle(command())
+        services.model_metadata = {"model": "player-only"}
+        await processor.handle({"targetUri": ":7968/on_demand_inference",
+                                "resUrl": "/internal/camera-upload/player-fixture",
+                                "payload": {"cameraId": "c", "eventId": "e", "timestamp": 1000,
+                                            "videoUrl": "/internal/aiprocessors/video/export?start=1000"}})
+        assert services.callbacks[-1]["payload"] == {"description": DESCRIPTION}
+        assert processor.status()["last_caption_model"] == {"observation": "reported", "model": "captioner"}
+    finally:
+        await processor.stop()
+
+
+async def test_synthetic_comparison_cannot_replace_worker_observation(services, tmp_path):
+    from aikey.provider_probe import compare_caption_reply
+    from aikey.providers import VisionProvider
+
+    config = configuration(services)
+    processor = JobProcessor(config, tmp_path)
+    try:
+        services.model_metadata = {"model": "worker-reply"}
+        await processor.handle(command())
+        services.model_metadata = {"model": "probe-only"}
+        probe = VisionProvider(config["inference"], lab=True)
+        _, reported, _ = await compare_caption_reply(probe, PNG)
+        assert reported == "probe-only"
+        assert processor.status()["last_caption_model"] == {
+            "observation": "reported", "model": "worker-reply"}
+    finally:
+        await processor.stop()
+
+
+@pytest.mark.parametrize("replacement", [{}, {"model": "a" * 201}, {"model": {"secret": 1}},
+                                       {"model": "https://private.example"}, {"model": "key-fixture"},
+                                       {"model": "incomplete-response"}])
+async def test_last_caption_without_usable_report_replaces_previous_job(services, tmp_path, replacement):
+    config = configuration(services)
+    config["inference"]["api_key"] = "key-fixture"
+    processor = JobProcessor(config, tmp_path)
+    try:
+        services.model_metadata = {"model": "served"}
+        await processor.handle(command())
+        assert processor.status()["last_caption_model"]["model"] == "served"
+        services.model_metadata = replacement
+        if replacement.get("model") == "incomplete-response":
+            services.finish_reason = "length"
+            with pytest.raises(WorkerError):
+                await processor.handle(command("task-2"))
+        else:
+            await processor.handle(command("task-2"))
+        assert processor.status()["last_caption_model"] == {"observation": "unavailable", "model": None}
+    finally:
+        await processor.stop()
 
 
 @pytest.mark.asyncio
