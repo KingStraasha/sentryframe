@@ -137,12 +137,22 @@ copy/expiry limitations. This guide makes no secure-erasure claim.
    original failures and stop on inconsistency; do not reset approval flags,
    drop an index, erase a journal or retry a potentially charged operation to
    make the check pass.
-5. After isolated checks, plan one native cutover with a rollback artifact and
+5. Before reconnecting, account for the interval **after the recovery point**.
+   A clean journal in an older backup cannot identify work accepted after that
+   backup. Compare the last consistent snapshot with independently retained
+   worker/permit and provider attempt records through the time the original
+   stopped. Check individual jobs, not totals. If the interval is missing,
+   an attempt is uncertain, or newer replay markers cannot be recovered, keep
+   the worker stopped and its restart owner held. Do not reconnect to see what
+   Protect resends. Disabling callbacks is not a guard against model calls.
+   Recover a consistent newer state set and repeat the isolated check before
+   resuming; never synthesize success markers from billing totals.
+6. After isolated checks, plan one native cutover with a rollback artifact and
    observed health/pairing baseline. Only one copy of the identity may connect.
    Resume its intended restart owner only after readiness; check adopted IDs,
    MACs, camera pairings, control/search, streams and actual persisted native
    functions. Do not treat component construction or HTTP 200 as that proof.
-6. Reauthenticate to the control site after restart; old sessions must remain
+7. Reauthenticate to the control site after restart; old sessions must remain
    invalid. Restoring persistent administrator credentials does not authorize
    replaying an old session or automatically re-running a provider test.
 
