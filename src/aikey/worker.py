@@ -133,7 +133,7 @@ class WorkerError(RuntimeError):
 
 
 class _IncompleteVisionResponse(WorkerError):
-    """The provider may have processed the request before the connection was lost."""
+    """The provider may have processed the request without yielding a usable result."""
 
 
 class _VisionHTTPError(WorkerError):
@@ -2290,14 +2290,14 @@ class JobProcessor:
             pass  # No raw exception text in notes/health; preserve the original job failure.
         self._failure_note_counts[outcome] += 1
 
-    async def _read_response(self, response, limit):
+    async def _read_response(self, response, limit, *, limit_error=WorkerError):
         if response.content_length is not None and response.content_length > limit:
-            raise WorkerError(_MEDIA_BYTE_LIMIT_ERROR)
+            raise limit_error(_MEDIA_BYTE_LIMIT_ERROR)
         data = bytearray()
         async for chunk in response.content.iter_chunked(65536):
             data.extend(chunk)
             if len(data) > limit:
-                raise WorkerError(_MEDIA_BYTE_LIMIT_ERROR)
+                raise limit_error(_MEDIA_BYTE_LIMIT_ERROR)
         return bytes(data)
 
     # Protect answers 503 while a just-ended event's recording is not yet
@@ -2459,7 +2459,7 @@ class JobProcessor:
                     if response.status != 200:
                         raise _VisionHTTPError(f"Inference returned HTTP {response.status}")
                     try:
-                        raw = await self._read_response(response, 1024 * 1024)
+                        raw = await self._read_response(response, 1024 * 1024, limit_error=_IncompleteVisionResponse)
                     except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError) as exc:
                         raise _IncompleteVisionResponse("Inference response interrupted; outcome uncertain") from exc
         except asyncio.CancelledError as exc:
@@ -2480,7 +2480,7 @@ class JobProcessor:
                     raise ValueError
                 return description
             except (ValueError, ProviderError) as exc:
-                raise WorkerError("Inference did not return a complete, nonempty text description") from exc
+                raise _IncompleteVisionResponse("Inference did not return a complete, nonempty text description") from exc
 
     @_failure_observed("media_decode")
     async def _audio(self, data):
