@@ -154,7 +154,7 @@ async def test_a_reported_upgrade_revokes_caption_admission_despite_the_old_conf
 
 def test_unverified_override_config_gate_and_boolean_validation(tmp_path):
     assert CONTINUOUS_CAPTION_VERSIONS == {"7.3.60", "7.3.68", "7.3.70", "7.3.74"}
-    assert UNVERIFIED_OVERRIDE_VERSIONS == frozenset({"7.4.110"})
+    assert UNVERIFIED_OVERRIDE_VERSIONS == frozenset({"7.4.110", "7.4.114"})
 
     defaulted = validate_config(_config(tmp_path))
     assert defaulted["worker"]["continuous"]["allow_unverified_controller_version"] is False
@@ -178,6 +178,19 @@ def test_unverified_override_config_gate_and_boolean_validation(tmp_path):
     for bad in ("yes", 1, None):
         with pytest.raises(ConfigError, match="allow_unverified_controller_version"):
             validate_config(_config(tmp_path, allow_unverified_controller_version=bad))
+
+
+def test_protect_7_4_114_is_an_explicit_unverified_override(tmp_path):
+    assert "7.4.114" in UNVERIFIED_OVERRIDE_VERSIONS
+
+    allowed = _config(tmp_path, allow_unverified_controller_version=True)
+    allowed["controller"]["protect_version"] = "7.4.114"
+    assert validate_config(allowed)["controller"]["protect_version"] == "7.4.114"
+
+    refused = _config(tmp_path)
+    refused["controller"]["protect_version"] = "7.4.114"
+    with pytest.raises(ConfigError, match="caption evidence"):
+        validate_config(refused)
 
 
 async def test_unverified_override_device_admission_and_compatibility_status(tmp_path):
