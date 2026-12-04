@@ -1,0 +1,31 @@
+name: Pinned four-image source review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/source-inventory-review.yml'
+      - 'tools/hosted_inventory.py'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    permissions:
+      contents: read
+      actions: read
+    if: github.repository == 'Olli0103/unifi-protect-local-ai' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c106fec6b09f5e71b9ab5f97f9c036d268162118
+          path: image-subject
+          persist-credentials: false
+      - name: Verify the selected main artifacts against pinned upstream and project source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/hosted_inventory.py image-subject

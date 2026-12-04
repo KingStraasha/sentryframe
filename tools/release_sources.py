@@ -86,7 +86,7 @@ def archive_paths(source_root, manifest_pin):
     return ["manifest.json"] + [row["path"] for row in rows]
 
 
-def checked_inventory(sources, pin, directories, revision, project, project_pin):
+def checked_inventory(sources, pin, directories, revision, project, project_pin, *, allow_gaps=False):
     # Invoke the existing CLI, not a self-declared report or stale success receipt.
     argv = [sys.executable, str(Path(__file__).with_name("source_inventory_check.py")),
             "--sources", str(sources), "--manifest-sha256", pin, "--revision", revision,
@@ -96,7 +96,8 @@ def checked_inventory(sources, pin, directories, revision, project, project_pin)
     with tempfile.TemporaryFile() as output:
         result = subprocess.run(argv, stdout=output, stderr=subprocess.DEVNULL,
                                 check=False, timeout=120)
-        require(result.returncode == 0, "source_delivery_inventory_not_zero")
+        require(result.returncode == 0 or (allow_gaps and result.returncode == 1),
+                "source_delivery_inventory_not_zero")
         require(0 < output.tell() <= 8 * 1024**2, "source_delivery_report_limit")
         output.seek(0)
         return gate.load(output.read())
@@ -217,6 +218,29 @@ def preflight_tar(path):
         require(False, "source_delivery_tar_member_refused")
 
 
+def unpack_regular(archive, unpacked):
+    preflight_tar(archive)
+    unpacked.mkdir(mode=0o700)
+    seen, total = set(), 0
+    with tarfile.open(archive, "r:") as source:
+        for item in source:
+            parts = item.name.split("/")
+            require(len(seen) < FILE_LIMIT and len(item.name) <= 4096
+                    and len(parts) <= 32 and item.isfile()
+                    and not item.name.startswith("/") and all(p not in ("", ".", "..") for p in parts)
+                    and "\\" not in item.name and item.name not in seen
+                    and (item.name.startswith(("sources/", "inventories/")) or item.name == "project.tar")
+                    and item.size <= TOTAL_LIMIT, "source_delivery_member_refused")
+            total += item.size
+            require(total <= TOTAL_LIMIT, "source_delivery_size_limit")
+            path = unpacked.joinpath(*PurePosixPath(item.name).parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with source.extractfile(item) as stream, path.open("xb") as target:
+                shutil.copyfileobj(stream, target, length=1024**2)
+            seen.add(item.name)
+    return seen
+
+
 def validate(root, directory, plan):
     """Reconstruct only bounded regular files, then rerun the actual inventory checker."""
     directory = Path(directory)
@@ -241,26 +265,8 @@ def validate(root, directory, plan):
                     require(copied == part["bytes"] and part_digest.hexdigest() == part["sha256"],
                             "source_delivery_digest_mismatch")
         require(digest.hexdigest() == value["sha256"], "source_delivery_digest_mismatch")
-        preflight_tar(archive)
         unpacked = stage / "unpacked"
-        unpacked.mkdir(mode=0o700)
-        seen, total = set(), 0
-        with tarfile.open(archive, "r:") as source:
-            for item in source:
-                parts = item.name.split("/")
-                require(len(seen) < FILE_LIMIT and len(item.name) <= 4096
-                        and len(parts) <= 32 and item.isfile()
-                        and not item.name.startswith("/") and all(p not in ("", ".", "..") for p in parts)
-                        and "\\" not in item.name and item.name not in seen
-                        and (item.name.startswith(("sources/", "inventories/")) or item.name == "project.tar")
-                        and item.size <= TOTAL_LIMIT, "source_delivery_member_refused")
-                total += item.size
-                require(total <= TOTAL_LIMIT, "source_delivery_size_limit")
-                path = unpacked.joinpath(*PurePosixPath(item.name).parts)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with source.extractfile(item) as stream, path.open("xb") as target:
-                    shutil.copyfileobj(stream, target, length=1024**2)
-                seen.add(item.name)
+        seen = unpack_regular(archive, unpacked)
         result = report(root, unpacked, plan)
         allowed = {"sources/" + p for p in archive_paths(unpacked / "sources", value["manifest_sha256"])}
         allowed |= {"inventories/" + arch + "/" + name

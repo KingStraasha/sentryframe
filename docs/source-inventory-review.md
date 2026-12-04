@@ -301,3 +301,30 @@ This remains **source-candidate mapping**, not complete corresponding source,
 reproducible binary builds, optional/database-profile coverage, legal origin/
 redistribution attestation, a signature or release approval. Issues #4/#16
 retain those original requirements. No production image or model was changed.
+
+## Read-only hosted replay for one selected main build
+
+The path-filtered `source-inventory-review.yml` PR check takes its reviewed
+inputs from `tools/hosted_inventory.py`: a successful same-repository push to
+main, its full SHA, run/attempt, and the IDs, sizes and GitHub SHA-256 digests
+of both installation artifacts. The initial selection is run 47445755216
+at c106fec6b09f5e71b9ab5f97f9c036d268162118. This qualifies that subject,
+not the PR checkout. The workflow checks out the selected commit separately
+to produce its project tar; do not substitute the old release's project tar.
+
+The upstream input is the official v0.1.0a1 source index and single archive
+part. Both asset metadata and downloaded bytes must match fixed pins before
+bounded extraction. The existing offline checker rechecks the manifest, original
+source bytes and four profiles. Only aggregate candidate counts and verified
+subject hashes are printed. Neither the old release inventories nor a GitHub
+success conclusion substitutes for this comparison.
+
+No environment, release workflow, registry, artifact upload, cache, signing,
+or dispatch is needed. The hosted check has only contents:read and actions:read.
+Run locally on a permitted network with Python 3.12+, authenticated read-only
+GitHub CLI, and `python3 tools/hosted_inventory.py /path/to/exact-commit-checkout`.
+The selected CI artifacts expire on 18 December 2026 UTC. To review a different
+run, independently check its artifact metadata, update the subject pins and
+the workflow's second checkout together. Never refresh a pin from mismatching
+downloaded bytes. A passing check maps catalogued package candidates only;
+it does not attest rights, reproducibility or complete corresponding source.
