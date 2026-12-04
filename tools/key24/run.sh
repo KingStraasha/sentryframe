@@ -57,12 +57,12 @@ args=(-nodefaults -no-reboot -machine pc -accel "$accel" -cpu "$cpu" -m 4096 -sm
 boot() {
     local phase=$1 limit=$2; shift 2
     timeout --kill-after=10s "$limit" qemu-system-x86_64 \
-        "${args[@]}" -serial "file:$phase.serial" -fw_cfg "name=opt/key24/phase,string=$phase" "$@"
+        "${args[@]}" -serial "file:$phase.serial" -smbios "type=1,sku=$phase" "$@"
 }
 diagnose() {
     # Never stream an unfiltered serial console (cloud-init may print key material).
     local msg
-    msg=$(tr -d '\r' <"$1.serial" | grep -Ex 'KEY24 (BUILD-FAILED (seed|fwmodule|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-FAILED (preflight|initialize|compose|readiness|probe))' | tail -1) || msg='no sanitized stage marker'
+    msg=$(tr -d '\r' <"$1.serial" | grep -Ex 'KEY24 (BUILD-FAILED (seed|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-FAILED (preflight|initialize|compose|readiness|probe))' | tail -1) || msg='no sanitized stage marker'
     die "$1: $msg"
 }
 boot build 70m -nic user,model=virtio-net-pci -drive file=seed.iso,media=cdrom,readonly=on,format=raw || diagnose build
