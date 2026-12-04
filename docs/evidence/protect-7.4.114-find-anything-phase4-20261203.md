@@ -16,7 +16,7 @@ appear here. The detailed working record is private and not committed.
 | Run windows | `09:00–13:00` ET positive scope; `2026-12-01 00:00 → 2026-12-02 00:00` ET disjoint |
 | Submitted activity | Run 2: 5 of 7 permitted text submissions (2 unused) and 2 of 2 permitted image uploads per camera — the image allowance was exhausted. Whole day, counted by kind: **30** matrix text submissions, **12** matrix image uploads, **1** retracted calibration upload, **4** post-run UI uploads, **1** follow-up counter probe, counted outside the two-per-camera image allowance (18 image uploads in total) — see "Two runs and the no-retry rule" |
 | Automatic broadening | none observed in any row |
-| Original-event navigation | **pass on all three cameras** — uploading each camera's controlled crop to the Find Anything image control reproduced that camera's recorded result set (C1: 2 results, 89 and 71; C2: 1 result, 77; C3: 2 results, 87 and 78) and opening the top result played the controlled event on the correct camera each time. Each camera's recorded set was obtained with the filter set to that camera; one stray upload with the previous camera's filter still active is described under Results |
+| Original-event navigation | **observed on all three cameras, outside the upload allowance** — uploading each camera's controlled crop to the Find Anything image control reproduced that camera's recorded result set (C1: 2 results, 89 and 71; C2: 1 result, 77; C3: 2 results, 87 and 78) and opening the top result played the controlled event on the correct camera each time. Each camera's recorded set was obtained with the filter set to that camera; one stray upload with the previous camera's filter still active is described under Results. All three cameras had already spent both permitted image uploads, so these four uploads are over the two-per-camera cap and are observations, not an in-budget acceptance pass |
 
 ## Frozen identity (unchanged before, during and after the run)
 
@@ -48,11 +48,26 @@ time, none of them a vehicle).
 
 The two control strengths are **not equivalent**, and the distinction is load
 bearing: C1's control is class-distinct — the control camera held no row of the
-positive class when the index was verified immediately before the run — while C2's
-and C3's are scope-isolation controls, proving
-the query does not cross the camera or window boundary but not proving class
-discrimination. The contract requires that difference to be recorded, and it is:
-only C1's wrong-camera row carries the stronger claim.
+positive class when the label inventory was verified before the run — while C2's
+and C3's are scope-isolation controls, which address class discrimination not at all.
+
+Under the contract's witness rule, a scope-isolation control claims only the
+boundaries its witnesses cover, and an off-scope camera holding no threshold-meeting
+witness is **untested**, because a search that wrongly included it would also have
+returned zero. The intended control camera for C2 and C3 was `C1`, and `C1` held **no
+animal rows at all** in the window — so it supplied no threshold-30 witness for either
+animal query. The zero results on `C1` for those two rows are therefore recorded as
+observations, and the camera boundary they were meant to test is recorded
+**untested**, not proven. `C1`'s own wrong-camera row rests on a class-distinct
+control and does not depend on a witness on the control camera.
+
+Window isolation is not claimed by any `T3` row: the contract attributes the time
+boundary only to the separate disjoint-date row (`T4`). This record documents the
+predeclaration label check for these controls; the contract's second, immediate
+before-submission re-verification of each witness is held with the private worksheet
+and is not reproduced here. Where a row's submission-time witness and the specific
+boundaries it covered cannot be shown from this record, that boundary is marked
+untested or inconclusive here rather than inferred from a zero result.
 
 ## Results
 
@@ -64,8 +79,8 @@ half-open window.
 | --- | --- | --- | --- |
 | T1 positive text | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
 | T2 absent text | pass — 0 | pass — 0 | pass — 0 |
-| T3 wrong camera | pass — 0 | pass — 0 | pass — 0 |
-| T4 disjoint date | pass — 0 | pass — 0 | pass — 0 |
+| T3 wrong camera | pass — 0 (class-distinct control) | 0 — camera boundary **untested** (no witness on `C1`) | 0 — camera boundary **untested** (no witness on `C1`) |
+| T4 disjoint date | 0 — window boundary **untested** as recorded | 0 — window boundary **untested** as recorded | 0 — window boundary **untested** as recorded |
 | I1 positive image (70) — result-based | pass — n=2, rank 1, sim 89 | pass — n=1, rank 1, sim 77 | pass — n=2, rank 1, sim 87 |
 | I2 synthetic negative — result-based | pass — 0 | pass — 0 | pass — 0 |
 | R1 after restart | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
@@ -75,11 +90,14 @@ ranks and their scores. The per-row image-query counter was not captured for the
 rows (see "Counter readings and what they can support"), so no image row is
 counter-verified and the tally below does not imply otherwise.
 
-18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) pass on
-their returned results, and all three restart readbacks (R1) reproduce their
-pre-restart row. `rank` is the order Protect returned the controlled event in,
-which in hybrid mode is **not** similarity order; `sim` is the maximum
-similarity among the returned rows.
+18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) returned
+their expected result, and all three restart readbacks (R1) reproduce their
+pre-restart row. The absence rows are the exception in kind: `T3` on `C2` and `C3`,
+and `T4` on all three cameras, returned zero but are recorded as **untested**
+boundaries, so they are not counted as evidence of camera or window isolation (see
+"Witness rule" above). `rank` is the order Protect returned the controlled event in,
+which in hybrid mode is **not** similarity order; `sim` is the maximum similarity
+among the returned rows.
 
 **Failure categories preserved from the run (neither hidden nor reclassified):**
 
@@ -101,9 +119,12 @@ attribute prompting — is zero on all three cameras here.
 bounds; `T1`, `T3`, `T4` and `R1` echoed `searchMode: hybrid` whether or not they
 returned rows, while `T2` echoed `vector`; image rows echoed only
 `searchMode: vector` and **no** window bounds. Neither the threshold nor the camera
-is echoed in any row. No broadening was observed. R1 reproduced T1 exactly on all three cameras
-(same count, rank and similarity) after a Key restart, with the profile revision
-and fingerprint unchanged and the device adopted and connected.
+is echoed in any row. No broadening was observed. R1 reproduced T1's result count,
+controlled-event rank and maximum similarity on all three cameras after a Key
+restart, with the profile revision and fingerprint unchanged and the device adopted
+and connected. Event identities were not compared for this record, so "exactly" or
+"identical results" is not claimed: the pre- and post-restart result sets are held
+privately and are not in the repository.
 
 **UI scope check (inadvertent, and informative).** One upload during the
 navigation checks was made with the camera filter still set to C3 while the image
@@ -119,10 +140,12 @@ camera list and no endpoint result escaped its scope.
 
 Activity accounting per camera in run 2: 5 direct text submissions of the 7
 permitted (two text submissions unused) and both permitted image uploads (the
-image allowance exhausted, with no remaining image headroom). Across the whole day
-`C1` received a third image upload (the calibration thumbnail), which exceeded the
+image allowance exhausted, with no remaining image headroom). Within run 1, `C1`
+received a third image upload (the calibration thumbnail) against that run's
 two-per-camera cap; that upload is recorded as an over-cap deviation, not as an
-authorized row. No controller-initiated requests were observed. The Key's
+authorized row. It was not C1's third upload of the day — C1 received two matrix
+uploads in each of the two runs, and the day's four post-run UI uploads sit outside
+the run accounting entirely. No controller-initiated requests were observed. The Key's
 search counters were only ever read at restart boundaries during this run, so they
 cannot evidence per-row activity; the counters are per-process and reset on
 restart. Whether the Console embedded those uploads itself or the reading missed
@@ -148,8 +171,8 @@ Total console activity for the day, counted by kind rather than lumped together:
 | --- | --- | --- |
 | Matrix text submissions | 30 | 5 per camera, per run (2 runs) |
 | Matrix image uploads | 12 | 2 per camera, per run (2 runs) |
-| Calibration upload (retracted) | 1 | C1; measurement source for the 0.5624 figure, not a matrix row; a third upload on that camera, so over the two-upload cap |
-| Post-run UI uploads | 4 | one per camera for navigation, plus one issued while the previous camera's filter was still active |
+| Calibration upload (retracted) | 1 | C1, during run 1; measurement source for the 0.5624 figure, not a matrix row; the third upload on that camera within run 1, so over that run's two-upload cap |
+| Post-run UI uploads | 4 | one per camera for navigation, plus one issued while the previous camera's filter was still active; **over-cap in every case** — all three cameras had already used both permitted image uploads, so these are navigation observations outside the allowance, not in-budget acceptance |
 | Follow-up counter probe | 1 | issued after the run to settle the image-query counter question; outside the two-per-camera image allowance (all three cameras had already used both), so it is a diagnostic reading, not an in-budget acceptance pass; see "Counter readings and what they can support" |
 | **Total image uploads** | **18** | 12 + 1 + 4 + 1 |
 
@@ -196,12 +219,15 @@ whole scene is embedded. The index row is a crop of the native-resolution frame.
 | Controlled object | Calibration cosine: exposed thumbnail vs stored row | Matrix row at 70 |
 | --- | --- | --- |
 | Car on the roadway (~100 px wide in the square) | **0.5624** — from the retracted calibration upload | no rows returned |
-| Truck parked nose-in (fills the frame) | **0.8946** — same value as the returned similarity | rank 1, similarity 89 |
+| Truck parked nose-in (fills the frame) | **0.8946** — calibration cosine, a different scale from the returned similarity | rank 1, similarity 89 |
 
 The car's figure is a measurement of how closely the exposed thumbnail sits to the
 stored row; it is **not** a score returned by the matrix search, which returned
-nothing to score. The truck's figure coincides with its returned similarity because
-the search returned the row that the calibration compared against.
+nothing to score. The two numbers are on different scales — a raw cosine and a
+returned similarity — and are reported side by side without being equated. The
+matrix search returned the row the calibration had compared against; how the search
+score relates to the calibration cosine is not established here and no relationship
+is claimed.
 
 The guide's "uncropped submission is an inconclusive variant" rule applies only to a
 build that exposes a crop control. This one exposes none: the console serves a single
@@ -255,6 +281,15 @@ a native-resolution crop would change the outcome was not tested.
   counted as a matrix row. It was a third image upload on `C1` and therefore
   exceeded the contract's two-upload cap: an overage that was not authorized,
   disclosed here rather than covered by any later grant.
+- The four post-run UI uploads used for the navigation checks are **also over the
+  two-per-camera cap**: run 2 had already spent both permitted image uploads on each
+  of the three cameras, and the guide grants no post-run exemption. They are recorded
+  above as navigation observations outside the allowance, not as an in-budget
+  acceptance pass, and the navigation result is qualified accordingly.
+- The follow-up counter probe is outside the same allowance: all three cameras had
+  already used both permitted image uploads when it was issued. It is a diagnostic
+  reading of the counter, not an acceptance row, and it authorizes no further
+  upload.
 
 ## Verdict
 
@@ -264,22 +299,32 @@ frozen-contract criterion:
 
 - **Text search — accepted on all three cameras.** Positive rank 2 / 1 / 1 at the
   frozen threshold, every negative and both scope controls empty, no row outside
-  its declared camera or window, no broadening, and identical results after a Key
-  restart with the pinned identity unchanged.
+  its declared camera or window, no broadening, and the same result count, rank and
+  maximum similarity after a Key restart with the pinned identity unchanged. Event
+  identities were not compared between the two reads.
+- **Absence rows — scope limits.** `C2`'s and `C3`'s wrong-camera controls are
+  scope-isolation attempts, and their intended control camera held no
+  threshold-meeting witness, so the camera boundary they address is **untested**;
+  their zero results are observations, not isolation evidence. `T4`'s window
+  boundary is likewise untested as recorded. No row in this record proves camera or
+  window isolation. The contract attributes the time boundary only to the
+  disjoint-date row, and this acceptance claims no more than the rows support.
 - **Image search — accepted on results at rank 1 on all three cameras**
   (89 / 77 / 87), with the synthetic negative empty. Original-event navigation was
-  verified through the UI on all three cameras: each of the three camera checks
-  reproduced its recorded result set, and the top result opened the controlled event
-  on the correct camera. The separate wrong-filter upload is not one of those three
-  and is described under Results.
+  **observed**, not accepted: all three cameras had already spent both permitted
+  image uploads, so the navigation checks and their four uploads are over-cap
+  observations. Each of the three checks reproduced its recorded result set and the
+  top result opened the controlled event on the correct camera; the separate
+  wrong-filter upload is not one of those three and is described under Results.
   **Caveat:** the contract's per-row image-query counter criterion was not captured
   for the matrix — the counters were only read at restart boundaries. The single
   follow-up probe shows the counter increments, but does not retroactively verify
   each row. This acceptance is therefore result-based (detections, ranks,
   navigation), not counter-verified.
 - **Control strength differs by camera.** C1's wrong-camera control is
-  class-distinct; C2's and C3's are scope-isolation controls, which prove camera
-  and window isolation but not class discrimination.
+  class-distinct; C2's and C3's are scope-isolation controls, which show class
+  absence but do not establish camera isolation (no threshold-meeting witness on the
+  control camera) and say nothing about the window boundary.
 - **Two runs were required.** Run 1 passed 17/18 with the image positive failing on
   a small distant object; run 2 passed 18/18 with the same concept staged close to
   the lens. Both runs, both tallies and the full day's console activity are
