@@ -148,16 +148,28 @@ async def probe_vision(provider) -> dict:
     Matching this probe tests a single API path, not internal model identity,
     general modality, recognition quality, deployment or provider billing.
     """
+    try:
+        image, answer = _challenge()
+    except Exception:
+        raise ProbeError("probe_not_started") from None
+    reply, reported, elapsed = await _vision_reply(provider, image,
+        "Read the eight uppercase hexadecimal characters in the image. "
+        "Return only those eight characters.")
+    return {"synthetic_image_matched": reply == answer,
+            "reported_model_matches_request": (reported == provider.model
+                if isinstance(reported, str) and reported else None),
+            "elapsed_ms": elapsed,
+            "model_identity_verified": False, "quality_verified": False}
+
+
+async def _vision_reply(provider, image, prompt):
     started = time.monotonic()
     deadline = started + TOTAL_SECONDS
     attempted = False
     try:
         async with asyncio.timeout(TOTAL_SECONDS):
-            image, answer = _challenge()
             provider.max_output_tokens = 128  # A local adapter copy, never saved settings.
-            url, headers, payload = provider.build_request([image],
-                "Read the eight uppercase hexadecimal characters in the image. "
-                "Return only those eight characters.")
+            url, headers, payload = provider.build_request([image], prompt)
             async with aiohttp.ClientSession(connector=ProviderConnector(), trust_env=False,
                     cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
                     headers={"Accept-Encoding": "identity"},
@@ -171,11 +183,7 @@ async def probe_vision(provider) -> dict:
             finished = time.monotonic()
             if not started <= finished < deadline:
                 raise ProbeError("probe_unavailable")
-            return {"synthetic_image_matched": reply == answer,
-                    "reported_model_matches_request": (reported == provider.model
-                        if isinstance(reported, str) and reported else None),
-                    "elapsed_ms": round((finished - started) * 1000),
-                    "model_identity_verified": False, "quality_verified": False}
+            return reply, reported, round((finished - started) * 1000)
     except ProbeError:
         raise
     except ProviderAddressError:
@@ -184,3 +192,33 @@ async def probe_vision(provider) -> dict:
         # A request may already have been charged. Do not return provider
         # exceptions, automatically retry, or promise a no-charge outcome.
         raise ProbeError("probe_unavailable" if attempted else "probe_not_started") from None
+
+
+async def compare_caption_reply(provider, image):
+    """Bound display output and withhold either field if it echoes a credential."""
+    reply, reported, elapsed = await _vision_reply(provider, image,
+        "Describe the shapes, their colors and their relative positions in one sentence.")
+    keys = [v.removeprefix("Bearer ") if k == "Authorization" else v
+            for k, v in provider.headers.items() if k in {"Authorization", "x-api-key"}]
+
+    def display(value, limit):
+        if not isinstance(value, str) or not value.strip():
+            return "Not reported"
+        if any(key and key in value for key in keys):
+            return "Withheld (credential)"
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            return "Withheld (invalid Unicode)"
+        return value[:limit] + ("…" if len(value) > limit else "")
+    return display(reply, 1500), display(reported, 200), elapsed
+
+
+def synthetic_caption_scene():
+    picture = Image.new("RGB", (240, 120), "white")
+    draw = ImageDraw.Draw(picture)
+    draw.ellipse((18, 30, 78, 90), fill="red")
+    draw.rectangle((148, 25, 218, 95), fill="blue")
+    output = BytesIO()
+    picture.save(output, format="PNG")
+    return output.getvalue()
