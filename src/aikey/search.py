@@ -417,14 +417,168 @@ _NL_PARSER_FALLBACK_REASONS = frozenset({
 _MAX_NL_PARSER_RESPONSE_BYTES = 65536
 _MAX_TIME_WINDOW_MS = 366 * 86_400_000
 
-_NL_PARSER_SYSTEM_PROMPT = (
-    "Extract search filters from a security camera query and return ONLY a JSON object with no extra text. "
-    "Allowed top-level keys: objectTypes (required array of strings from: person, vehicle, animal, package, "
-    "face, licensePlate), keyTags (optional array of at most 8 objects {\"matchedWord\": string, \"tags\": "
-    "[string]} where each tag is from: person, vehicle, animal, package), and optional time window fields "
-    "startTime (epoch ms int), endTime (epoch ms int, > startTime), timeTag (short label string). "
-    "Omit startTime, endTime and timeTag when no time window is stated. Never invent other keys or values."
-)
+def _nl_time_anchors(now_ms: int, zone: str) -> tuple[str, Any, dict[str, tuple[int, int]]]:
+    """Compute canonical site-TZ epoch-ms anchors for the NL parser prompt and rules."""
+    from datetime import UTC, datetime, timedelta
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        tz = ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("UTC")
+        zone = "UTC"
+    utc_now = datetime.fromtimestamp(now_ms / 1000, UTC)
+    local_now = utc_now.astimezone(tz)
+    today = local_now.date()
+    yesterday = today - timedelta(days=1)
+    tomorrow = today + timedelta(days=1)
+    day_after = today + timedelta(days=2)
+
+    def ms(d, hour: int = 0, minute: int = 0) -> int:
+        return int(datetime(d.year, d.month, d.day, hour, minute, tzinfo=tz).timestamp() * 1000)
+
+    anchors = {
+        "today": (ms(today, 0), ms(tomorrow, 0)),
+        "yesterday": (ms(yesterday, 0), ms(today, 0)),
+        "tomorrow": (ms(tomorrow, 0), ms(day_after, 0)),
+        "this_morning": (ms(today, 0), ms(today, 12)),
+        "this_afternoon": (ms(today, 12), ms(today, 18)),
+        "this_evening": (ms(today, 18), ms(tomorrow, 0)),
+        "last_night": (ms(yesterday, 20), ms(today, 6)),
+    }
+    return zone, local_now, anchors
+
+
+def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[str, Any] | None:
+    """Deterministic time-window resolver for the NL parser's documented rules.
+
+    Returns ``{"startTime", "endTime", "timeTag"}`` or ``None`` when no time
+    expression is present. Uses site IANA timezone for calendar/time-of-day
+    windows and elapsed UTC milliseconds for rolling hour/day windows.
+    """
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(text, str) or not text.strip():
+        return None
+    lowered = " ".join(unicodedata.normalize("NFC", text.lower()).split())
+    resolved_zone, local_now, anchors = _nl_time_anchors(now_ms, zone)
+    tz = ZoneInfo(resolved_zone)
+    today = local_now.date()
+
+    # 1. Explicit time ("at 7pm", "at 7:30 pm", "at 19:00", "around 7pm") -> target +/- 30 min
+    explicit = re.search(r"\b(?:at|around)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lowered)
+    if explicit and (explicit.group(3) is not None or explicit.group(2) is not None):
+        hour = int(explicit.group(1))
+        minute = int(explicit.group(2) or "0")
+        ampm = explicit.group(3)
+        valid_time = 0 <= minute <= 59
+        if ampm == "am":
+            valid_time = valid_time and 1 <= hour <= 12
+            hour = 0 if hour == 12 else hour
+        elif ampm == "pm":
+            valid_time = valid_time and 1 <= hour <= 12
+            hour = 12 if hour == 12 else hour + 12
+        else:
+            valid_time = valid_time and 0 <= hour <= 23
+        if valid_time:
+            anchor_date = (
+                today - timedelta(days=1) if re.search(r"\b(?:yesterday|gestern|ayer)\b", lowered)
+                else today + timedelta(days=1) if re.search(r"\btomorrow\b", lowered)
+                else today
+            )
+            target_ms = int(datetime(
+                anchor_date.year, anchor_date.month, anchor_date.day, hour, minute, tzinfo=tz
+            ).timestamp() * 1000)
+            half_interval = 30 * 60_000
+            return {
+                "startTime": target_ms - half_interval,
+                "endTime": target_ms + half_interval,
+                "timeTag": "explicit_time",
+            }
+
+    # 2. Rolling hours ("2 hours ago", "last 3 hours", "past hour", "an hour ago")
+    hours_match = (
+        re.search(r"\b(\d{1,2})\s+hours?\s+ago\b", lowered)
+        or re.search(r"\b(?:last|past)\s+(\d{1,2})\s+hours?\b", lowered)
+        or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,2})\s+stunden\b", lowered)
+    )
+    if hours_match:
+        n = int(hours_match.group(1))
+        if 1 <= n <= 72:
+            return {
+                "startTime": now_ms - n * 3_600_000,
+                "endTime": now_ms,
+                "timeTag": "last_hours",
+            }
+    if re.search(r"\b(?:last|past|an?)\s+hour\b|\bhour ago\b|\bletzten?\s+stunde\b", lowered):
+        return {
+            "startTime": now_ms - 3_600_000,
+            "endTime": now_ms,
+            "timeTag": "last_hour",
+        }
+
+    # 3. Rolling days ("3 days ago", "last 2 days", "past day", "a day ago")
+    days_match = (
+        re.search(r"\b(\d{1,3})\s+days?\s+ago\b", lowered)
+        or re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", lowered)
+        or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,3})\s+tagen?\b", lowered)
+    )
+    if days_match:
+        n = int(days_match.group(1))
+        if 1 <= n <= 365:
+            return {
+                "startTime": now_ms - n * 86_400_000,
+                "endTime": now_ms,
+                "timeTag": "last_days",
+            }
+    if re.search(r"\b(?:last|past|a)\s+day\b|\bday ago\b", lowered):
+        return {
+            "startTime": now_ms - 86_400_000,
+            "endTime": now_ms,
+            "timeTag": "last_days",
+        }
+
+    # 4. Time-of-day windows and calendar days in site TZ
+    phrase_rules = (
+        ("last_night", r"\blast night\b|\bletzte nacht\b|\bheute nacht\b|\bvergangene nacht\b|\banoche\b"),
+        ("this_morning", r"\bthis morning\b|\bheute (?:morgen|früh|vormittag)\b|\b(?:esta|hoy por la) mañana\b"),
+        ("this_afternoon", r"\bthis afternoon\b|\bheute nachmittag\b|\b(?:esta|hoy por la) tarde\b"),
+        ("this_evening", r"\bthis evening\b|\btonight\b|\bheute abend\b|\b(?:esta|hoy por la) noche\b"),
+        ("yesterday", r"\b(?:yesterday|gestern|ayer)\b"),
+        ("tomorrow", r"\btomorrow\b"),
+        ("today", r"\b(?:today|heute|hoy)\b"),
+    )
+    for tag, pattern in phrase_rules:
+        if re.search(pattern, lowered):
+            start_ms, end_ms = anchors[tag]
+            return {"startTime": start_ms, "endTime": end_ms, "timeTag": tag}
+    return None
+
+
+def _build_nl_parser_system_prompt(now_ms: int, zone: str) -> str:
+    resolved_zone, local_now, anchors = _nl_time_anchors(now_ms, zone)
+    return (
+        "Extract search filters from a security camera query and return ONLY a JSON object with no extra text. "
+        f"Current time anchor: nowMs={now_ms}, localTime={local_now.isoformat()}, timezone={resolved_zone}. "
+        "Allowed top-level keys: objectTypes (required array of strings from: person, vehicle, animal, package, "
+        "face, licensePlate), keyTags (optional array of at most 8 objects {\"matchedWord\": string, \"tags\": "
+        "[string]} where each tag is from: person, vehicle, animal, package), and optional time window fields "
+        "startTime (epoch ms int), endTime (epoch ms int, > startTime), timeTag (short label string). "
+        "Time resolution rules in site timezone "
+        f"({resolved_zone}): "
+        f"today={list(anchors['today'])}; "
+        f"yesterday={list(anchors['yesterday'])}; "
+        f"tomorrow={list(anchors['tomorrow'])}; "
+        f"this morning (00:00-12:00)={list(anchors['this_morning'])}; "
+        f"this afternoon (12:00-18:00)={list(anchors['this_afternoon'])}; "
+        f"this evening/tonight (18:00-24:00)={list(anchors['this_evening'])}; "
+        f"last night (prev day 20:00 to today 06:00)={list(anchors['last_night'])}; "
+        "explicit time (e.g. 'at 7pm')=[target - 30 min, target + 30 min] in site timezone; "
+        "N hours ago / last N hours=[nowMs - N*3600000, nowMs]; "
+        "N days ago / last N days=[nowMs - N*86400000, nowMs]. "
+        "Whenever the query contains a time expression, you MUST emit both startTime and endTime (and timeTag). "
+        "Omit startTime, endTime and timeTag when no time expression is stated. Never invent other keys or values."
+    )
 
 
 class NLParseFallbackError(RuntimeError):
@@ -533,19 +687,13 @@ class NLQueryParser:
         self._session: aiohttp.ClientSession | None = None
 
     def _build_request(self, sentence: str, now_ms: int, zone: str) -> tuple[str, dict[str, str], dict[str, Any]]:
-        from datetime import UTC, datetime
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        try:
-            tz = ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError):
-            tz = ZoneInfo("UTC")
-            zone = "UTC"
-        local_now = datetime.fromtimestamp(now_ms / 1000, UTC).astimezone(tz)
+        resolved_zone, local_now, _ = _nl_time_anchors(now_ms, zone)
+        system_prompt = _build_nl_parser_system_prompt(now_ms, resolved_zone)
         user = json.dumps({
             "query": sentence,
             "nowMs": now_ms,
             "localTime": local_now.isoformat(),
-            "timezone": zone,
+            "timezone": resolved_zone,
         }, ensure_ascii=False)
         provider = self._provider.provider
         model = self._provider.model
@@ -553,25 +701,27 @@ class NLQueryParser:
             payload: dict[str, Any] = {
                 "model": model,
                 "input": [
-                    {"role": "system", "content": _NL_PARSER_SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user},
                 ],
                 "store": False,
                 "stream": False,
                 "max_output_tokens": 256,
+                "temperature": 0,
             }
         elif provider == "anthropic":
             payload = {
                 "model": model,
-                "system": _NL_PARSER_SYSTEM_PROMPT,
+                "system": system_prompt,
                 "max_tokens": 256,
+                "temperature": 0,
                 "messages": [{"role": "user", "content": user}],
             }
         elif provider == "ollama":
             payload = {
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": _NL_PARSER_SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user},
                 ],
                 "stream": False,
@@ -582,7 +732,7 @@ class NLQueryParser:
             payload = {
                 "model": model,
                 "messages": [
-                    {"role": "system", "content": _NL_PARSER_SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user},
                 ],
                 "max_tokens": 256,
@@ -602,7 +752,8 @@ class NLQueryParser:
                 trust_env=False,
                 cookie_jar=aiohttp.DummyCookieJar(),
             )
-        url, headers, payload = self._build_request(sentence.strip(), now_ms, zone)
+        cleaned = sentence.strip()
+        url, headers, payload = self._build_request(cleaned, now_ms, zone)
         try:
             async with self._session.post(url, json=payload, headers=headers,
                                           allow_redirects=False) as response:
@@ -625,7 +776,11 @@ class NLQueryParser:
             parsed = json.loads(content)
         except (ValueError, TypeError, ProviderError):
             raise NLParseFallbackError("invalid_json") from None
-        return validate_nl_parser_output(parsed)
+        validated = validate_nl_parser_output(parsed)
+        canonical_window = resolve_nl_time_window(cleaned, now_ms, zone)
+        if canonical_window is not None:
+            validated.update(canonical_window)
+        return validated
 
     async def close(self) -> None:
         if self._session is not None:
@@ -686,6 +841,7 @@ class SearchService:
                                        "image_queries": 0, "image_failures": {},
                                        "object_filters": 0, "time_filters": 0,
                                        "nl_parser_queries": 0, "nl_parser_fallbacks": {},
+                                       "last_parsed_window": None,
                                        "rerank": initial_rerank,
                                        "last_query": {"kind": None, "outcome": "not_observed", "failure": None}}
 
@@ -986,6 +1142,10 @@ class SearchService:
                 self.status["queries"] += 1
                 self.status["object_filters"] += bool(filters["objectTypes"])
                 self.status["time_filters"] += "startTime" in filters
+                self.status["last_parsed_window"] = (
+                    {"start": filters["startTime"], "end": filters["endTime"]}
+                    if "startTime" in filters and "endTime" in filters else None
+                )
             else:
                 if header.get("action") != "NL_PARSE" or body.get("model") != MODEL:
                     raise EmbeddingError("Only explicit multilingual-e5-small NL_PARSE is supported")
