@@ -6,6 +6,7 @@ __pycache__
 .ruff_cache
 state
 first-run-state
+first-run-admin
 secrets
 dist
 build

@@ -13,7 +13,7 @@ MANAGEMENT = """
     profiles: ["management"]
     entrypoint: ["local-aikey-control"]
     command: ["run", "--state-dir", "/admin", "--aikey-config", "/state/key/config.json",
-              "--bind", "127.0.0.1", "--port", "8765"]
+              "--aikey-state-dir", "/state/key/state", "--bind", "127.0.0.1", "--port", "8765"]
     volumes:
       - type: bind
         source: ./first-run-admin

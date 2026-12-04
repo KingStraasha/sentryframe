@@ -29,6 +29,28 @@ class KeyProject(unittest.TestCase):
             self.assertIn(expected, project)
         self.assertNotIn("ports:", project)
 
+    def test_management_counts_real_runtime_state(self):
+        import json
+        import re
+        import tempfile
+        from aikey.data_policy import live_status
+
+        service = render(REF, SOURCE, management=True).split("  management:", 1)[1]
+        args = json.loads(re.search(r"command: (\[.*?\])", service, re.S)[1])
+        runtime = Path(args[args.index("--aikey-state-dir") + 1])
+        with tempfile.TemporaryDirectory() as mount:
+            jobs = Path(mount, "key/state/worker-jobs")
+            jobs.mkdir(parents=True)
+            (jobs / "aikey-video-fixture").touch()
+            actual = live_status(Path(mount) / runtime.relative_to("/state"))
+            self.assertEqual(actual["media_frames"]["video_leftovers"], 1)
+
+    def test_admin_directory_exclusions(self):
+        for file, rule in ((".gitignore", "first-run-admin/"),
+                           (".dockerignore", "first-run-admin"),
+                           ("MANIFEST.in", "prune first-run-admin")):
+            self.assertIn(rule, (ROOT / file).read_text().splitlines())
+
     def test_bad_reference(self):
         for ref in (REF + "\nx: y", REF[:-1], REF.upper(), "local:latest",
                     REF.replace("olli0103/", "other/")):

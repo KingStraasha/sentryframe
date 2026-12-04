@@ -1270,8 +1270,8 @@ container UID/GID). Do not point it at Key state or reinitialize existing
 administrator credentials. From that project directory:
 
 ```sh
-docker compose run --rm --no-deps management init --state-dir /admin
-docker compose up -d --no-deps management
+docker compose -f compose.key-install.yaml run --rm --no-deps management init --state-dir /admin
+docker compose -f compose.key-install.yaml up -d --no-deps management
 ```
 
 Run the first command interactively to set the password. Open
