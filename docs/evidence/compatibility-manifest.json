@@ -1410,7 +1410,7 @@
    ],
    "tests": [
     "tests/test_find_anything.py::test_an_audio_event_thumbnail_gets_event_level_ram_tags",
-    "tests/test_find_anything.py::test_a_continuous_unmetered_key_also_describes_the_audio_thumbnail",
+    "tests/test_find_anything.py::test_tags_only_audio_thumbnail_preserves_last_caption_model",
     "tests/test_find_anything.py::test_malformed_audio_image_tasks_are_refused_before_media"
    ],
    "implementation": [
