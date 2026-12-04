@@ -624,6 +624,32 @@ async def test_job_deadline_with_inflight_post_does_not_authorize_replay(service
     finally:
         await restarted.stop()
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("oversized", [False, True], ids=["token-limit", "response-byte-limit"])
+async def test_incomplete_success_does_not_authorize_replay(services, tmp_path, oversized):
+    if oversized:
+        services.model_content = "a" * (1024 * 1024)
+    else:
+        services.finish_reason = "length"
+    worker = JobProcessor(configuration(services), tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="byte limit" if oversized else "complete, nonempty"):
+            await worker.handle(command())
+    finally:
+        await worker.stop()
+    services.model_content = DESCRIPTION
+    services.finish_reason = "stop"
+    worker = JobProcessor(configuration(services), tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="uncertain"):
+            await worker.handle(command())
+    finally:
+        await worker.stop()
+    assert len(services.requests) == 1
+    assert not services.callbacks
+
+
 def _recognize_command(start=1000, end=63000, moments=(1000, 10000, 50000),
                        event="event-fixture", fmt="mp4"):
     query = (f"camera=camera-fixture&event={event}&channel=0&start={start}&end={end}"
