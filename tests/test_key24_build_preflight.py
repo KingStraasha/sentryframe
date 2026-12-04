@@ -77,7 +77,10 @@ systemctl() { echo shutdown >> calls; }
         source = (ROOT / 'offline-guest.sh').read_text()
         probe = source[source.index('enter probe\n'):].split('python3 - "$phase"', 1)[0]
         for detail, expected in [('tls-sql', 'probe-tls-sql'), *[
-                ('namespace-' + s, 'probe-namespace-' + s) for s in ('mode', 'proc', 'enter', 'match')],
+                ('namespace-' + s, 'probe-namespace-' + s) for s in ('mode', 'enter', 'match')],
+                                 *[(s, 'probe-' + s) for s in (['net-split', 'net-host-shared'] +
+                                    [f'net-{r}-{e}' for r in ('key', 'pg', 'host')
+                                     for e in ('read', 'missing', 'denied')])],
                                  ('tls-sql private', 'probe'), ('tls-sql\nprivate', 'probe')]:
             with self.subTest(detail=detail):
                 script = ("set -Eeuo pipefail\nphase=before\nenter() { stage=$1; }\n"

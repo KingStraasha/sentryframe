@@ -51,11 +51,25 @@ def sample(mark=idle):
     require(key["HostConfig"]["NetworkMode"] == "none" and
             pg["HostConfig"]["NetworkMode"] == "container:" + key["Id"],
             "wrong namespace owner")
-    mark("namespace-proc")
-    key_ns = os.readlink(f"/proc/{key['State']['Pid']}/ns/net")
-    pg_ns = os.readlink(f"/proc/{pg['State']['Pid']}/ns/net")
-    require(key_ns == pg_ns and key_ns != os.readlink("/proc/1/ns/net"),
-            "services do not share a private network namespace")
+    def netlink(role, pid):
+        mark("net-" + role + "-read")
+        require(isinstance(pid, int) and pid > 0, "missing process")
+        try:
+            return os.readlink(f"/proc/{pid}/ns/net")
+        except FileNotFoundError:
+            mark("net-" + role + "-missing")
+            raise
+        except PermissionError:
+            mark("net-" + role + "-denied")
+            raise
+
+    key_ns = netlink("key", key["State"]["Pid"])
+    pg_ns = netlink("pg", pg["State"]["Pid"])
+    mark("net-split")
+    require(key_ns == pg_ns, "services do not share a private network namespace")
+    host_ns = netlink("host", 1)
+    mark("net-host-shared")
+    require(key_ns != host_ns, "services share host network namespace")
     mark("images")
     guest_arch = platform.machine()
     image_platforms = {
