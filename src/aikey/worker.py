@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, parse_qsl, urljoin, urlsplit, urlunsplit
 
 import aiohttp
 
+from .caption_model_report import model_id
 from .worker_archive import valid_tombstone
 from .worker_failure_notes import (FailureNotes, OUTCOMES as FAILURE_NOTE_OUTCOMES,
                                    CAPACITY as FAILURE_NOTE_CAPACITY)
@@ -617,6 +618,7 @@ class _Job:
     future: asyncio.Future
     admitted: float = 0.0
     stage: str = "queued"
+    reported_caption_model: str | None = None
 
 
 class JobProcessor:
@@ -629,6 +631,7 @@ class JobProcessor:
 
     def __init__(self, config: dict, state_dir: Path, ssl_context: ssl.SSLContext | None = None,
                  camera_registry=None):
+        self._last_caption_model = {"observation": "not_observed", "model": None}
         self.config = config
         self.options = config.get("worker", {})
         self.lab = config.get("runtime", {}).get("mode") == "lab"
@@ -2139,6 +2142,7 @@ class JobProcessor:
                 "model_work_fence": self._model_work_fence.status(),
                 "speech": dict(self.speech_counts),
                 "media_window": dict(self.media_window_counts),
+                "last_caption_model": dict(self._last_caption_model),
                 "caption_policy": {"mode": self._caption_policy_mode,
                     "scope": "continuous_captions_not_speech_port_or_all_paid_calls",
                     "budget": (self._caption_budget_health.status()
@@ -2266,6 +2270,13 @@ class JobProcessor:
             if not job.future.done():
                 job.future.set_exception(WorkerError(message))
         finally:
+            if (job.operation in _CAPTION_LANE_OPERATIONS
+                    and (job.operation != "describeImage" or job.payload.get("_describe"))):
+                # Publish in job finish order, even after failure. Never carry a
+                # previous job's model forward when this job has no report.
+                model = job.reported_caption_model
+                self._last_caption_model = {"observation": "reported" if model else "unavailable",
+                                            "model": model}
             _FAILURE_JOB.reset(diagnostic_token)
             diagnostic.exception = None  # Do not retain a recovered exception's traceback/payload.
             if not job.future.done():
@@ -2443,7 +2454,7 @@ class JobProcessor:
             self._image_type(result)
             return result
 
-    async def _infer(self, images, *, priority: int = 1):
+    async def _infer(self, images, *, priority: int = 1, caption_job=None):
         try:
             url, headers, request = self.provider.build_request(images, _PROMPT)
         except ProviderError as exc:
@@ -2475,9 +2486,12 @@ class JobProcessor:
                 gate.release()
         with _failure_boundary(self, "inference_response"):
             try:
-                description = self.provider.parse_response(json.loads(raw))
+                reply = json.loads(raw)
+                description = self.provider.parse_response(reply)
                 if len(description) > self.max_description:
                     raise ValueError
+                if caption_job is not None:
+                    caption_job.reported_caption_model = model_id(reply.get("model"), headers)
                 return description
             except (ValueError, ProviderError) as exc:
                 raise _IncompleteVisionResponse("Inference did not return a complete, nonempty text description") from exc
@@ -3077,6 +3091,7 @@ class JobProcessor:
         try:
             text = self.provider.parse_response(reply)
             description, labels = deep_mode.parse_description(text)
+            job.reported_caption_model = model_id(reply.get("model"), headers)
         except (ValueError, ProviderError, deep_mode.DeepModeError) as exc:
             reason = ("truncated" if finish == "length" else "provider" if isinstance(exc, ProviderError)
                       else "not_json" if "JSON" in str(exc) and "lacks" not in str(exc) else "no_description")
@@ -3122,7 +3137,7 @@ class JobProcessor:
         tagged = time.monotonic()
         description = ""
         if job.payload.get("_describe"):
-            description = await self._infer([self._vision_image(data)], priority=1)
+            description = await self._infer([self._vision_image(data)], priority=1, caption_job=job)
             self.retroactive["images_described"] += 1
         inferred = time.monotonic()
         if not tags and not description:
@@ -3250,7 +3265,9 @@ class JobProcessor:
             images.append(self._vision_image(data) if kind == "image" else data)
         prepared = time.monotonic()
         # A player summary (on demand) is served before automatic captions.
-        description = await self._infer(images, priority=0 if job.operation == "on_demand" else 1)
+        is_caption = job.operation != "on_demand"
+        description = await self._infer(images, priority=1 if is_caption else 0,
+                                        caption_job=job if is_caption else None)
         inferred = time.monotonic()
         if job.callback_kind == "on_demand":
             payload = {"description": description}

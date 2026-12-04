@@ -17,6 +17,8 @@ def key_processing():
         "private": "CANARY-query-sentence"}, "worker": {"queued": 0, "active": 1, "pending": 1,
         "capacity": 20, "ledger": 31,
         "captions": {"admitted": 7, "exhausted": 2, "deferred_fair_share": 3},
+        "last_caption_model": {"observation": "reported", "model": "fixture/served-v2:quant",
+                               "extra": "CANARY-reply-body"},
         "caption_policy": {"mode": "metered",
             "scope": "continuous_captions_not_speech_port_or_all_paid_calls",
             "budget": {"observation": "available", "sampled_at_ns": 1793450000000000000,
@@ -71,6 +73,8 @@ async def test_processing_api_and_page_share_pinned_observations_without_private
         assert data["read_only"] is True
         rows = data["profiles"]
         assert [row["profile"] for row in rows] == ["aikey", "aiport"]
+        assert rows[0]["runtime"]["last_caption_model"] == {
+            "observation": "reported", "model": "fixture/served-v2:quant"}
         assert rows[0]["runtime"]["queued"] == 0 and rows[0]["runtime"]["captions"]["admitted"] == 7
         assert rows[0]["runtime"]["search_queries"]["text_failed"] == 2
         assert rows[0]["runtime"]["search_queries"]["image_failed"] == 4
@@ -86,6 +90,7 @@ async def test_processing_api_and_page_share_pinned_observations_without_private
         html = await page.text()
         assert page.status == 200 and "Processing and budgets" in html
         assert_private_page(page, html)
+        assert "Provider-reported model" in html and "fixture/served-v2:quant" in html
         for required in ("Unknown is not zero", "not failed jobs", "12 new attempts",
                          "Not configured", "Runtime camera 1", "not saved inventory names",
                          "not event, object, paid-request or quality counts", "Last request failed",
