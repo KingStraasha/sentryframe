@@ -34,6 +34,22 @@ recovery separately, using a consistent state set that includes the attempt.
 ## Readings after
 Daily log: date/time and offset | host/revision | uptime/restarts | identity/settings | index count/sample | attempts per job | billing ledger | playback | failures/recovery | operator.
 
+For each observation window, take a storage baseline before the workload and
+one reading per day for each persistent volume. Name each volume and record
+its backing identity, measurement method and scope so the samples are comparable.
+Measure allocated bytes (not index rows or apparent file length).
+
+| Timestamp with offset | Volume ID / scope | Method | Allocated bytes | Change since previous sample (bytes/day) |
+|---|---|---|---:|---:|
+| Start of window | | | | N/A (baseline) |
+| Daily reading | | | | |
+
+For comparable consecutive readings, report the signed byte difference divided
+by elapsed seconds and multiplied by 86,400. Mark missing readings or intervals
+with monitoring gaps as `needs_evidence`, not zero growth. Start a new baseline
+if the volume, scope or measurement method changes; do not compare across the
+change. Report the two windows separately.
+
 ## Pass/fail table
 | Observation | Decision |
 |---|---|
