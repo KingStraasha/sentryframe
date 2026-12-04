@@ -52,6 +52,16 @@ class Trial(unittest.TestCase):
         self.assertFalse(self.observation(guest_arch="aarch64")["nas_arch_match"])
         self.assertFalse(self.observation(pg_arch="arm64")["nas_arch_match"])
 
+    def test_independent_image_ids(self):
+        expected = {"emulator": "sha256:" + "a"*64, "postgres": "sha256:" + "b"*64}
+        obs = self.observation()
+        for role, digest in expected.items():
+            obs["containers"][role][1] = digest
+        qa.check_images(obs, expected)
+        for bad in ({}, dict(expected, postgres=expected["emulator"]), dict(expected, emulator="latest")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                qa.check_images(obs, bad)
+
     def test_compare(self):
         a = self.observation()
         b = copy.deepcopy(a)

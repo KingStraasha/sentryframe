@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import platform
 import subprocess
 import time
@@ -82,6 +83,15 @@ def sample():
                 k: [c["Id"], c["Image"], c["State"]["StartedAt"]] for k, c in roles.items()}}
 
 
+def check_images(observation, expected):
+    require(isinstance(expected, dict) and set(expected) == {"emulator", "postgres"},
+            "expected image list must identify both services")
+    for role, digest in expected.items():
+        require(isinstance(digest, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                and observation["containers"][role][1] == digest,
+                f"unexpected image for {role}")
+
+
 def compare(a, b):
     for k in ("machine", "engine", "sql", "guest_arch", "image_platforms"):
         require(a[k] and a[k] == b[k], "guest, engine or cluster changed")
@@ -102,6 +112,7 @@ def main():
         require(not os.getenv(k), "unset Docker overrides")
     out = Path(f"key24-{phase}.json")
     require(not out.exists(), "stale output; use fresh guest")
+    expected = json.loads(Path("key24-expected-images.json").read_text())
     before = json.loads(Path("key24-before.json").read_text()) if phase == "after" else None
     if before:
         require(before["boot"] != Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
@@ -110,6 +121,7 @@ def main():
     while True:
         try:
             observation = sample()
+            check_images(observation, expected)
             time.sleep(11)  # Reject a crash/restart between two successful SQL observations.
             require(observation == sample(), "unstable runtime")
             break
