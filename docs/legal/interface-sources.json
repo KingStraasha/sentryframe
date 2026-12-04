@@ -1044,8 +1044,8 @@
       "fact": "wire_atom: Adopted",
       "code_locations": [
         "src/aikey/aiport_candidate.py:3456",
-        "src/aikey/processing_status.py:207",
-        "src/aikey/processing_status.py:296"
+        "src/aikey/processing_status.py:226",
+        "src/aikey/processing_status.py:315"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",

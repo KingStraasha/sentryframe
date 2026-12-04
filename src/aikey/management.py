@@ -63,7 +63,10 @@ def card(profile, row, cameras, model):
     return (f"<article class='device'><div class='device-head'><span class='eyebrow'>"
             f"{'Processor' if key else 'Camera bridge'}</span><span class='badge {badge}'>{state}</span></div>"
             f"<h3>{safe(title)}</h3><dl>{details}</dl><small>"
-            + ("Observed " + safe(observed) if observed else "No runtime timestamp available") + "</small></article>")
+            + ("Observed " + safe(observed) if observed else "No runtime timestamp available") + "</small>"
+            + ("<p>Per-camera activity is not reported by the AI Key.</p>" if key else
+               f"<p><a href='/management/ports/{safe(profile)}/activity'>View camera activity</a></p>")
+            + "</article>")
 
 
 def setup_checklist(key_attached, saved_model, inventory):
