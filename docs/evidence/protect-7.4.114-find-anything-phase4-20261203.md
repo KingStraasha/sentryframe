@@ -14,7 +14,7 @@ appear here. The detailed working record is private and not committed.
 | Source commit | `f11b640` (7.4.114 opt-in override) |
 | Key image | `local-aikey:0.1.0-74114-20261202` |
 | Run windows | `09:00–13:00` ET positive scope; `2026-12-01 00:00 → 2026-12-02 00:00` ET disjoint |
-| Submitted activity | Run 2: 5 direct text submissions and 2 image uploads per camera (caps 7 / 2). Whole day, counted by kind: **30** matrix text submissions, **12** matrix image uploads, **1** retracted calibration upload, **4** post-run UI uploads, **1** follow-up counter probe (18 image uploads in total) — see "Two runs and the no-retry rule" |
+| Submitted activity | Run 2: 5 of 7 permitted text submissions (2 unused) and 2 of 2 permitted image uploads per camera — the image allowance was exhausted. Whole day, counted by kind: **30** matrix text submissions, **12** matrix image uploads, **1** retracted calibration upload, **4** post-run UI uploads, **1** follow-up counter probe (18 image uploads in total) — see "Two runs and the no-retry rule" |
 | Automatic broadening | none observed in any row |
 | Original-event navigation | **pass on all three cameras** — uploading each camera's controlled crop to the Find Anything image control reproduced that camera's recorded result set (C1: 2 results, 89 and 71; C2: 1 result, 77; C3: 2 results, 87 and 78) and opening the top result played the controlled event on the correct camera each time. Each camera's recorded set was obtained with the filter set to that camera; one stray upload with the previous camera's filter still active is described under Results |
 
@@ -117,8 +117,9 @@ demonstrate, and **not** evidence that both cameras recorded the same individual
 result. Neither observation is a matrix row; every endpoint row passed an explicit
 camera list and no endpoint result escaped its scope.
 
-Activity accounting per camera in run 2: 5 direct text submissions and 2 image
-uploads — exactly at the 7 / 2 caps, with no remaining headroom. Across the whole day
+Activity accounting per camera in run 2: 5 direct text submissions of the 7
+permitted (two text submissions unused) and both permitted image uploads (the
+image allowance exhausted, with no remaining image headroom). Across the whole day
 `C1` received a third image upload (the calibration thumbnail), which exceeded the
 two-per-camera cap; that upload is recorded as an over-cap deviation, not as an
 authorized row. No controller-initiated requests were observed. The Key's
