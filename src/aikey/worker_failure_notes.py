@@ -31,7 +31,7 @@ CAPACITY = 1024
 CATEGORIES = frozenset({"timeout", "controller_media_http", "controller_callback_http",
     "vision_provider_error", "speech_provider_error", "local_clip_error", "face_store_error",
     "http_transport_error", "os_error", "worker_error", "unclassified_exception"})
-STATES = frozenset({"failed", "completed", "callback_sending", "callback_uncertain"})
+STATES = frozenset({"execution_started", "failed", "completed", "callback_sending", "callback_uncertain"})
 OUTCOMES = frozenset({"written", "already_recorded", "busy", "capacity", "unavailable"})
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _FIELDS = {"schema", "scope", "job_id", "input_fingerprint", "observed_at", "journal_state",

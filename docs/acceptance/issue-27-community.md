@@ -8,11 +8,11 @@ Tester alias, OS/architecture, runtime, camera family, starting version, backup 
 
 ## Steps
 1. Install the published alpha following its installation guide.
-2. Update by the documented path.
+2. Update by the documented path between two distinct published versions. If only one release is available, mark the update **not run**, continue the remaining steps, and file a partial report. Reinstalling the same version is not an update.
 3. Restore from the test backup.
 4. Trigger a caption on the test camera.
-5. Read the saved description for that event in Protect.
-6. Submit the repository compatibility report form with versions, outcomes and blockers.
+5. Reload Protect, reopen the same event, and confirm whether its saved description is still visible. Report the outcome, not the description.
+6. Submit the [repository compatibility report form](https://github.com/Olli0103/unifi-protect-local-ai/issues/new?template=compatibility_report.yml) with versions, outcomes and blockers.
 
 ## Readings after
 Record install/update/restore versions, recovery outcome, persisted caption readback and public report URL per independent installation.
