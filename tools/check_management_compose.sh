@@ -52,4 +52,7 @@ observed="$(tr -d '\n' < first-run-admin/admin-bootstrap-password | "${client[@]
 test "$observed" = "303 $origin/"
 test "$("${client[@]}" -b cookies -o page -w '%{http_code}' "$origin/")" = 200
 grep -Fq 'No AI Port configuration is attached' page
+test "$("${client[@]}" -b cookies -o fleet -w '%{http_code}' "$origin/management")" = 200
+grep -Fq '<h1>Fleet overview</h1>' fleet
+grep -Fq "href='/management/models'" fleet
 echo 'PASS: verified TLS, anonymous login redirect, authenticated Key-only management page'
