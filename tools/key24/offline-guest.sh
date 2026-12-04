@@ -4,7 +4,7 @@ umask 077
 stage=preflight
 trap 'printf "KEY24 TRIAL-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff' ERR
 phase=$(cat /sys/class/dmi/id/product_sku)
-[[ $phase == before || $phase == after ]] || exit 1
+[[ $phase == before || $phase == after ]] || false
 [[ $(cat /etc/key24-disposable-guest) == key24trial && $(uname -m) == x86_64 ]]
 for iface in /sys/class/net/*; do [[ ! -e $iface/device ]]; done
 systemctl is-enabled --quiet docker

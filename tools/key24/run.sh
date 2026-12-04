@@ -52,7 +52,7 @@ printf 'instance-id: key24trial\nlocal-hostname: key24trial\n' >meta-data
 genisoimage -quiet -output seed.iso -volid cidata -joliet -rock user-data meta-data project.tar build.sh
 accel=tcg; cpu=max
 if [[ $(uname -m) == x86_64 && -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; cpu=host; fi
-args=(-nodefaults -no-reboot -machine pc,smbios-entry-point-type=64 -accel "$accel" -cpu "$cpu" -m 4096 -smp 2 -monitor none -display none
+args=(-nodefaults -no-reboot -machine pc -accel "$accel" -cpu "$cpu" -m 4096 -smp 2 -monitor none -display none
       -drive file=disk.qcow2,if=virtio,format=qcow2 -boot c)
 boot() {
     local phase=$1 limit=$2; shift 2
