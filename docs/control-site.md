@@ -1257,3 +1257,25 @@ template copy is made. This is local template administration, not proof of nativ
 matching/grouping/search, quality or a currently running worker using this state.
 
 [Source, fictional/browser qualification and remaining limits](evidence/face-enrollment-control-20261103.md).
+
+### Management with the generated Linux Docker project
+
+For a fresh, prepared Key project the release-side Compose generator accepts
+`--management`. This adds an optional service using the same pinned Key image
+and the same state paths; it does not initialize or start either service.
+Use this recipe on a Linux Docker Engine host, not with Apple's container CLI.
+Prepare the Key as usual first. Beside the generated Compose file create a
+**new**, private `first-run-admin` directory (mode 0700, owned by the configured
+container UID/GID). Do not point it at Key state or reinitialize existing
+administrator credentials. From that project directory:
+
+```sh
+docker compose -f compose.key-install.yaml run --rm --no-deps management init --state-dir /admin
+docker compose -f compose.key-install.yaml up -d --no-deps management
+```
+
+Run the first command interactively to set the password. Open
+`http://127.0.0.1:8765/` **on the Docker host**. For a remote Linux host use an
+authenticated SSH local forward, not a public port or an HTTP reverse proxy.
+The management service is independent of the Key: starting it is not evidence
+of a running processor, successful adoption or a result in Protect.

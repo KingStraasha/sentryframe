@@ -4,8 +4,8 @@ This implements WP3's transport and fail-closed source checks. It does not
 declare the selected upstream sources complete corresponding source, rebuild
 all third-party binaries or fill the owner's rights approvals.
 
-The alpha destinations are `ghcr.io/olli0103/local-aikey-0.1.0a1` and
-`ghcr.io/olli0103/local-aiport-0.1.0a1`; other releases use their exact version
+The originally proposed alpha destinations were `ghcr.io/olli0103/local-aikey-0.1.0a1` and
+`ghcr.io/olli0103/local-aiport-0.1.0a1`; the shipped alpha used [one private package with separate signed digests](alpha-release.md#exact-published-subjects). Other releases use their exact version
 suffix, never an unversioned or already-public staging namespace. Device protocol identities remain unchanged.
 
 ## Owner inputs
