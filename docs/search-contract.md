@@ -102,15 +102,110 @@ pasada`. The CLIP encoder still receives the original query sentence.
 redirects. It uses verified/pinned TLS, a bounded response and timeout, JPEG/PNG
 validation and the existing CLIP region encoder. Failures have fixed private
 status categories; no vector is fabricated to hide a failed image query.
+`search.image_queries` counts handled attempts, and an embedding whose width does
+not match the pinned profile increments `search.image_failures["image_width"]` —
+a fixed category of its own, not `clip`, so a wrong-width vector is never
+reported as an encoder failure. An accepted image query answers with `imgEmbed`;
+no dense vector is invented when the request cannot be honoured.
 
-The PostgreSQL container profile is documented in [deployment/postgres](../deployment/postgres/README.md). A matching controller must create its task ledger and session, dispatch the description job, accept the callback and migrate/index the remote database. In the inspected controller, HTTP 200 acknowledges the callback before persistence, unknown task IDs are dropped, and both dense and BM25 retrieval exclude a null description embedding.
+## Optional model-based NL parsing
 
-The minimal PostgreSQL image linked above does not install hybrid BM25
-extensions or reranking. This query adapter does not implement a reranking
-service; a controller mode requiring unavailable components can return no
-results even when the dense index exists. Do not infer the provisioned live
-NAS stack from that minimal image's dependency list. Local adapter tests cover
-framing, verified TLS exchange, validation and shell configuration using named
-synthetic fixtures. Those tests alone do not prove model quality, native
-migration/UI behavior or NAS deployment; dated native/runtime observations have
-their own narrower evidence and limits.
+The phrase tables above stay the default. An operator can have the query
+understood by a separate model instead:
+
+```json
+{
+  "search": {
+    "nl_parser": {
+      "provider": "openai-compatible",
+      "model": "operator-selected-model",
+      "base_url": "https://provider.example/v1",
+      "api_key_file": "/private/nl-parser-key",
+      "timeout_seconds": 10
+    }
+  }
+}
+```
+
+The block is absent by default and registers the `nl_parse` model role. The
+reply is restricted to atoms that already exist in the search contract: an
+`objectTypes` subset of `person`, `vehicle`, `animal`, `package`, `face`,
+`licensePlate`, a `keyTags` subset of `person`, `vehicle`, `animal`, `package`,
+and an optional time expression. No new wire field is created, and the reply
+schema seen by the controller is unchanged.
+
+The model does not compute epoch milliseconds. It returns the **matched time
+rule**, and the service resolves the bounds deterministically from the
+controller's IANA timezone, so the same phrase always yields the same window:
+`this morning` 00:00–12:00, `this afternoon` 12:00–18:00, `this evening`
+18:00–24:00, `last night` previous day 20:00 → 06:00, a bare day name the whole
+calendar day, a day plus a part (`yesterday afternoon`) the **intersection**,
+`midnight` 23:30–24:00, `noon`/`midday` 11:00–13:00, `dawn`/`sunrise`
+05:00–07:00, `dusk`/`sunset`/`after dark` the evening bucket, and "N in the
+evening" that clock hour ± 30 minutes. An explicit clock time always wins over
+a part-of-day word. Inverted or over-long windows are rejected as invalid
+schema before they reach the controller.
+
+Every adapter uses temperature 0. Any failure — unreachable, timeout, HTTP
+error, invalid JSON, invalid schema or an unknown atom — falls back to the
+phrase tables and increments `search.nl_parser_fallbacks[reason]`; a query never
+fails because the optional parser did. `search.nl_parser_queries` counts parses
+attempted and `search.last_parsed_window` reports `{start, end}` in epoch
+milliseconds, or `null` when the query produced no window. Neither records query
+text, footage or camera identity. Loopback is the default boundary, with the
+same `allow_remote` and `allow_insecure_http` opt-ins as embeddings, and a
+supplied API key is read from a file and never echoed.
+
+## Hybrid retrieval and reranking
+
+The minimal PostgreSQL image above installs no hybrid BM25 extensions and no
+reranking service; a controller mode requiring them can return no results even
+when the dense index exists. A search host that provides `pg_tokenizer` and
+`vchord_bm25`, plus an E5 `tokenizer.json` on the shared library path, makes the
+controller provision the rest itself: a `descBm25` column, its BM25 index, and a
+`rerank()` function that posts `{"query", "documents"}` to the Key's loopback
+relay on port 8123. Do not infer that provisioned stack from this repository's
+minimal image.
+
+The relay forwards the same body to the configured server and requires exactly
+one finite score per document, in order:
+
+```json
+{
+  "deep_understanding": {
+    "rerank_server": "http://127.0.0.1:8124",
+    "rerank_enabled": true,
+    "rerank_model": "operator-selected-scorer"
+  }
+}
+```
+
+`rerank_server` may be configured without `reid_server`: reranking is a search
+concern and person re-identification is a separate one. A rerank-only block is
+valid, the Re-ID role then reports itself unconfigured, and a re-identification
+request fails with a fixed `reid_not_configured` reason instead of raising. When
+`rerank_model` is set, a reply naming a different model is refused rather than
+silently substituted, and an unavailable server fails closed.
+
+`search.rerank` reports `{enabled, reason, server, model}` with a closed reason
+set — `not_configured`, `disabled`, `extensions_missing`, `database_unavailable`
+or `ready` — while the top-level `/healthz` `rerank` object keeps its
+`{enabled, requests, documents, rejected, failed}` shape.
+
+Configuring this does not by itself change ranking. The provisioned `rerank()`
+runs only inside the controller's hybrid **session** query, so on a site whose
+session index holds no rows the controller makes no rerank calls at all and the
+relay counters stay at zero. Native ranking quality therefore needs a site with
+a populated index; the local relay, the scorer and the status surface can be
+verified without one.
+
+The PostgreSQL container profile is documented in
+[deployment/postgres](../deployment/postgres/README.md). A matching controller
+must create its task ledger and session, dispatch the description job, accept
+the callback and migrate/index the remote database. In the inspected controller,
+HTTP 200 acknowledges the callback before persistence, unknown task IDs are
+dropped, and both dense and BM25 retrieval exclude a null description embedding.
+Local adapter tests cover framing, verified TLS exchange, validation and shell
+configuration using named synthetic fixtures. Those tests alone do not prove
+model quality, native migration/UI behavior or NAS deployment; dated
+native/runtime observations have their own narrower evidence and limits.
