@@ -1,0 +1,24 @@
+name: Disposable Linux Key rollback trial
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/key-rollback-trial.yml'
+      - 'tools/key_rollback/linux-trial.sh'
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: a3da9c21715dade37fbe3a25529fa85fd17dc430
+          path: old-source
+          persist-credentials: false
+      - name: Qualify two unpublished builds on current synthetic state
+        run: bash tools/key_rollback/linux-trial.sh
