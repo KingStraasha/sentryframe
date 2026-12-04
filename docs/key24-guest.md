@@ -1,6 +1,6 @@
 # #24: two-boot Docker and Key-namespace SQL trial
 
-Manual, offline acceptance instrument, not a result or CI job. Use a newly created, disposable systemd Linux VM **with no NIC, shared Docker socket, NAS mounts, other workloads, or automation starting containers**. Use its console. Require a private persisted root disk, systemd-enabled local rootful Docker Engine + Compose v2, nsenter (util-linux), psql 14+, python3, and both locally built project images under the tags in compose.yaml. Do not fetch missing dependencies. Record the source revision and expected image IDs independently. No production config, state, or credentials.
+Opt-in, offline acceptance instrument, not a result. Use a newly created, disposable systemd Linux VM **with no NIC, shared Docker socket, NAS mounts, other workloads, or automation starting containers**. Use its console. Require a private persisted root disk, systemd-enabled local rootful Docker Engine + Compose v2, nsenter (util-linux), psql 14+, python3, and both locally built project images under the tags in compose.yaml. Do not fetch missing dependencies. Record the source revision and expected image IDs independently. No production config, state, or credentials.
 
 Stage the builder's independent image ID record as `key24-expected-images.json` in the guest checkout before boot testing: a JSON object mapping `emulator` and `postgres` to their full Docker image IDs (sha256: plus 64 lowercase hex characters), not registry manifest digests. Never derive this record from the running trial containers. The observer checks it at both boots.
 
@@ -77,4 +77,13 @@ If the host is forcibly killed, discard the entire private scratch run.
 QEMU is limited to 70 minutes for preparation and 10 minutes per offline boot.
 Only a successful exit **and both reports** in the printed directory constitute
 a completed trial. A before-only report, syntax check, or preparation boot is
-not reboot evidence. There is no CI trigger or publication.
+not reboot evidence. The optional **Disposable Key two-boot trial** workflow invokes this same
+script inside a standard public-repository Ubuntu 24.04 runner (the Docker
+commands run only inside QEMU). It is owner-dispatched on main, never automatic,
+and publishes no guest files or receipt contents. It uses a fixed dated image,
+the public key from Canonical’s keyserver, and the same signer check as a local
+trial. The job fails before downloading the image if less than 29 GiB is
+available; standard runners do not guarantee that capacity. Use a disposable
+local Linux host meeting the unchanged 28 GiB scratch requirement if necessary,
+not a paid runner. If Canonical retires the dated build, review a replacement
+before changing the URL. A skipped job is not a successful trial.
