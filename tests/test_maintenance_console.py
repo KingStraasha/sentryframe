@@ -63,6 +63,20 @@ def offer(tmp_path, site, source, name="first", *, described=True):
     return host, bridge, operation, revision
 
 
+async def test_version_context_without_host_connection(tmp_path):
+    from aikey import __version__
+    site, server, client, cookie, source = await signed_in(tmp_path)
+    try:
+        page = await (await client.get('/maintenance')).text()
+        assert f"Management application version: <strong>{__version__}</strong>" in page
+        assert 'not the running Key or Port image digest' in page
+        assert "href='/state-backup-preflight'" in page
+        assert 'No host maintenance connection' in page and forms(page) == []
+    finally:
+        await client.close()
+        await server.close()
+
+
 async def test_form_double_submit_is_one_queued_request_and_get_never_executes(tmp_path):
     site, server, client, cookie, source = await signed_in(tmp_path)
     try:
