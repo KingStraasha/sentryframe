@@ -14,7 +14,7 @@ from .camera_inventory import InventoryError
 
 SCHEMA = "aikey-processing-status/1"
 _KEY = ("adopted", "connected", "search_connected", "search_queries", "queued", "active", "pending",
-        "capacity", "ledger", "captions", "speech", "reverification", "deep",
+        "capacity", "ledger", "captions", "speech", "media_window", "reverification", "deep",
         "inference_gate", "failure_notes", "caption_policy")
 _PORT = ("adopted", "control_connected", "active_streams", "streams_with_decoded_frames",
          "detector_frames_attempted", "detector_frames_succeeded", "snapshot_uploads", "inference")
@@ -274,9 +274,13 @@ class ProcessingStatus:
             ("Notes written", "written"), ("Already recorded", "already_recorded"),
             ("Storage busy", "busy"), ("Storage full", "capacity"), ("Storage unavailable", "unavailable"))])
         speech, deep, verify = (r.get(k) or {} for k in ("speech", "deep", "reverification"))
+        media_window = r.get("media_window") or {}
         return body + _table("Additional Key processing counters", [
             ("Speech clips refused as too long", speech.get("refused_long")),
             ("Speech clips shortened", speech.get("clipped")),
+            ("Video exports narrowed", media_window.get("narrowed")),
+            ("Video export narrowing exhausted", media_window.get("exhausted")),
+            ("Key moments skipped after narrowing", media_window.get("skipped_moments")),
             ("Deep description tasks", deep.get("describe_tasks")),
             ("Deep descriptions produced", deep.get("described")),
             ("Deep crops failed", deep.get("crops_failed")),
