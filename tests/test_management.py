@@ -44,6 +44,7 @@ def test_nas_checklist_distinguishes_unattached_unreadable_and_saved():
     assert "No Key attached to this console" in nas_checklist(False, None, None)
     assert "saved settings unknown" in nas_checklist(True, None, None)
     html = nas_checklist(True, "<vision>", None)
+    assert "href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/nas-first-run.md'" in html
     assert "&lt;vision&gt;" in html and "<vision>" not in html
     assert "<form" not in html and "<button" not in html
 
