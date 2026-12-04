@@ -283,8 +283,11 @@ do not disable certificate checks or switch to a wildcard bind as a workaround.
 **Observed:** an unauthenticated request to `/management` redirected to
 `/login`. After signing in with a disposable administrator account, both
 `/management` and `/management/models` returned HTTP 200 and their expected
-page content. This tested the Mac-to-guest HTTPS path with a client that
-explicitly trusted the fixture certificate, not browser trust or a public
+page content. A non-persistent macOS WebKit view then followed the login
+redirect, submitted the HTML form, and verified the headings on both
+authenticated pages. Its TLS delegate validated the guest IP and certificate
+chain against the fixture certificate for that session only. This did not
+test default Safari trust, change the Mac trust store, or use a published
 release image. A separate plain HTTP control returned the expected body via
 the guest IP but reset via the published Mac loopback port. Do not rely on that
 forwarding path on the basis of this test. A private IP alone is not an
