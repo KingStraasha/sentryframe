@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -112,6 +113,18 @@ def receipts(directory, arch):
             record(response, 0 if case in ("create", "reopen") else 2, profile, case, arch, SHA)
 
 
+def unmatched_sample(image):
+    """Expose only bounded package coordinates, never paths, refs or raw scanner text."""
+    gaps = [p for p in image["packages"] if p["status"] == "needs_evidence"]
+    require(len(gaps) == image["counts"].get("needs_evidence", 0), "unmatched_count")
+    def token(value):
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~: -]{0,95}", value):
+            return value
+        return "<redacted>"
+    return [{k: token(row.get(k)) for k in ("type", "name", "version", "source", "source_version")}
+            for row in gaps[:8]]
+
+
 def run(stage, checkout):
     check_run(api(f"actions/runs/{RUN}"))
     listing = api(f"actions/runs/{RUN}/artifacts?per_page=3")
@@ -160,6 +173,8 @@ def run(stage, checkout):
             "verified_artifact_sha256": {a: v[2] for a, v in ARTIFACTS.items()},
             "sources_verified": result["source_files_verified"],
             "candidate_counts": {"/".join(k): v.get("archive_candidate", 0) for k, v in images.items()},
+            "unmatched_sample": {i["architecture"] + "/" + i["profile"]: unmatched_sample(i)
+                                 for i in result["images"]},
             "unmatched_counts": {"/".join(k): v.get("needs_evidence", 0) for k, v in images.items()},
             "release_approved": False, "complete_corresponding_source": False}
 

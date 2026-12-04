@@ -315,8 +315,9 @@ to produce its project tar; do not substitute the old release's project tar.
 The upstream input is the official v0.1.0a1 source index and single archive
 part. Both asset metadata and downloaded bytes must match fixed pins before
 bounded extraction. The existing offline checker rechecks the manifest, original
-source bytes and four profiles. Only aggregate candidate counts and verified
-subject hashes are printed. Neither the old release inventories nor a GitHub
+source bytes and four profiles. The receipt includes counts, verified subject hashes, and the first eight unmatched
+package/source name and version pairs per image. Unexpected characters and oversized
+fields are redacted; paths and SBOM references are omitted. Counts cover every row. Neither the old release inventories nor a GitHub
 success conclusion substitutes for this comparison.
 
 No environment, release workflow, registry, artifact upload, cache, signing,

@@ -130,3 +130,19 @@ def test_fictional_download_to_real_checker(fixture, monkeypatch, tmp_path, faul
         assert list(findings["candidate_counts"].values()) == [int(fault == "none")]*4
         assert list(findings["unmatched_counts"].values()) == [int(fault == "unmatched")]*4
         assert findings["release_approved"] is findings["complete_corresponding_source"] is False
+        expected = [dict(type="python", name="example-package", version="9.0",
+                         source="example-package", source_version="9.0")] if fault == "unmatched" else []
+        assert findings["unmatched_sample"] == {f"{a}/{p}": expected for a in h.ARTIFACTS
+                                                for p in ("aikey", "aiport")}
+
+
+def test_diagnostics_bound_and_redact():
+    row = dict(status="needs_evidence", type="deb", name="pkg", version="1:9.1~rc1+b1",
+               source="/secret/path", source_version="bad\nline", bom_ref="not reportable")
+    image = {"packages": [row] * 10, "counts": {"needs_evidence": 10}}
+    rows = h.unmatched_sample(image)
+    assert rows == [dict(type="deb", name="pkg", version="1:9.1~rc1+b1",
+                         source="<redacted>", source_version="<redacted>")] * 8
+    image["counts"]["needs_evidence"] = 0
+    with pytest.raises(ValueError, match="unmatched_count"):
+        h.unmatched_sample(image)
