@@ -29,6 +29,9 @@ background-image:radial-gradient(ellipse at 100% 0%,#236568 0%,transparent 65%)}
 .ops .yes{background:#d7f4e3;color:#155539}.ops .no{background:#ffead6;color:#783b0f}
 .ops .device dt{color:var(--dim);margin-top:.95rem}.ops .device dd{margin-top:.15rem}
 .ops .workspace{margin:1.2rem 0}.ops .jump{display:inline-block;background:#075953;color:white;padding:.65rem 1rem;border-radius:.5rem;text-decoration:none;font-weight:650}
+.ops .checklist ol{padding-inline-start:1.35rem}.ops .checklist li+li{margin-top:.65rem}
+.ops .checklist article{background:#f5f9f8}.ops .checklist li::marker{font-weight:bold;color:#075953}
+.ops .observations dt{margin-top:.85rem;color:var(--dim)}.ops .observations dd{margin-top:.15rem}
 .ops small{color:var(--dim)}.ops .links{display:flex;gap:.7rem 1.5rem;flex-wrap:wrap}
 """
 
@@ -60,7 +63,50 @@ def card(profile, row, cameras, model):
     return (f"<article class='device'><div class='device-head'><span class='eyebrow'>"
             f"{'Processor' if key else 'Camera bridge'}</span><span class='badge {badge}'>{state}</span></div>"
             f"<h3>{safe(title)}</h3><dl>{details}</dl><small>"
-            + ("Observed " + safe(observed) if observed else "No runtime timestamp available") + "</small></article>")
+            + ("Observed " + safe(observed) if observed else "No runtime timestamp available") + "</small>"
+            + ("<p>Per-camera activity is not reported by the AI Key.</p>" if key else
+               f"<p><a href='/management/ports/{safe(profile)}/activity'>View camera activity</a></p>")
+            + "</article>")
+
+
+def setup_checklist(key_attached, saved_model, inventory):
+    """Describe only the inputs already observed for this authenticated overview."""
+    if not key_attached:
+        profile = "No Key attached to this console. An existing installation may still be present."
+    elif saved_model is None:
+        profile = "Key attached; saved settings unknown. Check the private configuration mount."
+    else:
+        profile = f"Confirmed in saved configuration · caption model: {safe(saved_model)}. Model availability is not tested."
+    if inventory is None:
+        cameras = "Unknown · no current validated inventory. Do not assume there are no cameras."
+    else:
+        count = len(inventory["cameras"])
+        cameras = (f"Confirmed in inventory · {count} camera{'s' if count != 1 else ''} reported "
+                   f"by Protect {safe(inventory['protect_version'])}. Visibility is not camera permission.")
+    return ("<section class='workspace checklist' id='key-setup' aria-labelledby='setup-title'>"
+            "<span class='eyebrow'>Installation guide / Read-only</span><h2 id='setup-title'>Key setup checklist</h2>"
+            "<p>Choose the path that matches your installation, not just what this console can see.</p>"
+            "<div class='fleet'><article><span class='eyebrow'>New installation</span><h3>Prepare a new Key</h3>"
+            "<ol><li>For Docker, choose an unused Compose project. For Apple Container on Apple silicon, choose a new container name and a separate state directory. In either case, verify the management port is free. "
+            "If the state directory already exists, stop and inspect it.</li>"
+            "<li>Use the existing first-run preparation workflow with the verified controller fingerprint "
+            "and your chosen vision model. See the "
+            "<a href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/first-run.md' "
+            "referrerpolicy='no-referrer'>Key first-run guide on GitHub</a>.</li>"
+            "<li>Complete local trust and readiness checks before starting the Key. "
+            "Review camera scope, provider destination and cost before allowing processing.</li></ol></article>"
+            "<article><span class='eyebrow'>Existing installation</span><h3>Keep your current Key</h3>"
+            "<ol><li>Identify the existing Docker project or Apple Container instance and its persistent state directory. "
+            "Do not run first-run preparation or start a second copy of this identity.</li>"
+            "<li>Check your backup and attach the existing configuration to this console. "
+            "A staged copy is not the live state directory.</li>"
+            "<li>Compare saved settings with <a href='/runtime-status'>runtime observations</a> "
+            "before planning a change. Keep the existing identity and trust files.</li></ol></article></div>"
+            "<h3>What this console can confirm</h3><dl class='observations'><dt>Key profile</dt>"
+            f"<dd>{profile}</dd><dt>Camera inventory</dt><dd>{cameras}</dd>"
+            "<dt>First Protect result</dt><dd>Unknown here. Verify the expected result on the actual event in Protect. "
+            "A connected device or a saved model is not a result.</dd></dl>"
+            "<p><small>This checklist does not create files, change settings, start services or adopt a Key.</small></p></section>")
 
 
 async def overview(site, request):
@@ -70,6 +116,8 @@ async def overview(site, request):
     profiles = list(site._backup_profiles())
     rows = await asyncio.gather(*(site.admin_api.runtime_view(p) for p in profiles))
     names = {}
+    inventory = None
+    saved_model = None
     if site.inventory_loader is not None:
         try:
             inventory = inventory_view(await site.inventory_snapshot(), {})
@@ -81,7 +129,7 @@ async def overview(site, request):
         cameras = model = None
         try:
             if p == "aikey":
-                model = site.aikey.role_models()["caption"]["model"]
+                saved_model = model = site.aikey.role_models()["caption"]["model"]
             else:
                 cameras = [names.get(mac, mac) for mac in sorted(site.aiports[p].configured_camera_macs())]
         except (ConfigurationStoreError, AiPortConfigurationError, OSError):
@@ -95,12 +143,12 @@ async def overview(site, request):
         "<a href='/'>Settings</a></header><div class='hero'><span class='eyebrow'>Management console</span>"
         "<h1>Fleet overview</h1><p>Monitor Protect connections, inspect camera assignments and manage the models behind your devices.</p>"
         "<dl class='stats'>" + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in stats) +
-        "</dl></div><div class='bar'><h2>Devices</h2><a href='/management'>Refresh observations</a></div>"
+        "</dl></div><p><a href='#key-setup'>Setting up a Key? Open the setup checklist ↓</a></p><div class='bar'><h2>Devices</h2><a href='/management'>Refresh observations</a></div>"
         "<div class='fleet'>" + "".join(devices) + "</div><section class='workspace'><span class='eyebrow'>Model workspace</span>"
         "<h2>Caption configuration</h2><p>Preview a model change, inspect the provider catalog or send a synthetic image. "
         "Saving a selection does not restart a device.</p>" +
         ("<a class='jump' href='/management/models'>Manage caption model →</a>" if site.aikey else
-         "<p>No AI Key profile attached.</p>") + "</section><nav class='links' aria-label='Operations'>"
+         "<p>No AI Key profile attached.</p>") + "</section>" + setup_checklist(site.aikey is not None, saved_model, inventory) + "<nav class='links' aria-label='Operations'>"
         "<a href='/devices'>Device setup</a><a href='/runtime-status'>Runtime details</a>"
         "<a href='/processing'>Processing &amp; budgets</a><a href='/diagnostics'>Diagnostics</a></nav></div>",
         extra_style=STYLE)
