@@ -17,8 +17,8 @@ listed original archives at their exact paths.
    ```
    The staging helper only copies listed files, making independent regular files
    even when the local immutable inputs are hard-linked. It verifies all staged
-   bytes with the release consumer's archive_paths/read_sources functions and
-   refuses extra files, links or specials in the finished directory.
+   bytes (the cache manifest itself must not be hard-linked) with the release consumer's archive_paths/read_sources functions and
+   refuses extra directories, files, links or specials and propagates listing errors in the finished directory.
 2. Before claiming coverage, obtain digest-verified container-install-amd64 and
    container-install-arm64 artifacts for the exact integrated candidate commit.
    With CANDIDATE set to its full commit ID and CHECKOUT set to the verified

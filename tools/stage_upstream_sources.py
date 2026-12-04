@@ -35,14 +35,21 @@ def verify(root, pin):
     if root.is_symlink() or not root.is_dir():
         raise ValueError("invalid root")
     names = set(delivery.archive_paths(root, pin))
+    dirs = {parent for name in names for parent in Path(name).parents}
     seen = set()
-    for path in root.rglob("*"):
-        info = path.lstat()
-        if stat.S_ISDIR(info.st_mode):
-            continue
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("unexpected link or special file")
-        seen.add(path.relative_to(root).as_posix())
+    pending = [root]
+    while pending:
+        for path in pending.pop().iterdir():  # Propagate listing errors.
+            rel = path.relative_to(root)
+            info = path.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                if rel not in dirs:
+                    raise ValueError("unexpected directory")
+                pending.append(path)
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                seen.add(rel.as_posix())
+            else:
+                raise ValueError("unexpected link or special file")
     if names != seen:
         raise ValueError("unexpected file set")
     return len(names) - 1

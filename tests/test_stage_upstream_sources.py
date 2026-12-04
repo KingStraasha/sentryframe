@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -33,6 +34,20 @@ class StageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage(cache, "0"*64, Path(tmp)/"bad")
             self.assertEqual(verify(dest, pin), 1)
+            extra = dest / "python/empty"
+            extra.mkdir()
+            with self.assertRaisesRegex(ValueError, "unexpected directory"):
+                verify(dest, pin)
+            extra.rmdir()
+            original = Path.iterdir
+
+            def denied(path):
+                if path == dest / "python":
+                    raise PermissionError("fixture listing denied")
+                return original(path)
+
+            with patch.object(Path, "iterdir", denied), self.assertRaises(PermissionError):
+                verify(dest, pin)
             (dest / "unexpected").write_text("refuse")
             with self.assertRaises(ValueError):
                 verify(dest, pin)
