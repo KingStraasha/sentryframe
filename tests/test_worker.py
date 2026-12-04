@@ -621,14 +621,19 @@ async def test_job_deadline_with_inflight_post_does_not_authorize_replay(service
 
 
 @pytest.mark.asyncio
-async def test_provider_token_limit_does_not_authorize_replay(services, tmp_path):
-    services.finish_reason = "length"
+@pytest.mark.parametrize("oversized", [False, True], ids=["token-limit", "response-byte-limit"])
+async def test_incomplete_success_does_not_authorize_replay(services, tmp_path, oversized):
+    if oversized:
+        services.model_content = "a" * (1024 * 1024)
+    else:
+        services.finish_reason = "length"
     worker = JobProcessor(configuration(services), tmp_path)
     try:
-        with pytest.raises(WorkerError, match="complete, nonempty"):
+        with pytest.raises(WorkerError, match="byte limit" if oversized else "complete, nonempty"):
             await worker.handle(command())
     finally:
         await worker.stop()
+    services.model_content = DESCRIPTION
     services.finish_reason = "stop"
     worker = JobProcessor(configuration(services), tmp_path)
     try:
