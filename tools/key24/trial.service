@@ -1,0 +1,11 @@
+[Unit]
+Description=Isolated key24 reboot observation
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/key24
+ExecStart=/bin/bash /opt/key24/tools/key24/offline-guest.sh
+TimeoutStartSec=7min
+[Install]
+WantedBy=multi-user.target
