@@ -6,6 +6,9 @@ and choose a reviewed source commit first. An available model server and
 independently verified controller certificate fingerprint are prerequisites.
 No model weights or provider keys are copied from another installation.
 
+For a fresh Linux installation with a verified image and no checkout, use the
+[release-directory Key and management recipe](release-directory-install.md).
+
 ## Isolate the new installation
 
 Use a fresh checkout and the standalone [Compose file](../compose.first-run.yaml),

@@ -99,9 +99,14 @@ and remove only this management guest/network, retain both state trees and run
 the following (recover `name` from the private `resource-name` if necessary):
 
 ```bash
-container stop "$name"
-container delete "$name"
-container network delete "$name"
+running=$(container list -q)
+if grep -Fxq -- "$name" <<< "$running"; then container stop "$name"; fi
+all=$(container list -aq)
+if grep -Fxq -- "$name" <<< "$all"; then container delete "$name"; fi
+all=$(container list -aq)
+if grep -Fxq -- "$name" <<< "$all"; then echo "Guest still present" >&2; exit 1; fi
+nets=$(container network list -q)
+if grep -Fxq -- "$name" <<< "$nets"; then container network delete "$name"; fi
 ```
 
 ## Local acceptance, 5 December 2026
