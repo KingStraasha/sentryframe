@@ -1235,8 +1235,10 @@ def audio_image(**changes):
 async def test_an_audio_event_thumbnail_gets_event_level_ram_tags(controller, tmp_path):
     worker = JobProcessor(tagged_config(controller), tmp_path)
     try:
+        worker._last_caption_model = {"observation": "reported", "model": "previous-caption"}
         result = await worker.handle(audio_image())
         status = worker.status()
+        assert status["last_caption_model"] == {"observation": "reported", "model": "previous-caption"}
     finally:
         await worker.stop()
     assert controller.crop_requests == ["crop1"] and controller.vision_requests == []

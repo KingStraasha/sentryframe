@@ -1289,5 +1289,7 @@ weights. Callback acceptance is separate. A failed job without an accepted
 response, an omitted model, or a withheld identifier replaces the previous
 report with “No usable provider model report”. Restarting clears it; an older
 worker reports Unknown. Player summaries, tags-only jobs and probes do not
-update it. Only a bounded model identifier is presented, not the caption,
-camera, event, endpoint or raw reply. Reading the report triggers no inference.
+update it. Only the provider-controlled `model` field is copied, after length and syntax
+checks. A string that looks like a hostname and port can still be a valid
+model tag. No separate endpoint, caption, camera, event or raw response field
+is copied into this report. Reading it triggers no inference.

@@ -184,6 +184,58 @@ async def test_real_http_media_model_callback_and_persistent_dedup(services, tmp
         await restarted.stop()
 
 
+async def test_last_caption_tracks_finish_order_even_when_callback_fails(services, tmp_path, monkeypatch):
+    config = configuration(services)
+    config["worker"]["max_concurrency"] = 2
+    processor = JobProcessor(config, tmp_path)
+    waiting, release = asyncio.Event(), asyncio.Event()
+    post = processor._post_callback
+
+    async def hold_first(job, *args, **kwargs):
+        if job.callback.endswith("/task-A"):
+            waiting.set()
+            await release.wait()
+        return await post(job, *args, **kwargs)
+
+    monkeypatch.setattr(processor, "_post_callback", hold_first)
+    services.model_metadata = {"model": "model-A"}
+    first = asyncio.create_task(processor.handle(command("task-A")))
+    try:
+        await asyncio.wait_for(waiting.wait(), 2)
+        services.model_metadata = {"model": "model-B"}
+        await processor.handle(command("task-B"))
+        assert processor.status()["last_caption_model"] == {"observation": "reported", "model": "model-B"}
+        services.callback_status = 503
+        release.set()
+        with pytest.raises(WorkerError):
+            await first
+        assert processor.status()["last_caption_model"] == {"observation": "reported", "model": "model-A"}
+    finally:
+        release.set()
+        await asyncio.gather(first, return_exceptions=True)
+        await processor.stop()
+
+
+async def test_player_summary_preserves_caption_model(services, tmp_path, monkeypatch):
+    async def frame(*args, **kwargs):
+        return PNG
+
+    processor = JobProcessor(configuration(services), tmp_path)
+    monkeypatch.setattr(processor, "_video_frame", frame)
+    try:
+        services.model_metadata = {"model": "captioner"}
+        await processor.handle(command())
+        services.model_metadata = {"model": "player-only"}
+        await processor.handle({"targetUri": ":7968/on_demand_inference",
+                                "resUrl": "/internal/camera-upload/player-fixture",
+                                "payload": {"cameraId": "c", "eventId": "e", "timestamp": 1000,
+                                            "videoUrl": "/internal/aiprocessors/video/export?start=1000"}})
+        assert services.callbacks[-1]["payload"] == {"description": DESCRIPTION}
+        assert processor.status()["last_caption_model"] == {"observation": "reported", "model": "captioner"}
+    finally:
+        await processor.stop()
+
+
 async def test_synthetic_comparison_cannot_replace_worker_observation(services, tmp_path):
     from aikey.provider_probe import compare_caption_reply
     from aikey.providers import VisionProvider
