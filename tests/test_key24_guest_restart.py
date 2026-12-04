@@ -10,7 +10,7 @@ from tools import key24_guest_restart as qa
 
 class Trial(unittest.TestCase):
     def observation(self, tls="t", policy="unless-stopped", pg_mode=None, split=False, guest_arch="x86_64", pg_arch="amd64",
-                    host_ns="net:[8]", entered="net:[7]", mark=qa.idle, key_later_ns=None):
+                    host_ns="net:[8]", entered="net:[7]", mark=qa.idle, key_later_ns=None, link_failure=None):
         ids = ["a"*64, "b"*64]
         rows = [dict(Id=i, Image="image/"+r,
                      Config={"Labels": {"com.docker.compose.service": r,
@@ -50,6 +50,8 @@ class Trial(unittest.TestCase):
         key_observations = iter(["net:[7]", key_later_ns or "net:[7]"])
 
         def readlink(path):
+            if link_failure and link_failure[0] == path:
+                raise link_failure[1]()
             if path == "/proc/99/ns/net":
                 return next(key_observations)
             if path == "/proc/100/ns/net":
@@ -123,13 +125,21 @@ class Trial(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "private network"):
             self.observation(split=True)
 
+    def test_missing_and_denied_links_are_distinct_from_mismatch(self):
+        for role, pid in (("key", 99), ("pg", 100), ("host", 1)):
+            for exc, suffix in ((FileNotFoundError, "missing"), (PermissionError, "denied")):
+                stages = []
+                with self.subTest(role=role, suffix=suffix), self.assertRaises(exc):
+                    self.observation(link_failure=(f"/proc/{pid}/ns/net", exc), mark=stages.append)
+                self.assertEqual(stages[-1], f"net-{role}-{suffix}")
+
     def test_namespace_proofs_fail_independently(self):
         for opts, expected, error in [
             ({"pg_mode": "container:key24trial-emulator-1"}, "namespace-mode", ValueError),
             ({"pg_mode": "container:" + "b"*64}, "namespace-mode", ValueError),
             ({"pg_mode": "container:" + "a"*12}, "namespace-mode", ValueError),
-            ({"split": True}, "namespace-proc", ValueError),
-            ({"host_ns": "net:[7]"}, "namespace-proc", ValueError),
+            ({"split": True}, "net-split", ValueError),
+            ({"host_ns": "net:[7]"}, "net-host-shared", ValueError),
             ({"entered": qa.subprocess.CalledProcessError(1, ["nsenter"])}, "namespace-enter", qa.subprocess.SubprocessError),
             ({"entered": "net:[9]", "key_later_ns": "net:[9]"}, "namespace-match", ValueError),
         ]:
