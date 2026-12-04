@@ -5,6 +5,20 @@ Use the repository's Releases and its signed manifest for actual availability.
 
 ## Unreleased
 
+- Added an authenticated fleet overview and per-camera AI Port activity view.
+  Missing observations are distinct from zero, and locally counted events do not
+  confirm delivery to Protect.
+- Added caption-model selection and side-by-side comparison at the configured
+  provider. Comparison uses the same generated image for both requests and
+  does not send camera frames or change the saved model. Processing details separately show
+  the model ID reported by the provider for the last finished caption job;
+  when no ID was reported, the saved model is not substituted.
+- Added a digest-pinned Docker Compose project with optional management service,
+  an Apple Container setup guide for ARM64, and recovery instructions for the
+  separate administrator state. The Compose login was exercised on Linux AMD64;
+  the Apple Container browser login used a local build. Neither test establishes
+  anonymous availability of a new signed image.
+
 - Support OpenAI `gpt-*` transcription models, which reject `verbose_json`, and confine the
   synthesised transcript row to the requested event so it is not dropped for falling outside it.
   Whisper-family requests are byte-identical to previous releases.
