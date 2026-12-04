@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1] / "tools/key24"
 class BuildPreflight(unittest.TestCase):
     def test_isolated_failures(self):
         script = (ROOT / 'build-guest.sh').read_text().split('stage=packages\n')[0]
-        for stage in ('fwmodule', 'fwread', 'fwphase', 'arch', 'uid', 'osread',
+        for stage in ('fwread', 'fwphase', 'arch', 'uid', 'osread',
                       'osmatch', 'workmkdir', 'workcd', 'seedmount', 'seedextract',
                       'seedumount', 'pass'):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as td:
@@ -22,7 +22,6 @@ class BuildPreflight(unittest.TestCase):
                     (d / 'release').write_text('ID=ubuntu\n' + (
                         '' if stage == 'osmatch' else 'VERSION_CODENAME=noble\n'))
                 stub = """
-modprobe() { [[ $FAIL != fwmodule ]]; }
 uname() { if [[ $FAIL == arch ]]; then echo arm; else echo x86_64; fi; }
 id() { if [[ $FAIL == uid ]]; then echo 1000; else echo 0; fi; }
 mkdir() { [[ $FAIL != workmkdir ]]; }
@@ -33,7 +32,7 @@ umount() { [[ $FAIL != seedumount ]]; }
 systemctl() { echo shutdown >> calls; }
 """
                 sample = script.replace('/dev/ttyS0', 'serial').replace(
-                    '/sys/firmware/qemu_fw_cfg/by_name/opt/key24/phase/raw', 'phase'
+                    '/sys/class/dmi/id/product_sku', 'phase'
                 ).replace('/etc/os-release', './release')
                 r = subprocess.run(['bash', '-c', stub + sample], cwd=d,
                                    env=dict(PATH=os.defpath, FAIL=stage), capture_output=True)

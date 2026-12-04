@@ -3,8 +3,8 @@ set -Eeuo pipefail
 umask 077
 stage=preflight
 trap 'printf "KEY24 TRIAL-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff' ERR
-modprobe qemu_fw_cfg
-phase=$(cat /sys/firmware/qemu_fw_cfg/by_name/opt/key24/phase/raw)
+phase=$(cat /sys/class/dmi/id/product_sku)
+[[ $phase == before || $phase == after ]] || exit 1
 [[ $(cat /etc/key24-disposable-guest) == key24trial && $(uname -m) == x86_64 ]]
 for iface in /sys/class/net/*; do [[ ! -e $iface/device ]]; done
 systemctl is-enabled --quiet docker
