@@ -98,12 +98,16 @@ half-open window.
 | Row | C1 | C2 | C3 |
 | --- | --- | --- | --- |
 | T1 positive text | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
-| T2 absent text | pass — 0 | pass — 0 | pass — 0 |
-| T3 wrong camera | pass — 0 (class-distinct control) | 0 — camera boundary **untested** (no witness on `C1`) | 0 — camera boundary **untested** (no witness on `C1`) |
-| T4 disjoint date | 0 — window boundary **untested** as recorded | 0 — window boundary **untested** as recorded | 0 — window boundary **untested** as recorded |
+| T2 absent text | 0 observed — **inconclusive**; scope **untested** | 0 observed — **inconclusive**; scope **untested** | 0 observed — **inconclusive**; scope **untested** |
+| T3 wrong camera | 0 observed — **inconclusive**; camera boundary **untested** | 0 observed — **inconclusive**; camera boundary **untested** | 0 observed — **inconclusive**; camera boundary **untested** |
+| T4 disjoint date | 0 observed — **inconclusive**; window boundary **untested** | 0 observed — **inconclusive**; window boundary **untested** | 0 observed — **inconclusive**; window boundary **untested** |
 | I1 positive image (70) — result-based | pass — n=2, rank 1, sim 89 | pass — n=1, rank 1, sim 77 | pass — n=2, rank 1, sim 87 |
 | I2 synthetic negative — result-based | pass — 0 | pass — 0 | pass — 0 |
 | R1 after restart | pass — n=7, rank 2, sim 42 | pass — n=1, rank 1, sim 40 | pass — n=1, rank 1, sim 46 |
+
+For every cell in the three absence rows above, the reason is the same: no
+threshold-meeting witness on another enrolled camera, and no submission-time check,
+are recorded in the worksheet. The zero is a retained observation, not a pass.
 
 Image-row passes are **result-based**: they rest on the returned detections, their
 ranks and their scores. The per-row image-query counter was not captured for these
