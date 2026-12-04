@@ -154,7 +154,8 @@ tools/install/check-public-image.sh "$VERIFIED_KEY_INDEX" arm64
 ```
 
 Each check downloads the selected image into a fresh temporary directory
-without registry credentials. Neither runs the image nor touches Docker.
+without registry credentials or host registry mirrors/remaps. Use a disposable
+QA host authorized for direct GHCR access; leave its network proxy in place. Neither runs the image nor touches Docker.
 Record the digest, architecture and exit status; a proxy refusal is not a
 registry visibility verdict. This checks anonymous delivery only, not the
 release signature, the startup configuration, or the first Protect result.

@@ -9,6 +9,13 @@ fi
 command -v skopeo >/dev/null || { echo 'Install skopeo on the QA host first.' >&2; exit 2; }
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+# A private user registries.conf takes precedence over both system routing
+# files and their drop-ins. Its empty sibling drop-in directory is ours too.
+# Keep the host proxy, TLS verification, and signature policy in force.
+export HOME="$tmp/home"
+export XDG_CONFIG_HOME="$HOME/.config"
+mkdir -p "$XDG_CONFIG_HOME/containers/registries.conf.d"
+printf '%s\n' 'unqualified-search-registries = []' > "$XDG_CONFIG_HOME/containers/registries.conf"
 # Fresh destination per check: a cached host image is not public delivery proof.
 skopeo --override-os linux --override-arch "$2" copy --src-no-creds \
   "docker://$1" "dir:$tmp/image"
