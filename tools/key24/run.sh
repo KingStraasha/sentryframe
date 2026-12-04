@@ -82,4 +82,15 @@ if len(rows) != 1 or rows[0]['nas_arch_match'] is not True:
 Path('../'+phase+'.json').write_text(json.dumps(rows[0], indent=2)+'\n')
 PY
 done
+# Cross-check the records actually received by the host, not just the guest's verdict.
+python3 - "$root/tools" <<'PYHOST'
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from key24_guest_restart import compare
+before, after = (json.loads(Path("../" + phase + ".json").read_text())
+                 for phase in ("before", "after"))
+compare(before, after)
+PYHOST
 printf 'Two offline observations recorded: %s\n' "$run"
