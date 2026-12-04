@@ -20,7 +20,8 @@ if [[ $phase == before ]]; then
     [[ -z $ids$volumes && ! -e state && ! -e key24-before.json ]]
     install -d -m 700 -o 10001 -g 10001 state
     "${d[@]}" run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
-        -v "$PWD/state:/state" local-aikey:0.1.0 init --config /state/config.json --state-dir /state
+        -i --entrypoint /bin/sh -v "$PWD/state:/state" \
+        local-aikey:0.1.0 -s -- /state <tools/key24/prepare-state.sh
     enter compose
     CONSOLE_IP=127.0.0.1 "${d[@]}" compose -f compose.key24trial.yaml -p key24trial --profile search up --pull never --no-build -d
 else
