@@ -1,5 +1,51 @@
 # Apple container on macOS
 
+## Try either alpha image without deploying it
+
+Apple's `container` CLI runs the project's **Linux ARM64 OCI images** on Apple
+silicon. There is no project macOS installer in this path. On a host with an
+already running Apple container system, check `container --version` and
+`container system status`. The commands here were exercised with 1.6.1.
+
+**Published images:** first [verify the alpha manifest and select the two
+profile-specific immutable references](alpha-release.md#exact-published-subjects).
+The images are private. With appropriate registry access, set `KEY_IMAGE` and
+`PORT_IMAGE` to those verified references, then pull:
+
+```sh
+container image pull --platform linux/arm64 "${KEY_IMAGE:?verified AI Key digest required}" &&
+container image pull --platform linux/arm64 "${PORT_IMAGE:?verified AI Port digest required}"
+```
+
+If either pull fails, stop. Do not retry with a mutable tag or disable TLS.
+An alternative without registry access is to build both profiles locally from
+a clean, verified alpha source tree, with a running builder. Choose unused
+local tags. These are **local builds, not the signed GHCR subjects**:
+
+```sh
+KEY_IMAGE=local-aikey-alpha:arm64-test
+PORT_IMAGE=local-aiport-alpha:arm64-test
+container build --platform linux/arm64 --file Dockerfile --tag "$KEY_IMAGE" . &&
+container build --platform linux/arm64 --file Dockerfile.aiport-candidate --tag "$PORT_IMAGE" .
+```
+
+Only after both pulls or both builds succeed, check the **default entrypoints**
+without a network interface other than loopback, published ports, credentials,
+state mounts, or a running application service:
+
+```sh
+container run --rm --platform linux/arm64 --network none --read-only "$KEY_IMAGE" --help &&
+container run --rm --platform linux/arm64 --network none --read-only "$PORT_IMAGE" --help
+```
+
+Expect `usage: local-aikey` and `usage: local-aiport-candidate`, respectively.
+The disposable guests exit after printing help. This smoke does not qualify
+adoption, inference or upgrades. See the [dated smoke result](evidence/apple-alpha-cli-20261204.md).
+For actual deployment, Key and Port have different state and network needs:
+see the historical Key recipe below and the [AI Port host procedure](aiport-apple-reconcile.md).
+
+## Historical AI Key deployment
+
 This guide uses Apple container 1.4.1 on an Apple silicon Mac. The Linux ARM64 image has been built and run against Protect 7.3.56 on a UniFi console. Native discovery, adoption, an online control connection, matching time synchronization, management-password rotation and reconnect after a planned restart were observed. Factory authentication was rejected after enrollment.
 
 Later tests on Protect 7.3.60 verified one native on-demand description and automatic event captions on G5 Flex and G4 Instant through OpenAI. The on-demand route returned its caption without persisting it. An exact-event GET verified the G5 Flex caption; the G4 Instant caption matched the worker result in the native event panel. Both remained visible after a full Safari page reload. Each used a separate single-use permit. Search and PostgreSQL remained disabled in **those Apple-container trials**. The static protocol research uses Protect 7.2.105 and AI Key firmware 2.2.8, distinct from these live checks.
