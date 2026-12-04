@@ -9,7 +9,7 @@ already running Apple container system, check `container --version` and
 
 **Published images:** first [verify the alpha manifest and select the two
 profile-specific immutable references](alpha-release.md#exact-published-subjects).
-The images are private. With appropriate registry access, set `KEY_IMAGE` and
+Both profiles share a private staging package that also retains an earlier incident version. Do not make that package public to enable these downloads; see the [registry recovery record](legal/private-registry-recovery.md#incident-retained-not-erased). With appropriate registry access, set `KEY_IMAGE` and
 `PORT_IMAGE` to those verified references, then pull:
 
 ```sh
