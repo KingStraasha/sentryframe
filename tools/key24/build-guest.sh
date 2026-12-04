@@ -2,17 +2,31 @@
 # Invoked by cloud-init only on the networked image-preparation boot.
 set -Eeuo pipefail
 umask 077
-stage=preflight
-trap 'printf "KEY24 BUILD-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff' ERR
+stage=fwmodule
+trap 'printf "KEY24 BUILD-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff; exit 1' ERR
 modprobe qemu_fw_cfg
-[[ $(cat /sys/firmware/qemu_fw_cfg/by_name/opt/key24/phase/raw) == build ]]
-[[ $(uname -m) == x86_64 && $(id -u) == 0 ]]
+stage=fwread
+phase=$(< /sys/firmware/qemu_fw_cfg/by_name/opt/key24/phase/raw)
+stage=fwphase
+[[ $phase == build ]] || false
+stage=arch
+[[ $(uname -m) == x86_64 ]] || false
+stage=uid
+[[ $(id -u) == 0 ]] || false
+stage=osread
+[[ -r /etc/os-release ]] || false
 source /etc/os-release
-[[ $ID == ubuntu && $VERSION_CODENAME == noble ]]
+stage=osmatch
+[[ ${ID:-} == ubuntu && ${VERSION_CODENAME:-} == noble ]] || false
+stage=workmkdir
 mkdir -m 700 /opt/key24
+stage=workcd
 cd /opt/key24
+stage=seedmount
 mount -o ro /dev/disk/by-label/cidata /mnt
+stage=seedextract
 tar xf /mnt/project.tar
+stage=seedumount
 umount /mnt
 stage=packages
 export DEBIAN_FRONTEND=noninteractive

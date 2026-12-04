@@ -62,7 +62,7 @@ boot() {
 diagnose() {
     # Never stream an unfiltered serial console (cloud-init may print key material).
     local msg
-    msg=$(tr -d '\r' <"$1.serial" | grep -Ex 'KEY24 (BUILD|TRIAL)-FAILED [a-z]+' | tail -1) || msg='no sanitized stage marker'
+    msg=$(tr -d '\r' <"$1.serial" | grep -Ex 'KEY24 (BUILD-FAILED (seed|fwmodule|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-FAILED (preflight|initialize|compose|readiness|probe))' | tail -1) || msg='no sanitized stage marker'
     die "$1: $msg"
 }
 boot build 70m -nic user,model=virtio-net-pci -drive file=seed.iso,media=cdrom,readonly=on,format=raw || diagnose build
