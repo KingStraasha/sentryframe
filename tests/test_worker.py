@@ -618,3 +618,23 @@ async def test_job_deadline_with_inflight_post_does_not_authorize_replay(service
         assert len(services.requests) == 1 and not services.callbacks
     finally:
         await restarted.stop()
+
+
+@pytest.mark.asyncio
+async def test_provider_token_limit_does_not_authorize_replay(services, tmp_path):
+    services.finish_reason = "length"
+    worker = JobProcessor(configuration(services), tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="complete, nonempty"):
+            await worker.handle(command())
+    finally:
+        await worker.stop()
+    services.finish_reason = "stop"
+    worker = JobProcessor(configuration(services), tmp_path)
+    try:
+        with pytest.raises(WorkerError, match="uncertain"):
+            await worker.handle(command())
+    finally:
+        await worker.stop()
+    assert len(services.requests) == 1
+    assert not services.callbacks

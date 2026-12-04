@@ -133,7 +133,7 @@ class WorkerError(RuntimeError):
 
 
 class _IncompleteVisionResponse(WorkerError):
-    """The provider may have processed the request before the connection was lost."""
+    """The provider may have processed the request without yielding a usable result."""
 
 
 class _VisionHTTPError(WorkerError):
@@ -2386,7 +2386,7 @@ class JobProcessor:
                     raise ValueError
                 return description
             except (ValueError, ProviderError) as exc:
-                raise WorkerError("Inference did not return a complete, nonempty text description") from exc
+                raise _IncompleteVisionResponse("Inference did not return a complete, nonempty text description") from exc
 
     @_failure_observed("media_decode")
     async def _audio(self, data):
