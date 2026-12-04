@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+stage=preflight
+trap 'printf "KEY24 TRIAL-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff' ERR
+modprobe qemu_fw_cfg
+phase=$(cat /sys/firmware/qemu_fw_cfg/by_name/opt/key24/phase/raw)
+[[ $(cat /etc/key24-disposable-guest) == key24trial && $(uname -m) == x86_64 ]]
+for iface in /sys/class/net/*; do [[ ! -e $iface/device ]]; done
+systemctl is-enabled --quiet docker
+d=(docker --host=unix:///run/docker.sock)
+if [[ $phase == before ]]; then
+    stage=initialize
+    ids=$("${d[@]}" ps -aq)
+    volumes=$("${d[@]}" volume ls -q)
+    [[ -z $ids$volumes && ! -e state && ! -e key24-before.json ]]
+    install -d -m 700 -o 10001 -g 10001 state
+    "${d[@]}" run --rm --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
+        -v "$PWD/state:/state" local-aikey:0.1.0 init --config /state/config.json --state-dir /state
+    stage=compose
+    CONSOLE_IP=127.0.0.1 "${d[@]}" compose -f compose.key24trial.yaml -p key24trial --profile search up --pull never --no-build -d
+else
+    [[ $phase == after && -s key24-before.json && ! -e key24-after.json ]]
+fi
+stage=readiness
+for ((i=0;i<60;i++)); do
+    running=$("${d[@]}" ps --filter label=com.docker.compose.project=key24trial --format '{{.Label "com.docker.compose.service"}}' | sort)
+    [[ $running != $'emulator\npostgres' ]] || break
+    sleep 2
+done
+[[ $running == $'emulator\npostgres' ]]
+stage=probe
+python3 tools/key24_guest_restart.py "$phase"
+python3 - "$phase" >/dev/ttyS0 <<'PY'
+import json, sys
+from pathlib import Path
+phase = sys.argv[1]
+record = json.loads(Path(f'key24-{phase}.json').read_text())
+if record['nas_arch_match'] is not True:
+    raise SystemExit('wrong architecture')
+print('KEY24 RESULT', phase, json.dumps(record, separators=(',', ':')))
+PY
+sync
+systemctl --no-block poweroff

@@ -36,3 +36,45 @@ python3 tools/key24_guest_restart.py after
 ```
 
 Keep both JSON observations privately plus the operator's reboot record; discard the entire VM. No cleanup or restart is issued by the observer. It compares boot IDs, Engine/machine identity, retained container/image IDs and new start times under unless-stopped. Before and after it joins the running Key PID's netns, checks its inode, and queries PostgreSQL **over verified TLS/TCP** on guest loopback, matching role/database/pgvector/cluster ID to a separate local database-container reference. It requires two stable samples 11 seconds apart. This proves eventual reachability under the measured boot, not launch order, automatic app-level reconnection, serving real Protect traffic, inference, or production search. A missing observation, credential/TLS failure or changed cluster is not a pass.
+
+## Standalone AMD64 trial (opt-in)
+
+On an isolated, unprivileged Linux build host with Bash, Git, GNU coreutils,
+genisoimage, gpgv, Python 3, qemu-img and qemu-system-x86_64, use a clean
+reviewed commit. No host Docker daemon, SSH credentials, sudo, paid runner,
+cloud worker, or production state is needed. Allow at least 28 GiB free scratch
+and 4 GiB guest RAM plus host overhead. Prefer AMD64 with accessible KVM;
+without KVM the runner uses TCG under the same deadlines.
+
+Obtain **noble-server-cloudimg-amd64.img**, **SHA256SUMS** and **SHA256SUMS.gpg**
+together from one dated [Ubuntu Noble cloud image build](https://cloud-images.ubuntu.com/noble/).
+Use a local public binary keyring containing the [Ubuntu cloud image signing
+key](https://ubuntu.com/docs/public-images/public-images-how-to/verify-image-checksum/).
+The runner checks the signed manifest's signer fingerprint and the copied image
+bytes before QEMU uses them. Do not substitute an unsigned checksum or supply
+a different cloud image. Use a fresh private (0700) scratch directory outside
+the checkout, on a dedicated local filesystem.
+
+```bash
+tools/key24/run.sh --run-isolated /path/to/dated-noble-build /path/to/public-cloud-keyring.gpg /path/to/private-scratch
+```
+
+Preparation has outbound user-mode NAT for Ubuntu archive, base-image and pip
+fetches, no port forwards. Use a build network with no access to production.
+Only a read-only seed CD with the committed build inputs is attached. Inside
+that guest the runner builds both project Dockerfiles and records their IDs;
+it does not import images or credentials from the host. A dated cloud image
+pins the OS input, **not** mutable apt repositories or the pgvector base tag;
+the procedure is repeatable, rebuilds are not promised byte-identical.
+
+After preparation shuts down, the same private disk is booted twice with
+`-nic none`, no seed CD, shared filesystems, socket passthrough, SSH, or monitor.
+Only the first offline boot generates private synthetic Key state and calls
+Compose. The second observes Engine restart without starting services via
+Compose. Both reject non-AMD64 observations. Guest output travels by serial;
+private disk, seed, and unfiltered serial logs are discarded on shell exit.
+If the host is forcibly killed, discard the entire private scratch run.
+QEMU is limited to 70 minutes for preparation and 10 minutes per offline boot.
+Only a successful exit **and both reports** in the printed directory constitute
+a completed trial. A before-only report, syntax check, or preparation boot is
+not reboot evidence. There is no CI trigger or publication.
