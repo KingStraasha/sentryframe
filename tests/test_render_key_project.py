@@ -18,6 +18,17 @@ class KeyProject(unittest.TestCase):
                         "network_mode: host", 'restart: "no"', "/state/key/config.json"):
             self.assertIn(setting, result)
 
+    def test_management_opt_in(self):
+        default = render(REF, SOURCE)
+        self.assertNotIn("management:", default)
+        project = render(REF, SOURCE, management=True)
+        self.assertTrue(project.startswith(default))
+        for expected in ('profiles: ["management"]', 'service: emulator',
+                         'entrypoint: ["local-aikey-control"]', '"--bind", "127.0.0.1"',
+                         'source: ./first-run-admin', 'target: /admin'):
+            self.assertIn(expected, project)
+        self.assertNotIn("ports:", project)
+
     def test_bad_reference(self):
         for ref in (REF + "\nx: y", REF[:-1], REF.upper(), "local:latest",
                     REF.replace("olli0103/", "other/")):
@@ -39,10 +50,19 @@ class KeyProject(unittest.TestCase):
             self.skipTest("Docker CLI not installed")
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory) / "compose.yaml"
-            project.write_text(render(REF, SOURCE))
+            project.write_text(render(REF, SOURCE, management=True))
             raw = subprocess.check_output(
-                ["docker", "compose", "-f", str(project), "config", "--format", "json"])
-            service = json.loads(raw)["services"]["emulator"]
+                ["docker", "compose", "--profile", "management", "-f", str(project), "config", "--format", "json"])
+            services = json.loads(raw)["services"]
+            admin = services["management"]
+            self.assertEqual(admin["image"], REF)
+            self.assertEqual(admin["entrypoint"], ["local-aikey-control"])
+            self.assertEqual(admin["network_mode"], "host")
+            self.assertTrue(admin["read_only"])
+            self.assertEqual({v["target"] for v in admin["volumes"]}, {"/state", "/admin"})
+            for volume in admin["volumes"]:
+                self.assertFalse(volume["bind"].get("create_host_path", False))
+            service = services["emulator"]
             self.assertEqual(service["image"], REF)
             self.assertNotIn("build", service)
             self.assertEqual(service["volumes"][0]["target"], "/state")
