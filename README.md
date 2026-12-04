@@ -47,6 +47,9 @@ The deployment guide covers source selection,
 requirements, a non-container AI Key installation, trust, adoption, verification,
 updates and rollback. It also links the Docker, AI Port and Apple-specific paths.
 
+For a fresh Linux installation with a verified image and no checkout, use the
+[release-directory Key and management recipe](docs/release-directory-install.md).
+
 You need Python 3.12+ for a host install, a trusted private network, persistent
 private storage, independently verified controller TLS trust and an explicitly
 chosen vision-capable model. Linux containers support AMD64 and ARM64 builds.
