@@ -68,7 +68,7 @@ diagnose() {
         137) reason='QEMU killed (possibly timeout escalation)' ;;
         *) reason="QEMU/timeout exit $2" ;;
     esac
-    msg=$(tr -d '\r' <"$1.serial" | grep -aEx 'KEY24 (BUILD-FAILED (seed|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-(FAILED|STAGE) (preflight|engine|initialize|compose|readiness|probe|probe-(setup|containers|namespace|socket-sql|tls-sql|sql-match|stability|images|record)))' | tail -1) || msg='no sanitized stage marker'
+    msg=$(tr -d '\r' <"$1.serial" | grep -aEx 'KEY24 (BUILD-FAILED (seed|fwread|fwphase|arch|uid|osread|osmatch|workmkdir|workcd|seedmount|seedextract|seedumount|packages|images|service)|TRIAL-(FAILED|STAGE) (preflight|engine|initialize|compose|readiness|probe|probe-(setup|containers|namespace-mode|namespace-proc|namespace-enter|namespace-match|socket-sql|tls-sql|sql-match|stability|images|record)))' | tail -1) || msg='no sanitized stage marker'
     die "$1: $reason; $msg"
 }
 boot build 70m -nic user,model=virtio-net-pci -drive file=seed.iso,media=cdrom,readonly=on,format=raw || diagnose build "$?"

@@ -9,7 +9,8 @@ from tools import key24_guest_restart as qa
 
 
 class Trial(unittest.TestCase):
-    def observation(self, tls="t", policy="unless-stopped", pg_mode=None, split=False, guest_arch="x86_64", pg_arch="amd64"):
+    def observation(self, tls="t", policy="unless-stopped", pg_mode=None, split=False, guest_arch="x86_64", pg_arch="amd64",
+                    host_ns="net:[8]", entered="net:[7]", mark=qa.idle, key_later_ns=None):
         ids = ["a"*64, "b"*64]
         rows = [dict(Id=i, Image="image/"+r,
                      Config={"Labels": {"com.docker.compose.service": r,
@@ -37,17 +38,29 @@ class Trial(unittest.TestCase):
                     return "engine"
             self.assertEqual(argv[:5], ["nsenter", "--target", "99", "--net", "--"])
             if argv[5] == "readlink":
-                return "net:[7]"
+                if isinstance(entered, Exception):
+                    raise entered
+                return entered
             self.assertEqual(argv[5], "psql")
             self.assertEqual(argv[argv.index("-h")+1], "127.0.0.1")
             self.assertEqual(kwargs["env"]["PGSSLMODE"], "verify-full")
             self.assertEqual(argv[-4:], ["-c", qa.SQL, "-c", qa.TCP])
             return sql + "\n127.0.0.1|127.0.0.1|" + tls
 
-        with patch.object(qa.platform, "machine", return_value=guest_arch), patch.object(qa, "run", run), patch.object(qa.os, "readlink", side_effect=lambda path: "net:[8]" if path == "/proc/1/ns/net" or (split and path == "/proc/100/ns/net") else "net:[7]"), \
+        key_observations = iter(["net:[7]", key_later_ns or "net:[7]"])
+
+        def readlink(path):
+            if path == "/proc/99/ns/net":
+                return next(key_observations)
+            if path == "/proc/100/ns/net":
+                return "net:[8]" if split else "net:[7]"
+            self.assertEqual(path, "/proc/1/ns/net")
+            return host_ns
+
+        with patch.object(qa.platform, "machine", return_value=guest_arch), patch.object(qa, "run", run), patch.object(qa.os, "readlink", side_effect=readlink), \
                 patch.object(qa.Path, "resolve", return_value="/mock/device.crt"), \
                 patch.object(qa.Path, "read_text", return_value="fixture"):
-            return qa.sample()
+            return qa.sample(mark)
 
     def test_cli_classifies_failure_without_exposing_exception_to_stdout(self):
         output = io.StringIO()
@@ -109,3 +122,19 @@ class Trial(unittest.TestCase):
     def test_rejects_different_runtime_namespaces(self):
         with self.assertRaisesRegex(ValueError, "private network"):
             self.observation(split=True)
+
+    def test_namespace_proofs_fail_independently(self):
+        for opts, expected, error in [
+            ({"pg_mode": "container:key24trial-emulator-1"}, "namespace-mode", ValueError),
+            ({"pg_mode": "container:" + "b"*64}, "namespace-mode", ValueError),
+            ({"pg_mode": "container:" + "a"*12}, "namespace-mode", ValueError),
+            ({"split": True}, "namespace-proc", ValueError),
+            ({"host_ns": "net:[7]"}, "namespace-proc", ValueError),
+            ({"entered": qa.subprocess.CalledProcessError(1, ["nsenter"])}, "namespace-enter", qa.subprocess.SubprocessError),
+            ({"entered": "net:[9]", "key_later_ns": "net:[9]"}, "namespace-match", ValueError),
+        ]:
+            stages = []
+            with self.subTest(stage=expected, opts=opts), self.assertRaises(error):
+                self.observation(mark=stages.append, **opts)
+            self.assertEqual(stages[-1], expected)
+        self.assertEqual(self.observation()["netns"], "net:[7]")

@@ -47,10 +47,11 @@ def sample(mark=idle):
     key = roles["emulator"]
     require(key["Config"]["Cmd"] == ["run", "--config", "/state/config.json"] and
             key["Config"]["Entrypoint"] == ["local-aikey"], "not Key runtime")
-    mark("namespace")
+    mark("namespace-mode")
     require(key["HostConfig"]["NetworkMode"] == "none" and
             pg["HostConfig"]["NetworkMode"] == "container:" + key["Id"],
             "wrong namespace owner")
+    mark("namespace-proc")
     key_ns = os.readlink(f"/proc/{key['State']['Pid']}/ns/net")
     pg_ns = os.readlink(f"/proc/{pg['State']['Pid']}/ns/net")
     require(key_ns == pg_ns and key_ns != os.readlink("/proc/1/ns/net"),
@@ -61,11 +62,12 @@ def sample(mark=idle):
         role: run(DOCKER + ["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", c["Image"]])
         for role, c in roles.items()
     }
-    mark("namespace")
+    mark("namespace-enter")
     pid = str(key["State"]["Pid"])
     ns = ["nsenter", "--target", pid, "--net", "--"]
-    netns = os.readlink(f"/proc/{pid}/ns/net")
-    require(run(ns + ["readlink", "/proc/self/ns/net"]) == netns, "wrong namespace")
+    entered_ns = run(ns + ["readlink", "/proc/self/ns/net"])
+    mark("namespace-match")
+    require(entered_ns == key_ns, "wrong namespace")
     args = ["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-U", "unifi-protect",
             "-d", "unifi-protect"]
     mark("socket-sql")
@@ -90,7 +92,7 @@ def sample(mark=idle):
             "nas_arch_match": guest_arch == "x86_64" and set(image_platforms.values()) == {"linux/amd64"},
             "machine": Path("/etc/machine-id").read_text().strip(),
             "boot": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
-            "engine": run(DOCKER + ["info", "--format", "{{.ID}}"]), "netns": netns,
+            "engine": run(DOCKER + ["info", "--format", "{{.ID}}"]), "netns": key_ns,
             "sql": remote.splitlines(), "containers": {
                 k: [c["Id"], c["Image"], c["State"]["StartedAt"]] for k, c in roles.items()}}
 
