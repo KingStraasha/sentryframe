@@ -265,6 +265,31 @@ For permanent removal or recovery, follow the [uninstall/restore
 boundaries](uninstall-restore.md); retain identity, journals and indexes and
 hold the specific supervisor before removing a container.
 
+## Accessing the management service from the Mac
+
+The Key process and the management web service are separate. Starting the Key
+alone does not start the web interface. The management pages described here
+were checked in a local development image, **not** the published alpha.
+
+On Apple Container 1.6.1, a Mac HTTPS client could reach a disposable
+management service directly at the container's private IPv4 address without a
+published host port. Use the address reported by `container ls` for the
+management container. For this route, configure the service's `--bind` with
+that address, its `--origin` with the exact HTTPS URL including port, and its
+TLS certificate with that IP in the subject alternative names. The client must
+trust the certificate chain. Recheck the address after recreating a container;
+do not disable certificate checks or switch to a wildcard bind as a workaround.
+
+**Observed:** an unauthenticated request to `/management` redirected to
+`/login`. After signing in with a disposable administrator account, both
+`/management` and `/management/models` returned HTTP 200 and their expected
+page content. This tested the Mac-to-guest HTTPS path with a client that
+explicitly trusted the fixture certificate, not browser trust or a public
+release image. A separate plain HTTP control returned the expected body via
+the guest IP but reset via the published Mac loopback port. Do not rely on that
+forwarding path on the basis of this test. A private IP alone is not an
+access-control boundary; keep authentication and TLS enabled.
+
 ## Networking limits and later search work
 
 For the separate source-only 1.6.1 AI Port create/start operator, see
