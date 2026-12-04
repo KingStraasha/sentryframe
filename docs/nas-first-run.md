@@ -140,3 +140,22 @@ install/adopt/model/native-result observation must still be recorded separately.
 The integration-owner [5 November acceptance](evidence/first-install-acceptance-20261105.md)
 records a fresh installation through a persisted native result, with the explicit
 CPU profile above. Its limits and retained failed attempts are part of that record.
+
+## Release gate for a no-build installer (maintainers)
+
+Before offering an image-based Container Manager project, verify the release
+signature and select the correct Key index digest as described in
+[release verification](releasing.md#verify-before-installation). On a disposable
+QA machine with Skopeo and sufficient disk space, run both commands:
+
+```sh
+tools/install/check-public-image.sh "$VERIFIED_KEY_INDEX" amd64
+tools/install/check-public-image.sh "$VERIFIED_KEY_INDEX" arm64
+```
+
+Each check downloads the selected image into a fresh temporary directory
+without registry credentials. Neither runs the image nor touches Docker.
+Record the digest, architecture and exit status; a proxy refusal is not a
+registry visibility verdict. This checks anonymous delivery only, not the
+release signature, the startup configuration, or the first Protect result.
+Do not change the visibility of the private alpha package for this test.
