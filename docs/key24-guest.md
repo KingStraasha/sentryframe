@@ -37,6 +37,12 @@ python3 tools/key24_guest_restart.py after
 
 Keep both JSON observations privately plus the operator's reboot record; discard the entire VM. No cleanup or restart is issued by the observer. It compares boot IDs, Engine/machine identity, retained container/image IDs and new start times under unless-stopped. Before and after it joins the running Key PID's netns, checks its inode, and queries PostgreSQL **over verified TLS/TCP** on guest loopback, matching role/database/pgvector/cluster ID to a separate local database-container reference. It requires two stable samples 11 seconds apart. This proves eventual reachability under the measured boot, not launch order, automatic app-level reconnection, serving real Protect traffic, inference, or production search. A missing observation, credential/TLS failure or changed cluster is not a pass.
 
+When an offline observation fails, the host may report a fixed `probe-*` stage.
+`socket-sql` covers the container-local reference query; `tls-sql` covers the
+guest credential and verified loopback connection; `sql-match` means the rows
+were returned but did not satisfy the identity/TLS checks. A stage identifies
+the failed check group, not a root cause. Do not publish console or SQL logs.
+
 ## Standalone AMD64 trial (opt-in)
 
 On an isolated, unprivileged Linux build host with Bash, Git, GNU coreutils,

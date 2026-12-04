@@ -1,4 +1,6 @@
 """Synthetic acceptance-contract tests: no Docker/SQL/system calls."""
+from contextlib import redirect_stdout
+import io
 import copy
 import json
 import unittest
@@ -46,6 +48,17 @@ class Trial(unittest.TestCase):
                 patch.object(qa.Path, "resolve", return_value="/mock/device.crt"), \
                 patch.object(qa.Path, "read_text", return_value="fixture"):
             return qa.sample()
+
+    def test_cli_classifies_failure_without_exposing_exception_to_stdout(self):
+        output = io.StringIO()
+
+        def fail(mark):
+            mark("socket-sql")
+            raise ValueError("private diagnostic")
+
+        with patch.object(qa, "main", fail), redirect_stdout(output), self.assertRaises(ValueError):
+            qa.cli()
+        self.assertEqual(output.getvalue(), "socket-sql\n")
 
     def test_architecture_scope(self):
         self.assertTrue(self.observation()["nas_arch_match"])
