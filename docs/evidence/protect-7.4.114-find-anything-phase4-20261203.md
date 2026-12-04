@@ -39,8 +39,8 @@ false hits at 36–46. This run used **class-orthogonal concepts**, one per came
 | Alias | Concept | Controlled event | Wrong-camera control | Control kind |
 | --- | --- | --- | --- | --- |
 | C1 | vehicle | truck parked nose-in, filling the frame | C2 | class-distinct (C2 held no vehicle rows when the index was verified before the run) |
-| C2 | animal | dog pass at the camera | C1 | scope-isolation (C1 holds persons and vehicles, no animals in window) |
-| C3 | animal | dog pass at the camera | C1 | scope-isolation (same) |
+| C2 | animal | dog pass at the camera | C1 | scope-isolation (C1 holds persons and vehicles, no animals in window; target-side condition only) |
+| C3 | animal | dog pass at the camera | C1 | scope-isolation (same; target-side condition only) |
 
 Controls were verified from the index immediately before the run: C1 animal rows
 in the window = 0; C2 rows of the positive class = 0 (C2 held 9 index rows at the
@@ -51,23 +51,43 @@ bearing: C1's control is class-distinct — the control camera held no row of th
 positive class when the label inventory was verified before the run — while C2's
 and C3's are scope-isolation controls, which address class discrimination not at all.
 
-Under the contract's witness rule, a scope-isolation control claims only the
-boundaries its witnesses cover, and an off-scope camera holding no threshold-meeting
-witness is **untested**, because a search that wrongly included it would also have
-returned zero. The intended control camera for C2 and C3 was `C1`, and `C1` held **no
-animal rows at all** in the window — so it supplied no threshold-30 witness for either
-animal query. The zero results on `C1` for those two rows are therefore recorded as
-observations, and the camera boundary they were meant to test is recorded
-**untested**, not proven. `C1`'s own wrong-camera row rests on a class-distinct
-control and does not depend on a witness on the control camera.
+The witness rule governs what any of these controls can support, and it applies to
+**every** absence-based row — absent text (`T2`), wrong camera (`T3`) and disjoint
+date (`T4`) alike. For a wrong-camera row the *target* camera must hold no
+threshold-meeting match, and the *witness* belongs on a **different** enrolled camera:
+a crop the row's query scores at or above the frozen threshold, positioned where a
+filter-ignoring search would have returned it. `C1` holding no animal rows is
+therefore the target-side condition the `C2`/`C3` rows require, not the absence of a
+witness. The witness must be verified twice — at predeclaration from the label
+inventory, and again immediately before the row is submitted — and a row whose
+witness is missing or no longer indexed at submission time is **inconclusive**, never
+passed. A class-distinct control is not exempt from that rule.
 
-Window isolation is not claimed by any `T3` row: the contract attributes the time
-boundary only to the separate disjoint-date row (`T4`). This record documents the
-predeclaration label check for these controls; the contract's second, immediate
-before-submission re-verification of each witness is held with the private worksheet
-and is not reproduced here. Where a row's submission-time witness and the specific
-boundaries it covered cannot be shown from this record, that boundary is marked
-untested or inconclusive here rather than inferred from a zero result.
+**What the existing worksheet establishes, per absence row.** The private worksheet
+holds each row's submitted scope, returned count, whether every returned row was in
+scope, and the predeclaration target-absence check (`C1` animal rows in the window =
+0; `C2` vehicle rows at any time = 0). It records no threshold-meeting witness crop on
+another enrolled camera and no before-submission re-verification for any absence row.
+On the contract's terms that makes every absence row **inconclusive** and the boundary
+it addresses **untested** — not because the returned output was wrong, but because
+this record cannot show the witness the contract requires.
+
+| Row | Camera | Scope searched | Witness on another enrolled camera | Submission-time check | Status |
+| --- | --- | --- | --- | --- | --- |
+| `T2` absent text | `C1`, `C2`, `C3` | own camera | not recorded | not recorded | inconclusive; scope untested |
+| `T3` wrong camera | `C1` | `C2` | not recorded — `C2`'s zero vehicle rows is the target-side check | not recorded | inconclusive; camera boundary untested |
+| `T3` wrong camera | `C2` | `C1` | not recorded — `C1`'s zero animal rows is the target-side check | not recorded | inconclusive; camera boundary untested |
+| `T3` wrong camera | `C3` | `C1` | not recorded — same | not recorded | inconclusive; camera boundary untested |
+| `T4` disjoint date | `C1`, `C2`, `C3` | own camera, disjoint window | not recorded | not recorded | inconclusive; window boundary untested |
+
+Witness required in every case: a crop the row's query scores at or above the frozen
+text threshold, positioned where a filter-ignoring search would have returned it.
+
+No row in this record therefore establishes camera isolation or window isolation. The
+contract attributes the time boundary only to the disjoint-date row (`T4`), and `T4`
+is untested here as well. The zero results themselves are retained as observations,
+and a future run would need the witness sets recorded — per row, with the
+before-submission re-check — before any of these rows could be claimed as a pass.
 
 ## Results
 
@@ -90,14 +110,14 @@ ranks and their scores. The per-row image-query counter was not captured for the
 rows (see "Counter readings and what they can support"), so no image row is
 counter-verified and the tally below does not imply otherwise.
 
-18 of 18 matrix rows (T1–T4 and I1–I2, for each of the three cameras) returned
-their expected result, and all three restart readbacks (R1) reproduce their
-pre-restart row. The absence rows are the exception in kind: `T3` on `C2` and `C3`,
-and `T4` on all three cameras, returned zero but are recorded as **untested**
-boundaries, so they are not counted as evidence of camera or window isolation (see
-"Witness rule" above). `rank` is the order Protect returned the controlled event in,
-which in hybrid mode is **not** similarity order; `sim` is the maximum similarity
-among the returned rows.
+18 of 18 matrix rows returned their expected **observed output**, and all three
+restart readbacks (`R1`) reproduce their pre-restart row. These are observed-output
+counts, not frozen-contract pass tallies: all nine absence rows — `T2`, `T3` and `T4`
+on each camera — are **inconclusive** because this record does not establish the
+witness the contract requires, so none of them is counted as evidence of camera or
+window isolation (see "Witness rule" above). `rank` is the order Protect returned the
+controlled event in, which in hybrid mode is **not** similarity order; `sim` is the
+maximum similarity among the returned rows.
 
 **Failure categories preserved from the run (neither hidden nor reclassified):**
 
@@ -160,7 +180,7 @@ states both rather than presenting the second as a first attempt.
 | | Run 1 | Run 2 |
 | --- | --- | --- |
 | Rows submitted | 21 (T1–T4, I1, I2, R1 × 3 cameras) | 21 (same matrix) |
-| Result | 17/18 pass; C1 image positive returned 0 | 18/18 pass |
+| Result (observed output) | 17 of 18 rows returned their expected observed output; C1 image positive returned 0 | 18 of 18 rows returned their expected observed output |
 | C1 controlled object | car driving on the roadway | vehicle parked close to the lens |
 | Activity per camera | 5 text + 2 image uploads | 5 text + 2 image uploads |
 | Run boundary | Key restart, counters zeroed | Key restart, counters zeroed |
@@ -293,42 +313,45 @@ a native-resolution crop would change the outcome was not tested.
 
 ## Verdict
 
-**Bounded native acceptance for Protect `7.4.114`** on the tested profile,
-cameras and conditions — accepted on observed results, not on every
-frozen-contract criterion:
+**Bounded native observation for Protect `7.4.114`** on the tested profile,
+cameras and conditions — a **partial** acceptance: positive retrieval and restart
+behaviour are accepted on observed results, while every absence-based criterion is
+inconclusive as recorded. It is not a frozen-contract acceptance.
 
-- **Text search — accepted on all three cameras.** Positive rank 2 / 1 / 1 at the
-  frozen threshold, every negative and both scope controls empty, no row outside
-  its declared camera or window, no broadening, and the same result count, rank and
-  maximum similarity after a Key restart with the pinned identity unchanged. Event
-  identities were not compared between the two reads.
-- **Absence rows — scope limits.** `C2`'s and `C3`'s wrong-camera controls are
-  scope-isolation attempts, and their intended control camera held no
-  threshold-meeting witness, so the camera boundary they address is **untested**;
-  their zero results are observations, not isolation evidence. `T4`'s window
-  boundary is likewise untested as recorded. No row in this record proves camera or
-  window isolation. The contract attributes the time boundary only to the
-  disjoint-date row, and this acceptance claims no more than the rows support.
-- **Image search — accepted on results at rank 1 on all three cameras**
-  (89 / 77 / 87), with the synthetic negative empty. Original-event navigation was
-  **observed**, not accepted: all three cameras had already spent both permitted
-  image uploads, so the navigation checks and their four uploads are over-cap
-  observations. Each of the three checks reproduced its recorded result set and the
-  top result opened the controlled event on the correct camera; the separate
-  wrong-filter upload is not one of those three and is described under Results.
+- **Text search positives — accepted on all three cameras.** Positive rank 2 / 1 / 1
+  at the frozen threshold, no row outside its declared camera or window, no
+  broadening, and the same result count, rank and maximum similarity after a Key
+  restart with the pinned identity unchanged. Event identities were not compared
+  between the two reads.
+- **Image search positives — accepted on results at rank 1 on all three cameras**
+  (89 / 77 / 87), with the synthetic negative empty.
   **Caveat:** the contract's per-row image-query counter criterion was not captured
   for the matrix — the counters were only read at restart boundaries. The single
   follow-up probe shows the counter increments, but does not retroactively verify
-  each row. This acceptance is therefore result-based (detections, ranks,
-  navigation), not counter-verified.
-- **Control strength differs by camera.** C1's wrong-camera control is
-  class-distinct; C2's and C3's are scope-isolation controls, which show class
-  absence but do not establish camera isolation (no threshold-meeting witness on the
-  control camera) and say nothing about the window boundary.
-- **Two runs were required.** Run 1 passed 17/18 with the image positive failing on
-  a small distant object; run 2 passed 18/18 with the same concept staged close to
-  the lens. Both runs, both tallies and the full day's console activity are
-  disclosed above.
+  each row. This acceptance is therefore result-based (detections and ranks), not
+  counter-verified.
+- **Original-event navigation — observed, not accepted.** All three cameras had
+  already spent both permitted image uploads, so the navigation checks and their four
+  uploads are over-cap observations. Each of the three checks reproduced its recorded
+  result set and the top result opened the controlled event on the correct camera; the
+  separate wrong-filter upload is not one of those three and is described under
+  Results. Navigation is not part of the acceptance basis.
+- **Absence rows — inconclusive.** `T2`, `T3` and `T4` on all three cameras returned
+  zero, but this record does not establish the threshold-meeting witness on another
+  enrolled camera, nor a before-submission re-verification, so each row is recorded
+  inconclusive and the boundary it addresses untested. `C1`'s class-distinct
+  wrong-camera design is not an exemption from the witness rule. No row in this
+  record supports a camera- or window-isolation claim.
+- **Control strength differs by camera.** `C1`'s wrong-camera control is
+  class-distinct by design; `C2`'s and `C3`'s are scope-isolation controls whose
+  target-side condition held (`C1` held no animal rows). Neither kind is
+  witness-established in this record, and neither speaks to the window boundary.
+- **Two runs were required.** Run 1 returned its expected observed output on 17 of 18
+  rows, with the image positive failing on a small distant object; run 2 returned its
+  expected observed output on 18 of 18 with the same concept staged close to the
+  lens. Both tallies are observed-output counts, not frozen-contract passes, and the
+  absence rows in both runs are inconclusive. Both runs and the full day's console
+  activity are disclosed above.
 
 Stated observation: at the frozen threshold of 70, the matrix image positive on a
 small distant object returned no result, while a frame-filling object ranked first
