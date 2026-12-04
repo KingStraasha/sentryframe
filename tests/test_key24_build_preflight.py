@@ -76,7 +76,8 @@ systemctl() { echo shutdown >> calls; }
     def test_probe_failure_only_emits_a_fixed_stage(self):
         source = (ROOT / 'offline-guest.sh').read_text()
         probe = source[source.index('enter probe\n'):].split('python3 - "$phase"', 1)[0]
-        for detail, expected in [('tls-sql', 'probe-tls-sql'), ('namespace', 'probe-namespace'),
+        for detail, expected in [('tls-sql', 'probe-tls-sql'), *[
+                ('namespace-' + s, 'probe-namespace-' + s) for s in ('mode', 'proc', 'enter', 'match')],
                                  ('tls-sql private', 'probe'), ('tls-sql\nprivate', 'probe')]:
             with self.subTest(detail=detail):
                 script = ("set -Eeuo pipefail\nphase=before\nenter() { stage=$1; }\n"

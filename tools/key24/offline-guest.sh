@@ -38,7 +38,7 @@ if detail=$(trap - ERR; python3 tools/key24_guest_restart.py "$phase"); then
     :
 else
     case "$detail" in
-        setup|containers|namespace|socket-sql|tls-sql|sql-match|stability|images|record) stage=probe-$detail ;;
+        setup|containers|namespace-mode|namespace-proc|namespace-enter|namespace-match|socket-sql|tls-sql|sql-match|stability|images|record) stage=probe-$detail ;;
     esac
     false
 fi
