@@ -11,6 +11,7 @@ from .device import DeviceService
 from .deep_mode import validate_config as deep_config
 from .discovery import DiscoveryService
 from .search import SearchService
+from .search_status import rerank_status
 from .tls import client_context, server_context
 from .worker import JobProcessor
 
@@ -47,9 +48,20 @@ class Application:
                                            adopted_provider=lambda: self.device.status["adopted"])
         deep = deep_config(config.get("deep_understanding"))
         self.rerank = None
-        if deep and "rerank_server" in deep:
+        self._rerank_server = deep.get("rerank_server") if deep else None
+        self._rerank_model = deep.get("rerank_model") if deep else None
+        self._rerank_db_connect = None
+        if self._rerank_server is None:
+            self.search.status["rerank"] = rerank_status(
+                enabled=False, reason="not_configured", server=None, model=self._rerank_model)
+        elif deep.get("rerank_enabled", True) is False:
+            self.search.status["rerank"] = rerank_status(
+                enabled=False, reason="disabled", server=self._rerank_server, model=self._rerank_model)
+        else:
             from .rerank_relay import RerankRelay
-            self.rerank = RerankRelay(deep["rerank_server"])
+            self.rerank = RerankRelay(self._rerank_server, model=self._rerank_model)
+            self.search.status["rerank"] = rerank_status(
+                enabled=False, reason="disabled", server=self._rerank_server, model=self._rerank_model)
         self.runner = None
         self.https_port = None
         self._index_authority = None
@@ -80,7 +92,19 @@ class Application:
                     raise ValueError("Plain HTTP management is restricted to the local lab")
                 await web.TCPSite(self.runner, options["bind"], options["http_port"]).start()
             if self.rerank is not None:
-                await self.rerank.start()
+                from .rerank_relay import check_hybrid_extensions
+                ok, reason = await check_hybrid_extensions(
+                    self.config, self.state_dir, connection_factory=self._rerank_db_connect)
+                if ok:
+                    await self.rerank.start()
+                    self.search.status["rerank"] = rerank_status(
+                        enabled=True, reason="ready", server=self._rerank_server,
+                        model=self._rerank_model)
+                else:
+                    self.rerank = None
+                    self.search.status["rerank"] = rerank_status(
+                        enabled=False, reason=reason, server=self._rerank_server,
+                        model=self._rerank_model)
             await self.discovery.start()
             await self.device.start()
             await self.search.start()

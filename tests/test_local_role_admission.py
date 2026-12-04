@@ -30,7 +30,7 @@ def no_model_or_network(monkeypatch):
     ("face_enhancement", {"server": "http://127.0.0.1:8183", "model": "text-model"}),
     ("face_enhancement", {"server": "http://synthetic:secret@127.0.0.1:8183"}),
     ("deep_understanding", {"reid_server": "http://127.0.0.1:8184", "model": "clip"}),
-    ("deep_understanding", {"rerank_server": "http://127.0.0.1:8185"}),
+    ("deep_understanding", {"rerank_enabled": True}),
 ])
 def test_bad_local_role_refused_without_config_history_or_activation(tmp_path, role, selection):
     raw = defaults(tmp_path / "state", "020000000001")
