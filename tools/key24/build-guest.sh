@@ -2,11 +2,9 @@
 # Invoked by cloud-init only on the networked image-preparation boot.
 set -Eeuo pipefail
 umask 077
-stage=fwmodule
-trap 'printf "KEY24 BUILD-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff; exit 1' ERR
-modprobe qemu_fw_cfg
 stage=fwread
-phase=$(< /sys/firmware/qemu_fw_cfg/by_name/opt/key24/phase/raw)
+trap 'printf "KEY24 BUILD-FAILED %s\n" "$stage" >/dev/ttyS0; systemctl --no-block poweroff; exit 1' ERR
+phase=$(< /sys/class/dmi/id/product_sku)
 stage=fwphase
 [[ $phase == build ]] || false
 stage=arch
