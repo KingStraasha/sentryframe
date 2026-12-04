@@ -2806,11 +2806,11 @@ class JobProcessor:
         return result
 
     async def _reid_vector(self, jpeg):
+        url = _reid_url(self.deep)
         form = aiohttp.FormData()
         form.add_field("image", jpeg, filename="person.jpg", content_type="image/jpeg")
         async with self._inference_session.post(
-                self.deep["reid_server"] + "/v1/reid", data=form, allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
+                url, data=form, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
             if response.status != 200:
                 raise WorkerError(f"Re-ID server returned HTTP {response.status}")
             raw = await self._read_response(response, 131072)
@@ -3246,3 +3246,10 @@ def _wav_duration_ms(wav: bytes) -> int:
             return min(size, len(wav) - (offset + 8)) // 32
         offset += 8 + size + (size & 1)
     return max(0, len(wav) - 44) // 32
+
+
+def _reid_url(deep: dict | None) -> str:
+    server = deep.get("reid_server") if isinstance(deep, dict) else None
+    if not server:
+        raise WorkerError("reid_not_configured")
+    return server + "/v1/reid"

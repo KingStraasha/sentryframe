@@ -686,6 +686,17 @@ async def test_image_search_instrumentation_success_fetch_width_and_non_image(tm
     ("car at 7:30pm yesterday", "2026-12-02T19:00:00-05:00", "2026-12-02T20:00:00-05:00", "explicit_time"),
     ("person 2 hours ago", "2026-12-03T13:15:00-05:00", "2026-12-03T15:15:00-05:00", "last_hours"),
     ("vehicle 3 days ago", "2026-11-30T15:15:00-05:00", "2026-12-03T15:15:00-05:00", "last_days"),
+    ("parcel at the side door yesterday afternoon", "2026-12-02T12:00:00-05:00", "2026-12-02T18:00:00-05:00", "yesterday_afternoon"),
+    ("a neighbour wheeling bins out yesterday evening", "2026-12-02T18:00:00-05:00", "2026-12-03T00:00:00-05:00", "yesterday_evening"),
+    ("person around 8 in the evening", "2026-12-03T19:30:00-05:00", "2026-12-03T20:30:00-05:00", "explicit_time"),
+    ("someone right before midnight", "2026-12-03T23:30:00-05:00", "2026-12-04T00:00:00-05:00", "midnight"),
+    ("person after midnight", "2026-12-03T00:00:00-05:00", "2026-12-03T00:30:00-05:00", "after_midnight"),
+    ("delivery at midday", "2026-12-03T11:00:00-05:00", "2026-12-03T13:00:00-05:00", "midday"),
+    ("person at noon", "2026-12-03T11:00:00-05:00", "2026-12-03T13:00:00-05:00", "midday"),
+    ("vehicle at dawn", "2026-12-03T05:00:00-05:00", "2026-12-03T07:00:00-05:00", "dawn"),
+    ("person at sunrise", "2026-12-03T05:00:00-05:00", "2026-12-03T07:00:00-05:00", "dawn"),
+    ("person at dusk", "2026-12-03T18:00:00-05:00", "2026-12-04T00:00:00-05:00", "evening"),
+    ("car after dark", "2026-12-03T18:00:00-05:00", "2026-12-04T00:00:00-05:00", "evening"),
 ])
 async def test_nl_parser_time_window_rules_and_prompt_anchor(
     tmp_path, monkeypatch, phrase, expected_start_iso, expected_end_iso, expected_tag,
@@ -843,6 +854,92 @@ async def test_nl_parser_determinism_no_time_and_out_of_bounds_fallback(tmp_path
         )))
         assert inv.header["errorCode"] == 0 and inv.body["objectTypes"] == ["vehicle"]
         assert service.status["nl_parser_fallbacks"] == {"invalid_schema": 2}
+    finally:
+        await service.stop()
+        await runner.cleanup()
+
+
+async def test_nl_parser_rule_id_resolution_and_negative_precedence(tmp_path, monkeypatch):
+    from aikey import clip, search
+
+    frozen_now_s = datetime.fromisoformat("2026-12-03T15:15:00-05:00").timestamp()
+    model_reply = {"objectTypes": ["person"], "timeTag": "midday"}
+
+    async def completions(request):
+        return web.json_response({"choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json.dumps(model_reply)},
+        }]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", completions)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+
+    (tmp_path / "device-state.json").write_text(json.dumps({"timezone": "America/New_York"}))
+    options = {
+        "search": {
+            "enabled": True,
+            "profile": clip.PROFILE,
+            "nl_parser": {
+                "provider": "openai-compatible",
+                "model": "synthetic-nl-model",
+                "base_url": f"http://127.0.0.1:{port}/v1",
+                "timeout_seconds": 3,
+            },
+        },
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+    }
+    service = SearchService(options, tmp_path)
+    monkeypatch.setattr(service.clip, "embed_text", AsyncMock(return_value=[1.0] + [0.0] * 767))
+    monkeypatch.setattr(search, "time", SimpleNamespace(time=lambda: frozen_now_s))
+    try:
+        # 1. Model emits only rule id (no epoch arithmetic) -> code computes exact bounds
+        lunch = decode_message(await service.handle_message(encode_message(
+            {"id": "rule-id", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "someone around lunchtime"},
+        )))
+        assert lunch.header["errorCode"] == 0
+        assert lunch.body["startTime"] == int(datetime.fromisoformat("2026-12-03T11:00:00-05:00").timestamp() * 1000)
+        assert lunch.body["endTime"] == int(datetime.fromisoformat("2026-12-03T13:00:00-05:00").timestamp() * 1000)
+        assert lunch.body["timeTag"] == "midday"
+
+        # 2. Negative: "yesterday afternoon" must NOT equal the whole day
+        model_reply.clear()
+        model_reply.update({"objectTypes": ["package"], "timeTag": "yesterday"})
+        yday_aft = decode_message(await service.handle_message(encode_message(
+            {"id": "neg-yday", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "parcel at the side door yesterday afternoon"},
+        )))
+        whole_day = (
+            int(datetime.fromisoformat("2026-12-02T00:00:00-05:00").timestamp() * 1000),
+            int(datetime.fromisoformat("2026-12-03T00:00:00-05:00").timestamp() * 1000),
+        )
+        assert (yday_aft.body["startTime"], yday_aft.body["endTime"]) != whole_day
+        assert (yday_aft.body["startTime"], yday_aft.body["endTime"]) == (
+            int(datetime.fromisoformat("2026-12-02T12:00:00-05:00").timestamp() * 1000),
+            int(datetime.fromisoformat("2026-12-02T18:00:00-05:00").timestamp() * 1000),
+        )
+
+        # 3. Negative: "around 8 in the evening" must NOT equal the evening bucket
+        model_reply.clear()
+        model_reply.update({"objectTypes": ["person"], "timeTag": "this_evening"})
+        eight_pm = decode_message(await service.handle_message(encode_message(
+            {"id": "neg-8pm", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "person around 8 in the evening"},
+        )))
+        evening_bucket = (
+            int(datetime.fromisoformat("2026-12-03T18:00:00-05:00").timestamp() * 1000),
+            int(datetime.fromisoformat("2026-12-04T00:00:00-05:00").timestamp() * 1000),
+        )
+        assert (eight_pm.body["startTime"], eight_pm.body["endTime"]) != evening_bucket
+        assert (eight_pm.body["startTime"], eight_pm.body["endTime"]) == (
+            int(datetime.fromisoformat("2026-12-03T19:30:00-05:00").timestamp() * 1000),
+            int(datetime.fromisoformat("2026-12-03T20:30:00-05:00").timestamp() * 1000),
+        )
     finally:
         await service.stop()
         await runner.cleanup()

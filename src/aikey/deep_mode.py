@@ -82,8 +82,8 @@ def validate_config(value: Any) -> dict | None:
     if value is None:
         return None
     allowed = {"reid_server", "rerank_server", "rerank_enabled", "rerank_model"}
-    if not isinstance(value, dict) or not {"reid_server"} <= set(value) <= allowed:
-        raise DeepModeError("deep_understanding needs reid_server and optionally rerank settings")
+    if not isinstance(value, dict) or not value or not set(value) <= allowed:
+        raise DeepModeError("deep_understanding needs at least one valid reid or rerank setting")
     result: dict[str, Any] = {}
     for key in ("reid_server", "rerank_server"):
         if key not in value:
@@ -101,8 +101,8 @@ def validate_config(value: Any) -> dict | None:
             raise DeepModeError(f"deep_understanding.{key} must be a local HTTP server")
         result[key] = server.rstrip("/")
     if "rerank_enabled" in value:
-        if type(value["rerank_enabled"]) is not bool:
-            raise DeepModeError("deep_understanding.rerank_enabled must be a JSON boolean")
+        if type(value["rerank_enabled"]) is not bool or (value["rerank_enabled"] and "rerank_server" not in value):
+            raise DeepModeError("deep_understanding.rerank_enabled must be a JSON boolean and requires rerank_server")
         result["rerank_enabled"] = value["rerank_enabled"]
     if "rerank_model" in value:
         model = value["rerank_model"]

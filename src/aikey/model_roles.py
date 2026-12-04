@@ -84,7 +84,7 @@ def key_roles(config: dict, revision: str) -> dict:
              configured=bool(speech), policy="role_model_preview"),
         _row("reidentification", {}, backend="local-reid-http", source=deep.get("reid_server"),
              expected=deep_mode.REID_MODEL, output="person vector", dimensions=deep_mode.REID_DIMENSIONS,
-             source_dimensions=deep_mode.REID_SOURCE_DIMENSIONS, configured=bool(deep)),
+             source_dimensions=deep_mode.REID_SOURCE_DIMENSIONS, configured=bool(deep.get("reid_server"))),
         _row("recognition", {}, backend="local-sface-http", source=face.get("server"),
              expected="SFace-compatible 128-value encoder", output="private face vector",
              dimensions=128, configured=bool(face)),

@@ -227,3 +227,72 @@ async def test_application_rerank_status_mirror_and_degradation(tmp_path):
             "server": "http://127.0.0.1:8191", "model": "cross-encoder/synthetic-v1"}
     finally:
         await app_missing.stop()
+
+
+async def test_rerank_only_deep_understanding_validates_starts_and_guards_reid(tmp_path):
+    from aikey import deep_mode, model_roles
+    from aikey.config import defaults, hydrate_secrets, validate_config
+    from aikey.runtime import Application
+    from aikey.tls import ensure_identity_certificate
+    from aikey.worker import WorkerError
+
+    # Validation: rerank-only accepted; empty, unknown keys, and enabled-without-server rejected
+    assert deep_mode.validate_config({
+        "rerank_server": "http://127.0.0.1:8191/",
+        "rerank_enabled": True,
+        "rerank_model": "cross-encoder/synthetic-v1",
+    }) == {
+        "rerank_server": "http://127.0.0.1:8191",
+        "rerank_enabled": True,
+        "rerank_model": "cross-encoder/synthetic-v1",
+    }
+    for bad in ({}, {"rerank_server": "http://127.0.0.1:8191", "unknown": 1}, {"rerank_enabled": True}):
+        with pytest.raises(deep_mode.DeepModeError):
+            deep_mode.validate_config(bad)
+
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    (state / "management-password").write_text("synthetic-management-password-0123456789\n")
+    (state / "management-password").chmod(0o600)
+    (state / "database-password").write_text("synthetic-database-password-0123456789\n")
+    (state / "database-password").chmod(0o600)
+    cert, _ = ensure_identity_certificate(state, "020000000001")
+    (state / "controller-ca.pem").write_bytes(cert.read_bytes())
+
+    cfg = defaults(state, "020000000001")
+    cfg["runtime"].update(mode="lab", bind="127.0.0.1", https_port=8443)
+    cfg["controller"]["host"] = "127.0.0.1"
+    cfg["inference"]["model"] = "synthetic-model"
+    cfg["deep_understanding"] = {
+        "rerank_server": "http://127.0.0.1:8191",
+        "rerank_enabled": True,
+        "rerank_model": "cross-encoder/synthetic-v1",
+    }
+    validated = validate_config(cfg)
+    roles = {r["role"]: r for r in model_roles.key_roles(validated, "a" * 64)["roles"]}
+    assert roles["reidentification"]["configured"] is False
+    assert roles["reranking"]["configured"] is True and roles["reranking"]["model"] == "cross-encoder/synthetic-v1"
+
+    hydrated = hydrate_secrets(validated)
+    hydrated["runtime"]["https_port"] = 0
+    app = Application(hydrated)
+    # Worker reid call site must fail with a fixed reason instead of KeyError
+    with pytest.raises(WorkerError, match="reid_not_configured"):
+        await app.worker._reid_vector(b"\xff\xd8\xff\xe0")
+    try:
+        await app.start()
+        assert app.search.status["rerank"] == {
+            "enabled": False, "reason": "extensions_missing",
+            "server": "http://127.0.0.1:8191", "model": "cross-encoder/synthetic-v1"}
+    finally:
+        await app.stop()
+
+    # Both reid_server and rerank_server present: both roles configured as before
+    cfg_both = {**cfg, "deep_understanding": {
+        "reid_server": "http://127.0.0.1:8190",
+        "rerank_server": "http://127.0.0.1:8191",
+        "rerank_model": "cross-encoder/synthetic-v1",
+    }}
+    roles_both = {r["role"]: r for r in model_roles.key_roles(validate_config(cfg_both), "b" * 64)["roles"]}
+    assert roles_both["reidentification"]["configured"] is True
+    assert roles_both["reranking"]["configured"] is True

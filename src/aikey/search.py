@@ -449,10 +449,10 @@ def _nl_time_anchors(now_ms: int, zone: str) -> tuple[str, Any, dict[str, tuple[
 
 
 def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[str, Any] | None:
-    """Deterministic time-window resolver for the NL parser's documented rules.
+    """Deterministic time-window resolver with precedence: clock > rolling > last_night > day∩part > day.
 
     Returns ``{"startTime", "endTime", "timeTag"}`` or ``None`` when no time
-    expression is present. Uses site IANA timezone for calendar/time-of-day
+    expression is present. Uses site IANA timezone for calendar/clock/part-of-day
     windows and elapsed UTC milliseconds for rolling hour/day windows.
     """
     from datetime import datetime, timedelta
@@ -465,12 +465,34 @@ def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[st
     tz = ZoneInfo(resolved_zone)
     today = local_now.date()
 
-    # 1. Explicit time ("at 7pm", "at 7:30 pm", "at 19:00", "around 7pm") -> target +/- 30 min
-    explicit = re.search(r"\b(?:at|around)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lowered)
+    day_offset = (
+        -1 if re.search(r"\b(?:yesterday|gestern|ayer)\b", lowered)
+        else (1 if re.search(r"\btomorrow\b", lowered) else 0))
+    day_prefix = {-1: "yesterday", 0: "this", 1: "tomorrow"}[day_offset]
+    anchor_date = today + timedelta(days=day_offset)
+
+    def _ms(d, hour: int = 0, minute: int = 0) -> int:
+        return int(datetime(d.year, d.month, d.day, hour, minute, tzinfo=tz).timestamp() * 1000)
+
+    def _clock_window(hour: int, minute: int) -> dict[str, Any]:
+        target_ms = _ms(anchor_date, hour, minute)
+        return {"startTime": target_ms - 1_800_000, "endTime": target_ms + 1_800_000, "timeTag": "explicit_time"}
+
+    # 1a. "N in the evening/afternoon/morning" or "N at night" -> clock hour +/- 30 min
+    spoken = re.search(r"\b(?:at|around|about)?\s*(\d{1,2})(?::(\d{2}))?\s+(?:in the\s+(morning|afternoon|evening)|at\s+night)\b", lowered)
+    if spoken:
+        hour, minute, period = int(spoken.group(1)), int(spoken.group(2) or "0"), spoken.group(3) or "night"
+        if 1 <= hour <= 12 and 0 <= minute <= 59:
+            hour = (0 if hour == 12 else hour) if period == "morning" else (12 if hour == 12 else hour + 12)
+            return _clock_window(hour, minute)
+
+    # 1b. Explicit digits ("at 7pm", "around 7:30 pm", "at 19:00", "8pm") -> target +/- 30 min
+    explicit = (
+        re.search(r"\b(?:at|around|about)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lowered)
+        or re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", lowered)
+    )
     if explicit and (explicit.group(3) is not None or explicit.group(2) is not None):
-        hour = int(explicit.group(1))
-        minute = int(explicit.group(2) or "0")
-        ampm = explicit.group(3)
+        hour, minute, ampm = int(explicit.group(1)), int(explicit.group(2) or "0"), explicit.group(3)
         valid_time = 0 <= minute <= 59
         if ampm == "am":
             valid_time = valid_time and 1 <= hour <= 12
@@ -481,103 +503,81 @@ def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[st
         else:
             valid_time = valid_time and 0 <= hour <= 23
         if valid_time:
-            anchor_date = (
-                today - timedelta(days=1) if re.search(r"\b(?:yesterday|gestern|ayer)\b", lowered)
-                else today + timedelta(days=1) if re.search(r"\btomorrow\b", lowered)
-                else today
-            )
-            target_ms = int(datetime(
-                anchor_date.year, anchor_date.month, anchor_date.day, hour, minute, tzinfo=tz
-            ).timestamp() * 1000)
-            half_interval = 30 * 60_000
-            return {
-                "startTime": target_ms - half_interval,
-                "endTime": target_ms + half_interval,
-                "timeTag": "explicit_time",
-            }
+            return _clock_window(hour, minute)
 
-    # 2. Rolling hours ("2 hours ago", "last 3 hours", "past hour", "an hour ago")
-    hours_match = (
-        re.search(r"\b(\d{1,2})\s+hours?\s+ago\b", lowered)
-        or re.search(r"\b(?:last|past)\s+(\d{1,2})\s+hours?\b", lowered)
-        or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,2})\s+stunden\b", lowered)
-    )
-    if hours_match:
-        n = int(hours_match.group(1))
-        if 1 <= n <= 72:
-            return {
-                "startTime": now_ms - n * 3_600_000,
-                "endTime": now_ms,
-                "timeTag": "last_hours",
-            }
+    # 1c. Named clock words (win over part-of-day words)
+    next_anchor = anchor_date + timedelta(days=1)
+    if re.search(r"\b(?:after|past)\s+midnight\b", lowered):
+        return {"startTime": _ms(anchor_date, 0, 0), "endTime": _ms(anchor_date, 0, 30), "timeTag": "after_midnight"}
+    if re.search(r"\bmidnight\b", lowered):
+        return {"startTime": _ms(anchor_date, 23, 30), "endTime": _ms(next_anchor, 0, 0), "timeTag": "midnight"}
+    if re.search(r"\b(?:noon|midday)\b", lowered):
+        return {"startTime": _ms(anchor_date, 11, 0), "endTime": _ms(anchor_date, 13, 0), "timeTag": "midday"}
+    if re.search(r"\b(?:dawn|sunrise)\b", lowered):
+        return {"startTime": _ms(anchor_date, 5, 0), "endTime": _ms(anchor_date, 7, 0), "timeTag": "dawn"}
+    if re.search(r"\b(?:dusk|sunset|after dark)\b", lowered):
+        return {"startTime": _ms(anchor_date, 18, 0), "endTime": _ms(next_anchor, 0, 0), "timeTag": "evening"}
+
+    # 2. Rolling hours and days
+    hours_match = (re.search(r"\b(\d{1,2})\s+hours?\s+ago\b", lowered)
+                   or re.search(r"\b(?:last|past)\s+(\d{1,2})\s+hours?\b", lowered)
+                   or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,2})\s+stunden\b", lowered))
+    if hours_match and 1 <= int(hours_match.group(1)) <= 72:
+        return {"startTime": now_ms - int(hours_match.group(1)) * 3_600_000, "endTime": now_ms, "timeTag": "last_hours"}
     if re.search(r"\b(?:last|past|an?)\s+hour\b|\bhour ago\b|\bletzten?\s+stunde\b", lowered):
-        return {
-            "startTime": now_ms - 3_600_000,
-            "endTime": now_ms,
-            "timeTag": "last_hour",
-        }
-
-    # 3. Rolling days ("3 days ago", "last 2 days", "past day", "a day ago")
-    days_match = (
-        re.search(r"\b(\d{1,3})\s+days?\s+ago\b", lowered)
-        or re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", lowered)
-        or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,3})\s+tagen?\b", lowered)
-    )
-    if days_match:
-        n = int(days_match.group(1))
-        if 1 <= n <= 365:
-            return {
-                "startTime": now_ms - n * 86_400_000,
-                "endTime": now_ms,
-                "timeTag": "last_days",
-            }
+        return {"startTime": now_ms - 3_600_000, "endTime": now_ms, "timeTag": "last_hour"}
+    days_match = (re.search(r"\b(\d{1,3})\s+days?\s+ago\b", lowered)
+                  or re.search(r"\b(?:last|past)\s+(\d{1,3})\s+days?\b", lowered)
+                  or re.search(r"\b(?:letzten|vergangenen)\s+(\d{1,3})\s+tagen?\b", lowered))
+    if days_match and 1 <= int(days_match.group(1)) <= 365:
+        return {"startTime": now_ms - int(days_match.group(1)) * 86_400_000, "endTime": now_ms, "timeTag": "last_days"}
     if re.search(r"\b(?:last|past|a)\s+day\b|\bday ago\b", lowered):
-        return {
-            "startTime": now_ms - 86_400_000,
-            "endTime": now_ms,
-            "timeTag": "last_days",
-        }
+        return {"startTime": now_ms - 86_400_000, "endTime": now_ms, "timeTag": "last_days"}
 
-    # 4. Time-of-day windows and calendar days in site TZ
-    phrase_rules = (
-        ("last_night", r"\blast night\b|\bletzte nacht\b|\bheute nacht\b|\bvergangene nacht\b|\banoche\b"),
-        ("this_morning", r"\bthis morning\b|\bheute (?:morgen|früh|vormittag)\b|\b(?:esta|hoy por la) mañana\b"),
-        ("this_afternoon", r"\bthis afternoon\b|\bheute nachmittag\b|\b(?:esta|hoy por la) tarde\b"),
-        ("this_evening", r"\bthis evening\b|\btonight\b|\bheute abend\b|\b(?:esta|hoy por la) noche\b"),
-        ("yesterday", r"\b(?:yesterday|gestern|ayer)\b"),
-        ("tomorrow", r"\btomorrow\b"),
-        ("today", r"\b(?:today|heute|hoy)\b"),
+    # 3. Cross-midnight "last night"
+    if re.search(r"\blast night\b|\bletzte nacht\b|\bheute nacht\b|\bvergangene nacht\b|\banoche\b", lowered):
+        return {"startTime": anchors["last_night"][0], "endTime": anchors["last_night"][1], "timeTag": "last_night"}
+
+    # 4. Day ∩ part-of-day intersection
+    part_rules = (
+        ("morning", 0, 12, r"\bmorning\b|\b(?:heute|gestern)\s+(?:morgen|früh|vormittag)\b|\b(?:esta|hoy por la|ayer por la)\s+mañana\b"),
+        ("afternoon", 12, 18, r"\bafternoon\b|\bnachmittag\b|\b(?:esta|hoy por la|ayer por la)\s+tarde\b"),
+        ("evening", 18, 24, r"\bevening\b|\btonight\b|\babend\b|\b(?:esta|hoy por la|ayer por la)\s+noche\b"),
     )
-    for tag, pattern in phrase_rules:
+    for part_name, start_h, end_h, pattern in part_rules:
         if re.search(pattern, lowered):
-            start_ms, end_ms = anchors[tag]
-            return {"startTime": start_ms, "endTime": end_ms, "timeTag": tag}
+            end_ms = _ms(next_anchor, 0, 0) if end_h == 24 else _ms(anchor_date, end_h, 0)
+            return {"startTime": _ms(anchor_date, start_h, 0), "endTime": end_ms, "timeTag": f"{day_prefix}_{part_name}"}
+
+    # 5. Standalone calendar days in site TZ
+    for tag, pattern in (("yesterday", r"\b(?:yesterday|gestern|ayer)\b"), ("tomorrow", r"\btomorrow\b"), ("today", r"\b(?:today|heute|hoy)\b")):
+        if re.search(pattern, lowered):
+            return {"startTime": anchors[tag][0], "endTime": anchors[tag][1], "timeTag": tag}
     return None
 
 
 def _build_nl_parser_system_prompt(now_ms: int, zone: str) -> str:
-    resolved_zone, local_now, anchors = _nl_time_anchors(now_ms, zone)
+    resolved_zone, local_now, _ = _nl_time_anchors(now_ms, zone)
     return (
         "Extract search filters from a security camera query and return ONLY a JSON object with no extra text. "
         f"Current time anchor: nowMs={now_ms}, localTime={local_now.isoformat()}, timezone={resolved_zone}. "
         "Allowed top-level keys: objectTypes (required array of strings from: person, vehicle, animal, package, "
         "face, licensePlate), keyTags (optional array of at most 8 objects {\"matchedWord\": string, \"tags\": "
-        "[string]} where each tag is from: person, vehicle, animal, package), and optional time window fields "
-        "startTime (epoch ms int), endTime (epoch ms int, > startTime), timeTag (short label string). "
-        "Time resolution rules in site timezone "
-        f"({resolved_zone}): "
-        f"today={list(anchors['today'])}; "
-        f"yesterday={list(anchors['yesterday'])}; "
-        f"tomorrow={list(anchors['tomorrow'])}; "
-        f"this morning (00:00-12:00)={list(anchors['this_morning'])}; "
-        f"this afternoon (12:00-18:00)={list(anchors['this_afternoon'])}; "
-        f"this evening/tonight (18:00-24:00)={list(anchors['this_evening'])}; "
-        f"last night (prev day 20:00 to today 06:00)={list(anchors['last_night'])}; "
-        "explicit time (e.g. 'at 7pm')=[target - 30 min, target + 30 min] in site timezone; "
-        "N hours ago / last N hours=[nowMs - N*3600000, nowMs]; "
-        "N days ago / last N days=[nowMs - N*86400000, nowMs]. "
-        "Whenever the query contains a time expression, you MUST emit both startTime and endTime (and timeTag). "
-        "Omit startTime, endTime and timeTag when no time expression is stated. Never invent other keys or values."
+        "[string]} where each tag is from: person, vehicle, animal, package), and optional timeTag (matched rule id). "
+        "Do NOT compute epoch milliseconds yourself; emit ONLY the matched timeTag rule id and code computes bounds. "
+        "Precedence: explicit clock time > rolling hours/days > last_night > day+part intersection > calendar day. "
+        "Supported timeTag rule ids: "
+        "today, yesterday, tomorrow; "
+        "this_morning, this_afternoon, this_evening, "
+        "yesterday_morning, yesterday_afternoon, yesterday_evening, "
+        "tomorrow_morning, tomorrow_afternoon, tomorrow_evening; "
+        "last_night; "
+        "midnight (23:30-24:00), after_midnight (00:00-00:30), midday (noon/midday 11:00-13:00), "
+        "dawn (dawn/sunrise 05:00-07:00), evening (dusk/sunset/after dark 18:00-24:00); "
+        "explicit_time:<today|yesterday|tomorrow>:<HH>:<MM> (24h clock +/- 30 min, e.g. explicit_time:today:20:00); "
+        "last_hour, last_hours:<N>, last_days:<N>. "
+        "Omit timeTag, startTime and endTime when no time expression is stated. "
+        "Never invent other keys or values."
     )
 
 
@@ -610,7 +610,7 @@ def validate_nl_parser_config(config: Any, *, lab: bool = False,
     return normalized
 
 
-def validate_nl_parser_output(raw: Any) -> dict[str, Any]:
+def validate_nl_parser_output(raw: Any, *, now_ms: int | None = None, zone: str = "UTC") -> dict[str, Any]:
     """Validate a model-generated NL filter object strictly against evidenced atoms."""
     if not isinstance(raw, dict) or set(raw) - _NL_PARSER_REPLY_FIELDS:
         raise NLParseFallbackError("invalid_schema")
@@ -666,7 +666,7 @@ def validate_nl_parser_output(raw: Any) -> dict[str, Any]:
                 raise NLParseFallbackError("invalid_schema")
             result["timeTag"] = time_tag.strip()
     elif time_tag is not None:
-        raise NLParseFallbackError("invalid_schema")
+        return _apply_time_rule_tag(result, time_tag, now_ms, zone)
     return result
 
 
@@ -776,7 +776,7 @@ class NLQueryParser:
             parsed = json.loads(content)
         except (ValueError, TypeError, ProviderError):
             raise NLParseFallbackError("invalid_json") from None
-        validated = validate_nl_parser_output(parsed)
+        validated = validate_nl_parser_output(parsed, now_ms=now_ms, zone=zone)
         canonical_window = resolve_nl_time_window(cleaned, now_ms, zone)
         if canonical_window is not None:
             validated.update(canonical_window)
@@ -1168,3 +1168,72 @@ class SearchService:
         if reply["errorCode"] == 0 and header.get("action") in {"NL_PARSE", "IMAGE_SEARCH"}:
             record_query(self.status, "image" if header["action"] == "IMAGE_SEARCH" else "text")
         return wire_reply
+
+
+def resolve_time_rule_id(rule_id: str, now_ms: int, zone: str = "UTC") -> dict[str, Any] | None:
+    """Resolve a canonical model-emitted time rule id into deterministic epoch-ms bounds."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(rule_id, str) or not rule_id.strip() or len(rule_id) > 64:
+        return None
+    rule = rule_id.strip().lower()
+    resolved_zone, local_now, anchors = _nl_time_anchors(now_ms, zone)
+    tz = ZoneInfo(resolved_zone)
+    today = local_now.date()
+
+    def _ms(d, hour: int = 0, minute: int = 0) -> int:
+        return int(datetime(d.year, d.month, d.day, hour, minute, tzinfo=tz).timestamp() * 1000)
+
+    if rule in anchors:
+        return {"startTime": anchors[rule][0], "endTime": anchors[rule][1], "timeTag": rule}
+    if rule == "last_hour":
+        return {"startTime": now_ms - 3_600_000, "endTime": now_ms, "timeTag": "last_hour"}
+    if rule in ("midnight", "after_midnight", "midday", "noon", "dawn", "sunrise", "dusk", "sunset", "after_dark", "evening"):
+        next_day = today + timedelta(days=1)
+        if rule == "after_midnight":
+            return {"startTime": _ms(today, 0, 0), "endTime": _ms(today, 0, 30), "timeTag": "after_midnight"}
+        if rule == "midnight":
+            return {"startTime": _ms(today, 23, 30), "endTime": _ms(next_day, 0, 0), "timeTag": "midnight"}
+        if rule in ("midday", "noon"):
+            return {"startTime": _ms(today, 11, 0), "endTime": _ms(today, 13, 0), "timeTag": "midday"}
+        if rule in ("dawn", "sunrise"):
+            return {"startTime": _ms(today, 5, 0), "endTime": _ms(today, 7, 0), "timeTag": "dawn"}
+        return {"startTime": _ms(today, 18, 0), "endTime": _ms(next_day, 0, 0), "timeTag": "evening"}
+
+    day_part = re.fullmatch(r"(this|today|yesterday|tomorrow)_(morning|afternoon|evening)", rule)
+    if day_part:
+        day_word, part = day_part.group(1), day_part.group(2)
+        offset = {"this": 0, "today": 0, "yesterday": -1, "tomorrow": 1}[day_word]
+        d = today + timedelta(days=offset)
+        next_d = d + timedelta(days=1)
+        start_h, end_h = {"morning": (0, 12), "afternoon": (12, 18), "evening": (18, 24)}[part]
+        tag_prefix = "this" if offset == 0 else day_word
+        end_ms = _ms(next_d, 0, 0) if end_h == 24 else _ms(d, end_h, 0)
+        return {"startTime": _ms(d, start_h, 0), "endTime": end_ms, "timeTag": f"{tag_prefix}_{part}"}
+
+    explicit = re.fullmatch(r"explicit_time:(today|yesterday|tomorrow):(\d{1,2}):(\d{2})", rule)
+    if explicit:
+        day_word, hour, minute = explicit.group(1), int(explicit.group(2)), int(explicit.group(3))
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            offset = {"today": 0, "yesterday": -1, "tomorrow": 1}[day_word]
+            target_ms = _ms(today + timedelta(days=offset), hour, minute)
+            return {"startTime": target_ms - 1_800_000, "endTime": target_ms + 1_800_000, "timeTag": "explicit_time"}
+
+    rel_hours = re.fullmatch(r"last_hours:(\d{1,2})", rule)
+    if rel_hours and 1 <= int(rel_hours.group(1)) <= 72:
+        return {"startTime": now_ms - int(rel_hours.group(1)) * 3_600_000, "endTime": now_ms, "timeTag": "last_hours"}
+    rel_days = re.fullmatch(r"last_days:(\d{1,3})", rule)
+    if rel_days and 1 <= int(rel_days.group(1)) <= 365:
+        return {"startTime": now_ms - int(rel_days.group(1)) * 86_400_000, "endTime": now_ms, "timeTag": "last_days"}
+    return None
+
+
+def _apply_time_rule_tag(result: dict[str, Any], time_tag: Any, now_ms: int | None, zone: str) -> dict[str, Any]:
+    if not isinstance(time_tag, str) or now_ms is None:
+        raise NLParseFallbackError("invalid_schema")
+    resolved = resolve_time_rule_id(time_tag, now_ms, zone)
+    if resolved is None:
+        raise NLParseFallbackError("invalid_schema")
+    result.update(resolved)
+    return result
