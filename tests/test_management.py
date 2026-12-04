@@ -44,6 +44,8 @@ def test_setup_checklist_distinguishes_unattached_unreadable_and_saved():
     assert "No Key attached to this console" in setup_checklist(False, None, None)
     assert "saved settings unknown" in setup_checklist(True, None, None)
     html = setup_checklist(True, "<vision>", None)
+    assert "Apple Container on Apple silicon" in html
+    assert "native Apple silicon" not in html
     assert "href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/first-run.md'" in html
     assert "&lt;vision&gt;" in html and "<vision>" not in html
     assert "<form" not in html and "<button" not in html

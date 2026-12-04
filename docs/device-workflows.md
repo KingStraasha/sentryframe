@@ -120,4 +120,4 @@ model and validated Protect inventory already read by the overview. It does
 not inspect host storage, start the first-run wizard, grant camera access or
 verify a first native result. For new state, follow the
 [platform-neutral first-run recipe](first-run.md); for retained state, preserve the
-identity and review the existing service configuration (Docker or native macOS).
+identity and review the existing service configuration (Docker or Apple Container on Apple silicon).
