@@ -1,5 +1,7 @@
 # Apple container on macOS
 
+For a new AI Key without a checkout, see [first protected management login on macOS](apple-key-management-first.md). It starts only the admin service, not an adopted device.
+
 ## Try either alpha image without deploying it
 
 Apple's `container` CLI runs the project's **Linux ARM64 OCI images** on Apple
