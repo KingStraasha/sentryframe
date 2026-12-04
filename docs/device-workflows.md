@@ -111,3 +111,13 @@ processor's existing pinned model loader remains authoritative.
 
 See the [source/fixture acceptance matrix](evidence/device-workflows-20261104.md).
 Synthetic browser tests are not actual-service or native feature acceptance.
+
+### NAS setup checklist
+
+Open **Fleet overview → NAS setup checklist** (`/management#nas-setup`) for
+separate new- and existing-Key steps. The checklist reuses the saved caption
+model and validated Protect inventory already read by the overview. It does
+not inspect NAS mounts, start the first-run wizard, grant camera access or
+verify a first native result. For new state, follow the
+[NAS first-run recipe](nas-first-run.md); for retained state, preserve the
+identity and review the [NAS deployment guide](nas-deployment.md).

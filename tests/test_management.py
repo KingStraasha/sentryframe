@@ -37,3 +37,43 @@ async def test_management_routes_require_login_and_use_existing_write_boundary(t
         text = await model.text()
         assert model.status == 200 and "/role-model-preview" in text and "/model-catalog" in text
         assert "name='csrf'" in text and "name='revision'" in text
+
+
+def test_nas_checklist_distinguishes_unattached_unreadable_and_saved():
+    from aikey.management import nas_checklist
+    assert "No Key attached to this console" in nas_checklist(False, None, None)
+    assert "saved settings unknown" in nas_checklist(True, None, None)
+    html = nas_checklist(True, "<vision>", None)
+    assert "&lt;vision&gt;" in html and "<vision>" not in html
+    assert "<form" not in html and "<button" not in html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fresh", [True, False])
+async def test_nas_checklist_reuses_validated_inventory_without_writes(tmp_path, fresh):
+    import time
+
+    key, port = fixture(tmp_path)
+    before = key.read_bytes(), port.read_bytes()
+    calls = []
+
+    async def inventory():
+        calls.append(True)
+        return {"schema": "aikey-camera-preflight/1", "fetched_at": int(time.time()) - (0 if fresh else 600),
+                "protect_version": "7.4.96", "cameras": []}
+
+    site = ControlSite(key, port, signing_key=b"s"*32, inventory_loader=inventory,
+                       password_record=AdminSecurity.create_password_record("test-checklist-password"), port=8765)
+    async with TestClient(TestServer(site.app()), cookie_jar=aiohttp.CookieJar(unsafe=True)) as client:
+        site.origin = str(client.make_url("/")).rstrip("/")
+        site.security = AdminSecurity(b"s"*32, site.origin, allow_loopback_http=True)
+        assert (await client.get("/management", allow_redirects=False)).status == 303
+        assert not calls
+        await client.post("/login", data={"password": "test-checklist-password"}, headers={"Origin": site.origin})
+        html = await (await client.get("/management")).text()
+        assert "href='#nas-setup'" in html and "id='nas-setup'" in html
+        assert "Confirmed in saved configuration" in html and "First Protect result</dt><dd>Unknown" in html
+        assert ("0 cameras reported by Protect 7.4.96" in html) == fresh
+        assert ("no current validated inventory" in html) != fresh
+        assert calls == [True]
+        assert before == (key.read_bytes(), port.read_bytes())
