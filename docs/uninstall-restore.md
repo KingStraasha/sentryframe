@@ -138,7 +138,10 @@ filesystem, never over live files. For example, from the backup directory:
   set -eu
   : "${RESTORE_NEW:?set to a new absolute project path on private storage}"
   case "$RESTORE_NEW" in /*) ;; *) exit 1 ;; esac
-  sha256sum -c SHA256SUMS
+  : "${TRUSTED_SHA256:?set the archive digest from your independent trusted inventory}"
+  case "$TRUSTED_SHA256" in *[!0-9a-f]*|'') exit 1 ;; esac
+  [ "${#TRUSTED_SHA256}" -eq 64 ]
+  printf '%s  management-set.tar\n' "$TRUSTED_SHA256" | sha256sum -c -
   mkdir -m 700 -- "$RESTORE_NEW"
   tar --numeric-owner --same-owner --acls --xattrs -xpf management-set.tar -C "$RESTORE_NEW"
 )
