@@ -73,6 +73,22 @@ systemctl() { echo shutdown >> calls; }
                              ['KEY24 TRIAL-STAGE preflight', 'KEY24 TRIAL-STAGE engine',
                               'KEY24 TRIAL-FAILED engine'])
 
+    def test_probe_failure_only_emits_a_fixed_stage(self):
+        source = (ROOT / 'offline-guest.sh').read_text()
+        probe = source[source.index('enter probe\n'):].split('python3 - "$phase"', 1)[0]
+        for detail, expected in [('tls-sql', 'probe-tls-sql'), ('namespace', 'probe-namespace'),
+                                 ('tls-sql private', 'probe'), ('tls-sql\nprivate', 'probe')]:
+            with self.subTest(detail=detail):
+                script = ("set -Eeuo pipefail\nphase=before\nenter() { stage=$1; }\n"
+                          "trap 'echo \"KEY24 TRIAL-FAILED $stage\"' ERR\n"
+                          "python3() { printf '%s' \"$DETAIL\"; return 1; }\n" + probe)
+                result = subprocess.run(['bash', '-c', script], capture_output=True,
+                                        env=dict(PATH=os.defpath, DETAIL=detail))
+                self.assertNotEqual(result.returncode, 0)
+                marker = 'KEY24 TRIAL-FAILED ' + expected
+                self.assertEqual(result.stdout.decode().strip(), marker)
+                self.assert_filter(marker, marker)
+
     def test_timeout_and_qemu_error_keep_only_last_known_stage(self):
         for status, reason in [('124', 'host boot timeout'), ('1', 'QEMU/timeout exit 1'),
                                ('137', 'QEMU killed (possibly timeout escalation)')]:

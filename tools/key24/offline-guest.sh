@@ -34,7 +34,14 @@ for ((i=0;i<60;i++)); do
 done
 [[ $running == $'emulator\npostgres' ]]
 enter probe
-python3 tools/key24_guest_restart.py "$phase"
+if detail=$(trap - ERR; python3 tools/key24_guest_restart.py "$phase"); then
+    :
+else
+    case "$detail" in
+        setup|containers|namespace|socket-sql|tls-sql|sql-match|stability|images|record) stage=probe-$detail ;;
+    esac
+    false
+fi
 python3 - "$phase" >/dev/ttyS0 <<'PY'
 import json, sys
 from pathlib import Path

@@ -24,7 +24,12 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def sample():
+def idle(stage):
+    pass
+
+
+def sample(mark=idle):
+    mark("containers")
     ids = run(DOCKER + ["ps", "-aq", "--no-trunc"]).split()
     require(len(ids) == 2, "expected exactly two QA containers")
     rows = json.loads(run(DOCKER + ["inspect", *ids]))
@@ -42,6 +47,7 @@ def sample():
     key = roles["emulator"]
     require(key["Config"]["Cmd"] == ["run", "--config", "/state/config.json"] and
             key["Config"]["Entrypoint"] == ["local-aikey"], "not Key runtime")
+    mark("namespace")
     require(key["HostConfig"]["NetworkMode"] == "none" and
             pg["HostConfig"]["NetworkMode"] == "container:" + key["Id"],
             "wrong namespace owner")
@@ -49,27 +55,33 @@ def sample():
     pg_ns = os.readlink(f"/proc/{pg['State']['Pid']}/ns/net")
     require(key_ns == pg_ns and key_ns != os.readlink("/proc/1/ns/net"),
             "services do not share a private network namespace")
+    mark("images")
     guest_arch = platform.machine()
     image_platforms = {
         role: run(DOCKER + ["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", c["Image"]])
         for role, c in roles.items()
     }
+    mark("namespace")
     pid = str(key["State"]["Pid"])
     ns = ["nsenter", "--target", pid, "--net", "--"]
     netns = os.readlink(f"/proc/{pid}/ns/net")
     require(run(ns + ["readlink", "/proc/self/ns/net"]) == netns, "wrong namespace")
     args = ["psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-U", "unifi-protect",
             "-d", "unifi-protect"]
+    mark("socket-sql")
     local = run(DOCKER + ["exec", pg["Id"], *args, "-c", SQL])
     # Synthetic guest-only password: passed in child environment, never printed.
+    mark("tls-sql")
     env = {"PATH": os.environ["PATH"], "LC_ALL": "C", "PGCONNECT_TIMEOUT": "3",
            "PGSSLMODE": "verify-full", "PGSSLROOTCERT": str(Path("state/device.crt").resolve()),
            "PGPASSWORD": Path("state/database-password").read_text().rstrip("\r\n")}
     remote = run(ns + [*args, "-h", "127.0.0.1", "-p", "5432", "-c", SQL, "-c", TCP], env=env)
+    mark("sql-match")
     fields = local.split("|")
     require(len(fields) == 4 and fields[0].isdigit() and fields[1:3] == ["unifi-protect"]*2
             and fields[3] and remote.splitlines() == [local, "127.0.0.1|127.0.0.1|t"],
             "TCP/TLS cluster or pgvector mismatch")
+    mark("stability")
     for role, c in roles.items():
         state = json.loads(run(DOCKER + ["inspect", "--format", "{{json .State}}", c["Id"]]))
         require(state["Running"] and state["Pid"] == c["State"]["Pid"] and
@@ -101,7 +113,7 @@ def compare(a, b):
         require(x[:2] == y[:2] and x[2] != y[2], "container replaced or not restarted")
 
 
-def main():
+def main(mark=idle):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["before", "after"])
     phase = parser.parse_args().phase
@@ -120,15 +132,19 @@ def main():
     deadline = time.monotonic() + 100
     while True:
         try:
-            observation = sample()
+            observation = sample(mark)
+            mark("images")
             check_images(observation, expected)
             time.sleep(11)  # Reject a crash/restart between two successful SQL observations.
-            require(observation == sample(), "unstable runtime")
+            second = sample(mark)
+            mark("stability")
+            require(observation == second, "unstable runtime")
             break
         except subprocess.SubprocessError:  # Engine or SQL may not be ready yet.
             if time.monotonic() >= deadline:
                 raise
             time.sleep(2)
+    mark("record")
     if phase == "after":
         compare(before, observation)
     with out.open("x") as f:
@@ -136,5 +152,21 @@ def main():
         f.write("\n")
 
 
+def cli():
+    # Emit only a fixed classification on stdout for the shell wrapper. Never
+    # pass SQL, inspected state, paths, or exception messages to guest serial.
+    stage = "setup"
+
+    def mark(value):
+        nonlocal stage
+        stage = value
+
+    try:
+        main(mark)
+    except Exception:
+        print(stage)
+        raise
+
+
 if __name__ == "__main__":
-    main()
+    cli()
