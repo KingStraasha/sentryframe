@@ -3,7 +3,10 @@
 Use this guide only when the installation owner is present, has authorized the
 run, and has an approved recovery path. It is a practical checklist for the
 bounded native acceptance run; the normative requirements are the frozen `7.4.114`
-acceptance contract in `docs/planning/issue-21-find-anything-phase-0-protect-7.4.114.md`,
+acceptance contract in `docs/planning/issue-21-find-anything-phase-0-protect-7.4.114.md`
+([pinned revision](https://github.com/Olli0103/unifi-protect-local-ai/blob/1ed94ff1b957f6b0e2f76b2bbcbf2093441c66ce/docs/planning/issue-21-find-anything-phase-0-protect-7.4.114.md),
+readable before the companion contract PR lands; this path becomes the local file
+once that PR merges),
 which replaces the `7.3.74` thresholds and adds its own control rules.
 
 Do not put controller addresses, credentials, certificate pins, browser
