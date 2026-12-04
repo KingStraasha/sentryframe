@@ -31,7 +31,7 @@ async def test_port_activity_uses_one_pinned_peer_and_no_mutations(tmp_path):
         assert path in await (await client.get("/management")).text()
         assert "No runtime target configured" in await (await client.get(path)).text()
         payload = port_processing()
-        payload["pool_cameras"][0].update(events_entered=3, active_tracks=1, stream_full_frames=17)
+        payload["pool_cameras"][0].update(events_entered=3, active_tracks=1, stream_full_frames=17, successes=5, api_failures=2)
         peer, calls, url = await target(site.aiport.path.parent, payload)
         site.runtime_observer = RuntimeObserver(site._backup_profiles(), {"aiport": url})
         before = site.aiport.path.read_bytes()
@@ -39,7 +39,8 @@ async def test_port_activity_uses_one_pinned_peer_and_no_mutations(tmp_path):
         body = await page.text()
         assert_private_page(page, body)
         assert page.status == 200 and "Last observed:" in body and "Runtime camera 1" in body
-        for label, count in (("Active tracks", 1), ("Full-frame samples", 17), ("Local event entries", 3)):
+        for label, count in (("Attempts completed without error", 5), ("API detection errors", 2),
+                             ("Active tracks", 1), ("Full-frame samples", 17), ("Local event entries", 3)):
             assert f"{label}</dt><dd>{count}</dd>" in body
         assert "CANARY" not in body and "2A1122334455" not in body
         assert "<form" not in body and "<img" not in body and "<video" not in body

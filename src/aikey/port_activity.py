@@ -25,9 +25,9 @@ def _camera(camera):
             return "Yes" if v else "No"
         return str(v) if type(v) is int else "Not reported"
     fields = (("Stream active", "stream_active"), ("Full-frame samples", "stream_full_frames"),
-              ("Inference attempts", "attempts"), ("Successful inference runs", "successes"),
+              ("Inference attempts", "attempts"), ("Attempts completed without error", "successes"),
               ("Active tracks", "active_tracks"), ("Local event entries", "events_entered"),
-              ("Provider failures", "api_failures"))
+              ("API detection errors", "api_failures"))
     return ("<article class='device'><h3>" + escape(title) + "</h3><dl>" +
             "".join(f"<dt>{label}</dt><dd>{value(key)}</dd>" for label, key in fields) +
             "</dl></article>")
@@ -53,6 +53,6 @@ def activity_body(row, *, now=None):
             "30 seconds at page load are marked stale. The sample time is not the last event time.</p>"
             "<p>Camera numbers are runtime positions. A name appears only when the running camera "
             "order matches saved settings and inventory identifies it unambiguously.</p>"
-            "<p>Frame samples reset with the decoder; process counters can reset on restart. A successful "
+            "<p>Frame samples reset with the decoder; process counters can reset on restart. Skipped attempts can count as completed. API detection errors include local frame rejections. A successful "
             "inference can return no objects. Local event entries do not prove controller acknowledgement, "
             "delivery, or recording.</p></div>")
