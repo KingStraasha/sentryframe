@@ -610,3 +610,11 @@ receives the same generated shapes and prompt once; no camera data is read.
 Results display the requested and provider-reported IDs, bounded plain-text
 response and elapsed request time. An API may forward either request, even
 if its URL is local. No settings are saved and no camera permissions change.
+
+Each AI Port fleet card links to an authenticated, read-only camera activity
+snapshot. This uses the same pinned runtime observations and verified name
+mapping as Processing and budgets. It does not retrieve images or event
+history. The timestamp is the processor health **sample time**, not the time of
+the most recent detection. Staleness is evaluated at page load (30 seconds);
+refresh manually. Missing counters are not zero, and local event entries are
+not Protect acknowledgements. AI Key health has no per-camera breakdown.

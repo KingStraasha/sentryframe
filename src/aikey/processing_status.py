@@ -22,7 +22,7 @@ _CAMERA = ("ordinal", "stream_active", "policy_received", "enabled_types", "disa
            "attempts", "successes", "api_failures", "api_requests_remaining", "api_request_budget_healthy",
            "policy_smart_zones", "policy_exclude_zones", "policy_secondary_lens_zones",
            "stream_geometry", "stream_points", "stream_restart_attempts", "stream_restart_successes",
-           "stream_deferred_starts", "stream_full_frames")
+           "stream_deferred_starts", "stream_full_frames", "active_tracks", "events_entered")
 
 
 def _value(value):
@@ -48,6 +48,7 @@ class ProcessingStatus:
 
     def register(self, app):
         app.router.add_get("/processing", self.page)
+        app.router.add_get("/management/ports/{profile}/activity", self.activity)
         app.router.add_get("/api/admin/v1/processing", self.json)
 
     @staticmethod
@@ -68,8 +69,10 @@ class ProcessingStatus:
                 names[row["mac"]] = (name, "runtime_order_and_inventory")
         return names
 
-    async def view(self):
+    async def view(self, *, only_profile=None):
         profiles = self.site._backup_profiles()
+        if only_profile is not None:
+            profiles = {only_profile: profiles[only_profile]}
         observations = await asyncio.gather(*(
             self.api.runtime_view(profile) if kind == "aiport" else self.site.runtime_observer.read(profile)
             for profile, (kind, _) in profiles.items()))
@@ -112,6 +115,22 @@ class ProcessingStatus:
                 "camera_name_scope": "runtime_declared_saved_order_and_inventory_not_native_pairing_proof",
                 "camera_inventory_fetched_at": fetched_at,
                 "runtime_cache_seconds": 2, "profiles": rows}
+
+    async def activity(self, request):
+        from .control_site import _page
+        from .management import STYLE
+        from .port_activity import activity_body
+        if not self.api.authenticated(request):
+            raise web.HTTPSeeOther("/login")
+        if request.query:
+            raise web.HTTPBadRequest(text="This read-only page accepts no options.")
+        profile = request.match_info["profile"]
+        if profile not in self.site.aiports:
+            raise web.HTTPNotFound()
+        result = await self.view(only_profile=profile)
+        if not self.api.authenticated(request):
+            raise web.HTTPSeeOther("/login")
+        return _page("Camera activity", activity_body(result["profiles"][0]), extra_style=STYLE)
 
     async def json(self, request):
         from .admin_api import error, reply
