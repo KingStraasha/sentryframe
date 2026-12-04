@@ -10,11 +10,15 @@ import tempfile
 import uuid
 
 
-def qualify(a, b):
+def validate_pins(a, b):
     pattern = r"[a-z0-9][a-z0-9./:_-]*@sha256:([a-f0-9]{64})"
     pins = [re.fullmatch(pattern, ref) for ref in (a, b)]
     if not all(pins) or pins[0][1] == pins[1][1]:
         raise SystemExit("two distinct repository@sha256 digests required")
+
+
+def qualify(a, b):
+    validate_pins(a, b)
     if os.getuid() == 0:
         raise SystemExit("run as a non-root user on a disposable local Docker host")
     script = Path(__file__).with_name("phase.py").read_bytes()
@@ -45,6 +49,10 @@ def qualify(a, b):
                 raise RuntimeError("failed to remove isolated test container")
             raise
 
+    return phases(a, b, run)
+
+
+def phases(a, b, run):
     av = run(a, "version")
     bv = run(b, "version", [av])
     with tempfile.TemporaryDirectory(prefix="aikey-rollback-") as state:

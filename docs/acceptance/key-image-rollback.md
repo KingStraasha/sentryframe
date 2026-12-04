@@ -30,3 +30,22 @@ This is unadopted AI Key fixture coverage, not NAS/Apple production recovery,
 AI Port, real controller adoption, index/database migration, job preservation,
 external inference, or proof of compatibility for another image pair.
 If the two distinct product versions are unavailable, record **not run**.
+
+## Apple silicon
+
+On a disposable Apple silicon Mac with Apple container running, use:
+
+    python3 tools/key_rollback/apple.py "$OLD_KEY_DIGEST_REF" "$NEW_KEY_DIGEST_REF"
+
+Use fully qualified repository names with the **top-level** Apple image
+descriptor digest (not an ARM variant digest or tag). Preload both trusted
+images and keep the local cache unchanged during the run; disable host
+registry access for a strictly offline trial. Apple CLI 1.6.1 has no
+`--pull=never`. The adapter only selects existing cache records; if Apple
+has stored a record by tag, its name is a local creation handle, not the
+identity check. The stopped guest's captured descriptor must match the pin
+before any guest code runs. The adapter checks mounts, UID/GID, networking,
+published ports/sockets, and dropped capabilities before starting each guest.
+It deletes its own guest and checks for absence after each invocation,
+including failures. The same guest probes, version gate, temporary state
+and final comparison are used as on Docker. There is no backup restore.
