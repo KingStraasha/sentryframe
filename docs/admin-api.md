@@ -603,3 +603,11 @@ catalog and optional synthetic probe. The probe tests the saved selection,
 not unsaved edits. A provider-reported model match is a self-report, not
 independent verification; arbitrary provider-returned model text is not
 displayed. No model request is made just by opening either page.
+
+Each AI Port fleet card links to an authenticated, read-only camera activity
+snapshot. This uses the same pinned runtime observations and verified name
+mapping as Processing and budgets. It does not retrieve images or event
+history. The timestamp is the processor health **sample time**, not the time of
+the most recent detection. Staleness is evaluated at page load (30 seconds);
+refresh manually. Missing counters are not zero, and local event entries are
+not Protect acknowledgements. AI Key health has no per-camera breakdown.
