@@ -356,8 +356,8 @@
       "fact": "inventory: /internal/aiprocessors",
       "code_locations": [
         "src/aikey/deep_mode.py:14",
-        "src/aikey/deep_mode.py:274",
-        "src/aikey/deep_mode.py:298",
+        "src/aikey/deep_mode.py:289",
+        "src/aikey/deep_mode.py:313",
         "src/aikey/deep_mode.py:40",
         "src/aikey/deep_mode.py:7",
         "src/aikey/device.py:1429",
@@ -402,7 +402,7 @@
         "src/aikey/config.py:74",
         "src/aikey/device.py:883",
         "src/aikey/device.py:993",
-        "src/aikey/search.py:489",
+        "src/aikey/search.py:738",
         "src/aikey/worker.py:689"
       ],
       "source_class": "live_trial",
@@ -491,8 +491,8 @@
         "src/aikey/config.py:305",
         "src/aikey/config.py:77",
         "src/aikey/device_workflow.py:506",
-        "src/aikey/search.py:418",
-        "src/aikey/search.py:450"
+        "src/aikey/search.py:648",
+        "src/aikey/search.py:699"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-observations-20261111.md#new-scoped-evidence",
@@ -581,7 +581,7 @@
         "src/aikey/device.py:1509",
         "src/aikey/device.py:883",
         "src/aikey/device.py:992",
-        "src/aikey/search.py:489",
+        "src/aikey/search.py:738",
         "src/aikey/worker.py:689"
       ],
       "source_class": "live_trial",
@@ -702,7 +702,7 @@
         "src/aikey/first_run_site.py:154",
         "src/aikey/lab.py:116",
         "src/aikey/lab.py:93",
-        "src/aikey/search.py:639"
+        "src/aikey/search.py:894"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",
@@ -737,8 +737,8 @@
         "src/aikey/lab.py:155",
         "src/aikey/lab.py:81",
         "src/aikey/lab.py:86",
-        "src/aikey/search.py:489",
-        "src/aikey/search.py:639",
+        "src/aikey/search.py:738",
+        "src/aikey/search.py:894",
         "src/aikey/worker.py:689"
       ],
       "source_class": "live_trial",
@@ -844,8 +844,8 @@
       "inventory_key": "wire_atom:/internal/aiprocessors/image/",
       "fact": "wire_atom: /internal/aiprocessors/image/",
       "code_locations": [
-        "src/aikey/deep_mode.py:274",
-        "src/aikey/deep_mode.py:298",
+        "src/aikey/deep_mode.py:289",
+        "src/aikey/deep_mode.py:313",
         "src/aikey/worker.py:1444",
         "src/aikey/worker.py:1502",
         "src/aikey/worker.py:1510",
@@ -1408,9 +1408,9 @@
       "code_locations": [
         "src/aikey/protocol.py:206",
         "src/aikey/protocol.py:216",
-        "src/aikey/search.py:685",
-        "src/aikey/search.py:738",
-        "src/aikey/search.py:739"
+        "src/aikey/search.py:1008",
+        "src/aikey/search.py:1009",
+        "src/aikey/search.py:940"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-worker-receipts-20261111.md#attributed-facts",
@@ -1427,10 +1427,10 @@
         "src/aikey/lab.py:234",
         "src/aikey/protocol.py:204",
         "src/aikey/protocol.py:220",
-        "src/aikey/search.py:688",
-        "src/aikey/search.py:705",
-        "src/aikey/search.py:720",
-        "src/aikey/search.py:738"
+        "src/aikey/search.py:1008",
+        "src/aikey/search.py:943",
+        "src/aikey/search.py:960",
+        "src/aikey/search.py:990"
       ],
       "source_class": "protect_own_installation",
       "reference": "docs/evidence/live-protect-7.3.70.md#L40",

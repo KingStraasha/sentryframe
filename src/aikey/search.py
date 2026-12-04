@@ -25,7 +25,8 @@ import uuid
 import aiohttp
 
 from . import clip
-from .search_status import record_query, image_failure
+from .search_status import record_query, image_failure, rerank_status
+from .providers import ProviderError, validate_inference_config
 from .provider_network import ProviderAddressError, ProviderConnector, validate_provider_host
 from .protocol import ContractError, decode_message, encode_message
 from .device import VerifiedConnector
@@ -403,6 +404,235 @@ class ImageSearchError(RuntimeError):
         self.category = category
 
 
+_VALID_OBJECT_TYPES = frozenset((*_OBJECT_WORDS, *_OBJECT_PHRASES))
+_VALID_KEY_TAG_KINDS = frozenset(_KEY_TAG_KINDS)
+_NL_PARSER_CONFIG_FIELDS = frozenset({
+    "provider", "model", "base_url", "api_key", "api_key_file",
+    "timeout_seconds", "allow_remote", "allow_insecure_http",
+})
+_NL_PARSER_REPLY_FIELDS = frozenset({"objectTypes", "keyTags", "startTime", "endTime", "timeTag"})
+_NL_PARSER_FALLBACK_REASONS = frozenset({
+    "unreachable", "timeout", "http_error", "invalid_json", "invalid_schema", "unknown_atom",
+})
+_MAX_NL_PARSER_RESPONSE_BYTES = 65536
+_MAX_TIME_WINDOW_MS = 366 * 86_400_000
+
+_NL_PARSER_SYSTEM_PROMPT = (
+    "Extract search filters from a security camera query and return ONLY a JSON object with no extra text. "
+    "Allowed top-level keys: objectTypes (required array of strings from: person, vehicle, animal, package, "
+    "face, licensePlate), keyTags (optional array of at most 8 objects {\"matchedWord\": string, \"tags\": "
+    "[string]} where each tag is from: person, vehicle, animal, package), and optional time window fields "
+    "startTime (epoch ms int), endTime (epoch ms int, > startTime), timeTag (short label string). "
+    "Omit startTime, endTime and timeTag when no time window is stated. Never invent other keys or values."
+)
+
+
+class NLParseFallbackError(RuntimeError):
+    """The configured NL parser could not produce a valid bounded filter reply."""
+
+    def __init__(self, reason: str):
+        if reason not in _NL_PARSER_FALLBACK_REASONS:
+            raise ValueError("Unknown NL parser fallback reason")
+        super().__init__(reason)
+        self.reason = reason
+
+
+def validate_nl_parser_config(config: Any, *, lab: bool = False,
+                              require_api_key: bool = True) -> dict[str, Any]:
+    """Validate optional ``search.nl_parser`` settings without network I/O."""
+    if not isinstance(config, dict) or set(config) - _NL_PARSER_CONFIG_FIELDS:
+        raise EmbeddingError("Unsupported search.nl_parser settings")
+    timeout = config.get("timeout_seconds", 5.0)
+    if (type(timeout) not in (int, float) or not math.isfinite(timeout)
+            or not 0 < float(timeout) <= 30.0):
+        raise EmbeddingError("search.nl_parser.timeout_seconds must be between 0 and 30")
+    provider_config = {k: v for k, v in config.items() if k != "timeout_seconds"}
+    try:
+        validate_inference_config(provider_config, lab=lab, require_api_key=require_api_key)
+    except ProviderError as exc:
+        raise EmbeddingError(str(exc)) from None
+    normalized = dict(provider_config)
+    normalized["timeout_seconds"] = float(timeout)
+    return normalized
+
+
+def validate_nl_parser_output(raw: Any) -> dict[str, Any]:
+    """Validate a model-generated NL filter object strictly against evidenced atoms."""
+    if not isinstance(raw, dict) or set(raw) - _NL_PARSER_REPLY_FIELDS:
+        raise NLParseFallbackError("invalid_schema")
+    raw_types = raw.get("objectTypes")
+    if not isinstance(raw_types, list) or len(raw_types) > len(_VALID_OBJECT_TYPES):
+        raise NLParseFallbackError("invalid_schema")
+    object_types: list[str] = []
+    for item in raw_types:
+        if not isinstance(item, str):
+            raise NLParseFallbackError("invalid_schema")
+        if item not in _VALID_OBJECT_TYPES:
+            raise NLParseFallbackError("unknown_atom")
+        if item not in object_types:
+            object_types.append(item)
+
+    raw_tags = raw.get("keyTags", [])
+    if raw_tags is None:
+        raw_tags = []
+    if not isinstance(raw_tags, list) or len(raw_tags) > 8:
+        raise NLParseFallbackError("invalid_schema")
+    tags: list[dict[str, Any]] = []
+    for entry in raw_tags:
+        if not isinstance(entry, dict) or set(entry) != {"matchedWord", "tags"}:
+            raise NLParseFallbackError("invalid_schema")
+        word = entry["matchedWord"]
+        entry_tags = entry["tags"]
+        if (not isinstance(word, str) or not word.strip() or len(word) > 64 or not word.isprintable()
+                or not isinstance(entry_tags, list) or not 1 <= len(entry_tags) <= 4):
+            raise NLParseFallbackError("invalid_schema")
+        clean_tags: list[str] = []
+        for tag in entry_tags:
+            if not isinstance(tag, str):
+                raise NLParseFallbackError("invalid_schema")
+            if tag not in _VALID_KEY_TAG_KINDS:
+                raise NLParseFallbackError("unknown_atom")
+            if tag not in clean_tags:
+                clean_tags.append(tag)
+        tags.append({"matchedWord": word.strip(), "tags": clean_tags})
+
+    result: dict[str, Any] = {"objectTypes": object_types, "keyTags": tags}
+    start = raw.get("startTime")
+    end = raw.get("endTime")
+    time_tag = raw.get("timeTag")
+    if start is not None or end is not None:
+        if (type(start) is not int or type(end) is not int
+                or start <= 0 or end <= start or end - start > _MAX_TIME_WINDOW_MS):
+            raise NLParseFallbackError("invalid_schema")
+        result["startTime"] = start
+        result["endTime"] = end
+        if time_tag is not None:
+            if (not isinstance(time_tag, str) or not time_tag.strip()
+                    or len(time_tag) > 64 or not time_tag.isprintable()):
+                raise NLParseFallbackError("invalid_schema")
+            result["timeTag"] = time_tag.strip()
+    elif time_tag is not None:
+        raise NLParseFallbackError("invalid_schema")
+    return result
+
+
+class NLQueryParser:
+    """Optional model-based NL filter parser; always degrades to phrase tables on failure."""
+
+    def __init__(self, config: dict[str, Any], *, lab: bool = False):
+        hydrated = dict(config)
+        if hydrated.get("api_key_file") and not hydrated.get("api_key"):
+            try:
+                hydrated["api_key"] = read_secret(hydrated["api_key_file"])
+            except SecretFileError as exc:
+                raise EmbeddingError("search.nl_parser.api_key_file is empty or invalid") from exc
+        validated = validate_nl_parser_config(hydrated, lab=lab, require_api_key=True)
+        self.timeout_seconds = validated["timeout_seconds"]
+        provider_config = {k: v for k, v in validated.items() if k != "timeout_seconds"}
+        self._provider = validate_inference_config(provider_config, lab=lab, require_api_key=True)
+        self._session: aiohttp.ClientSession | None = None
+
+    def _build_request(self, sentence: str, now_ms: int, zone: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+        from datetime import UTC, datetime
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        try:
+            tz = ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            tz = ZoneInfo("UTC")
+            zone = "UTC"
+        local_now = datetime.fromtimestamp(now_ms / 1000, UTC).astimezone(tz)
+        user = json.dumps({
+            "query": sentence,
+            "nowMs": now_ms,
+            "localTime": local_now.isoformat(),
+            "timezone": zone,
+        }, ensure_ascii=False)
+        provider = self._provider.provider
+        model = self._provider.model
+        if provider == "openai":
+            payload: dict[str, Any] = {
+                "model": model,
+                "input": [
+                    {"role": "system", "content": _NL_PARSER_SYSTEM_PROMPT},
+                    {"role": "user", "content": user},
+                ],
+                "store": False,
+                "stream": False,
+                "max_output_tokens": 256,
+            }
+        elif provider == "anthropic":
+            payload = {
+                "model": model,
+                "system": _NL_PARSER_SYSTEM_PROMPT,
+                "max_tokens": 256,
+                "messages": [{"role": "user", "content": user}],
+            }
+        elif provider == "ollama":
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": _NL_PARSER_SYSTEM_PROMPT},
+                    {"role": "user", "content": user},
+                ],
+                "stream": False,
+                "format": "json",
+                "options": {"num_predict": 256, "temperature": 0},
+            }
+        else:
+            payload = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": _NL_PARSER_SYSTEM_PROMPT},
+                    {"role": "user", "content": user},
+                ],
+                "max_tokens": 256,
+                "temperature": 0,
+                "stream": False,
+                "response_format": {"type": "json_object"},
+            }
+        return self._provider.url, dict(self._provider.headers), payload
+
+    async def parse(self, sentence: str, now_ms: int, zone: str = "UTC") -> dict[str, Any]:
+        if not isinstance(sentence, str) or not sentence.strip() or len(sentence) > 1024:
+            raise NLParseFallbackError("invalid_schema")
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                connector=ProviderConnector(),
+                timeout=aiohttp.ClientTimeout(total=self.timeout_seconds),
+                trust_env=False,
+                cookie_jar=aiohttp.DummyCookieJar(),
+            )
+        url, headers, payload = self._build_request(sentence.strip(), now_ms, zone)
+        try:
+            async with self._session.post(url, json=payload, headers=headers,
+                                          allow_redirects=False) as response:
+                if response.status != 200:
+                    raise NLParseFallbackError("http_error")
+                raw = bytearray()
+                async for chunk in response.content.iter_chunked(16384):
+                    raw.extend(chunk)
+                    if len(raw) > _MAX_NL_PARSER_RESPONSE_BYTES:
+                        raise NLParseFallbackError("invalid_json")
+        except NLParseFallbackError:
+            raise
+        except (asyncio.TimeoutError, TimeoutError):
+            raise NLParseFallbackError("timeout") from None
+        except (aiohttp.ClientError, OSError):
+            raise NLParseFallbackError("unreachable") from None
+        try:
+            envelope = json.loads(raw)
+            content = self._provider.parse_response(envelope)
+            parsed = json.loads(content)
+        except (ValueError, TypeError, ProviderError):
+            raise NLParseFallbackError("invalid_json") from None
+        return validate_nl_parser_output(parsed)
+
+    async def close(self) -> None:
+        if self._session is not None:
+            await self._session.close()
+            self._session = None
+
+
 MAX_SEARCH_IMAGE_BYTES = 5 * 1024 * 1024 + 65536   # Protect's upload limit is 5 MB
 
 
@@ -431,13 +661,32 @@ class SearchService:
                     require_encoding=pinned_value(self.state_dir, "encoding_required") is True)
             except clip.ClipError as exc:
                 raise EmbeddingError(str(exc)) from exc
+        nl_parser_cfg = config.get("search", {}).get("nl_parser")
+        self.nl_parser: NLQueryParser | None = (
+            NLQueryParser(nl_parser_cfg, lab=config.get("runtime", {}).get("mode") == "lab")
+            if nl_parser_cfg is not None else None
+        )
         self._task: asyncio.Task | None = None
         self._session: aiohttp.ClientSession | None = None
         self._stopping = asyncio.Event()
+        deep = config.get("deep_understanding") if isinstance(config.get("deep_understanding"), dict) else {}
+        if deep.get("rerank_server"):
+            initial_rerank = rerank_status(
+                enabled=False,
+                reason="disabled" if deep.get("rerank_enabled") is False else "disabled",
+                server=deep.get("rerank_server"),
+                model=deep.get("rerank_model"),
+            )
+        else:
+            initial_rerank = rerank_status(
+                enabled=False, reason="not_configured", server=None, model=deep.get("rerank_model"),
+            )
         self.status: dict[str, Any] = {"connected": False, "profile": self.profile, "last_error": None,
                                        "queries": 0, "query_failures": 0, "ignored_frames": 0,
                                        "image_queries": 0, "image_failures": {},
                                        "object_filters": 0, "time_filters": 0,
+                                       "nl_parser_queries": 0, "nl_parser_fallbacks": {},
+                                       "rerank": initial_rerank,
                                        "last_query": {"kind": None, "outcome": "not_observed", "failure": None}}
 
     def _url(self) -> str:
@@ -508,8 +757,12 @@ class SearchService:
             data = await asyncio.to_thread(_png_to_jpeg, data)
         try:
             [vector] = await self.clip.embed_regions(data, [[0.0, 0.0, 1.0, 1.0]])
-        except clip.ClipError:
+        except clip.ClipError as exc:
+            if "768" in str(exc):
+                raise ImageSearchError("image_width") from None
             raise ImageSearchError("clip") from None
+        if not isinstance(vector, (list, tuple)) or len(vector) != clip.DIMENSIONS:
+            raise ImageSearchError("image_width")
         return vector
 
     def _fingerprint(self) -> str | None:
@@ -619,6 +872,8 @@ class SearchService:
         await self.embeddings.close()
         if self.clip is not None:
             await self.clip.close()
+        if self.nl_parser is not None:
+            await self.nl_parser.close()
         self.status["connected"] = False
 
     async def _run(self) -> None:
@@ -704,13 +959,28 @@ class SearchService:
                 # Basic Find Anything: Protect defaults model to clip-ViT-L-14.
                 if header.get("action") != "NL_PARSE" or body.get("model", clip.MODEL) != clip.MODEL:
                     raise EmbeddingError("Only clip-ViT-L-14 NL_PARSE is supported by this profile")
+                sentence = body.get("querySentence")
                 try:
-                    vector = await self.clip.embed_text(body.get("querySentence"))
+                    vector = await self.clip.embed_text(sentence)
                 except clip.ClipError as exc:
                     raise EmbeddingError(str(exc)) from exc
-                filters = parse_query_filters(body.get("querySentence"), int(time.time() * 1000),
-                                              self._timezone())
-                result = {"keyTags": key_tags(body.get("querySentence")), "txtEmbed": vector,
+                now_ms = int(time.time() * 1000)
+                zone = self._timezone()
+                if self.nl_parser is not None:
+                    try:
+                        parsed = await self.nl_parser.parse(sentence, now_ms, zone)
+                        tags = parsed.pop("keyTags")
+                        filters = parsed
+                        self.status["nl_parser_queries"] += 1
+                    except NLParseFallbackError as exc:
+                        fallbacks = self.status["nl_parser_fallbacks"]
+                        fallbacks[exc.reason] = fallbacks.get(exc.reason, 0) + 1
+                        filters = parse_query_filters(sentence, now_ms, zone)
+                        tags = key_tags(sentence)
+                else:
+                    filters = parse_query_filters(sentence, now_ms, zone)
+                    tags = key_tags(sentence)
+                result = {"keyTags": tags, "txtEmbed": vector,
                           "model": clip.MODEL, "dim": clip.DIMENSIONS, "exact_match": False,
                           **filters}
                 self.status["queries"] += 1

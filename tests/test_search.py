@@ -413,3 +413,261 @@ async def test_nl_parse_relative_hours_cross_dst(tmp_path, monkeypatch, instant,
     assert response.body["timeTag"] == tag
     assert response.body["endTime"] == int(now * 1000)
     assert response.body["endTime"] - response.body["startTime"] == hours * 3_600_000
+
+
+async def test_nl_parser_derives_evidenced_filters_and_preserves_query(tmp_path, monkeypatch):
+    from aikey import clip, search
+
+    seen = []
+    start_ms = 1_790_287_200_000
+    end_ms = 1_790_373_600_000
+
+    async def completions(request):
+        seen.append(await request.json())
+        reply = {
+            "objectTypes": ["vehicle", "person"],
+            "keyTags": [{"matchedWord": "delivery", "tags": ["package"]}],
+            "startTime": start_ms,
+            "endTime": end_ms,
+            "timeTag": "yesterday",
+        }
+        return web.json_response({"choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json.dumps(reply)},
+        }]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", completions)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+
+    options = {
+        "search": {
+            "enabled": True,
+            "profile": clip.PROFILE,
+            "nl_parser": {
+                "provider": "openai-compatible",
+                "model": "synthetic-nl-model",
+                "base_url": f"http://127.0.0.1:{port}/v1",
+                "timeout_seconds": 3,
+            },
+        },
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+    }
+    service = SearchService(options, tmp_path)
+    vector = [1.0] + [0.0] * 767
+    encode = AsyncMock(return_value=vector)
+    monkeypatch.setattr(service.clip, "embed_text", encode)
+    monkeypatch.setattr(search, "time", SimpleNamespace(time=lambda: 1_790_442_000))
+    try:
+        response = decode_message(await service.handle_message(encode_message(
+            {"id": "nl-1", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "delivery van yesterday"},
+        )))
+        assert response.header["errorCode"] == 0
+        assert response.body["objectTypes"] == ["vehicle", "person"]
+        assert response.body["keyTags"] == [{"matchedWord": "delivery", "tags": ["package"]}]
+        assert (response.body["startTime"], response.body["endTime"]) == (start_ms, end_ms)
+        assert response.body["timeTag"] == "yesterday"
+        assert response.body["txtEmbed"] == vector
+        encode.assert_awaited_once_with("delivery van yesterday")
+        assert len(seen) == 1 and seen[0]["model"] == "synthetic-nl-model"
+        assert service.status["nl_parser_queries"] == 1
+        assert service.status["nl_parser_fallbacks"] == {}
+    finally:
+        await service.stop()
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize("mode,expected_reason", [
+    ("http_500", "http_error"),
+    ("bad_json", "invalid_json"),
+    ("extra_field", "invalid_schema"),
+    ("unknown_object", "unknown_atom"),
+    ("unknown_tag", "unknown_atom"),
+    ("bad_window", "invalid_schema"),
+    ("timeout", "timeout"),
+])
+async def test_nl_parser_failures_degrade_to_phrase_tables(tmp_path, monkeypatch, mode, expected_reason):
+    from aikey import clip, search
+
+    async def completions(request):
+        if mode == "http_500":
+            return web.Response(status=500, text="boom")
+        if mode == "timeout":
+            await asyncio.sleep(0.5)
+            return web.json_response({})
+        if mode == "bad_json":
+            content = "not json at all"
+        elif mode == "extra_field":
+            content = json.dumps({"objectTypes": ["vehicle"], "vehicleColor": "red"})
+        elif mode == "unknown_object":
+            content = json.dumps({"objectTypes": ["bicycle"]})
+        elif mode == "unknown_tag":
+            content = json.dumps({"objectTypes": ["vehicle"],
+                                  "keyTags": [{"matchedWord": "red", "tags": ["red"]}]})
+        else:
+            content = json.dumps({"objectTypes": ["vehicle"], "startTime": 2000, "endTime": 1000})
+        return web.json_response({"choices": [{
+            "finish_reason": "stop",
+            "message": {"content": content},
+        }]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", completions)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+
+    options = {
+        "search": {
+            "enabled": True,
+            "profile": clip.PROFILE,
+            "nl_parser": {
+                "provider": "openai-compatible",
+                "model": "synthetic-nl-model",
+                "base_url": f"http://127.0.0.1:{port}/v1",
+                "timeout_seconds": 0.1 if mode == "timeout" else 3,
+            },
+        },
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+    }
+    service = SearchService(options, tmp_path)
+    vector = [1.0] + [0.0] * 767
+    monkeypatch.setattr(service.clip, "embed_text", AsyncMock(return_value=vector))
+    monkeypatch.setattr(search, "time", SimpleNamespace(time=lambda: 1_790_442_000))
+    try:
+        response = decode_message(await service.handle_message(encode_message(
+            {"id": f"fb-{mode}", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "a car yesterday"},
+        )))
+        assert response.header["errorCode"] == 0
+        assert response.body["objectTypes"] == ["vehicle"]
+        assert response.body["timeTag"] == "yesterday"
+        assert response.body["txtEmbed"] == vector
+        assert service.status["nl_parser_queries"] == 0
+        assert service.status["nl_parser_fallbacks"] == {expected_reason: 1}
+    finally:
+        await service.stop()
+        await runner.cleanup()
+
+
+def test_nl_parser_config_rejects_inline_key_and_bad_timeout(tmp_path):
+    from aikey.config import ConfigError, defaults, validate_config
+
+    cfg = defaults(tmp_path / "state", "020000000001")
+    cfg["search"]["nl_parser"] = {
+        "provider": "openai-compatible", "model": "m",
+        "base_url": "http://127.0.0.1:11434/v1", "api_key": "inline-secret",
+    }
+    with pytest.raises(ConfigError, match="api_key_file"):
+        validate_config(cfg)
+
+    cfg["search"]["nl_parser"] = {
+        "provider": "openai-compatible", "model": "m",
+        "base_url": "http://127.0.0.1:11434/v1", "timeout_seconds": 0,
+    }
+    with pytest.raises(ConfigError, match="timeout_seconds"):
+        validate_config(cfg)
+
+
+async def test_image_search_instrumentation_success_fetch_width_and_non_image(tmp_path, monkeypatch):
+    import aiohttp
+    from aikey import clip
+
+    options = {
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "controller": {"host": "10.77.0.1"},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }
+    uri = "https://10.77.0.1:7444/internal/files/recognizeImage/synthetic.jpg"
+    jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 16
+
+    class FakeResponse:
+        def __init__(self, body=jpeg, status=200):
+            self.body = body
+            self.status = status
+            self.content = SimpleNamespace(iter_chunked=self._chunks)
+
+        async def _chunks(self, size):
+            yield self.body
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+    class FakeMediaSession:
+        closed = False
+
+        def __init__(self, *, fail_fetch=False):
+            self.fail_fetch = fail_fetch
+
+        def get(self, url, **kwargs):
+            if self.fail_fetch:
+                raise aiohttp.ClientConnectionError("unreachable")
+            return FakeResponse()
+
+        async def close(self):
+            pass
+
+    def image_req(req_id):
+        return encode_message(
+            {"id": req_id, "type": "request", "timestamp": 1, "action": "IMAGE_SEARCH"},
+            {"imgUri": uri},
+        )
+
+    service = SearchService(options, tmp_path)
+    try:
+        # Non-image actions must not touch image counters
+        await service.handle_message(encode_message(
+            {"id": "echo-1", "type": "request", "timestamp": 1, "action": "echo"}, {"ok": True}))
+        monkeypatch.setattr(service.clip, "embed_text", AsyncMock(return_value=[1.0] + [0.0] * 767))
+        await service.handle_message(encode_message(
+            {"id": "nl-1", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "a person"}))
+        assert service.status["image_queries"] == 0 and service.status["image_failures"] == {}
+
+        # Success: increments image_queries exactly once
+        service._media_session = FakeMediaSession()
+        monkeypatch.setattr(service.clip, "embed_regions",
+                            AsyncMock(return_value=[[1.0] + [0.0] * 767]))
+        ok = decode_message(await service.handle_message(image_req("img-ok")))
+        assert ok.header["errorCode"] == 0 and len(ok.body["imgEmbed"]) == 768
+        assert service.status["image_queries"] == 1 and service.status["image_failures"] == {}
+        assert service.status["last_query"] == {"kind": "image", "outcome": "succeeded", "failure": None}
+
+        # Fetch failure: fixed category, no URI leaked
+        service._media_session = FakeMediaSession(fail_fetch=True)
+        failed_fetch = decode_message(await service.handle_message(image_req("img-fetch")))
+        assert failed_fetch.header["errorCode"] == 1 and failed_fetch.body == {}
+        assert service.status["image_queries"] == 1
+        assert service.status["image_failures"] == {"fetch": 1}
+        assert service.status["last_query"] == {
+            "kind": "image", "outcome": "failed", "failure": "image_fetch"}
+        assert "synthetic.jpg" not in json.dumps(service.status)
+
+        # Wrong-width embedding (ClipError from normalize and direct wrong-width vector) -> image_width
+        service._media_session = FakeMediaSession()
+        monkeypatch.setattr(
+            service.clip, "embed_regions",
+            AsyncMock(side_effect=clip.ClipError("CLIP ViT-L/14 embeddings have exactly 768 values")),
+        )
+        bad_w1 = decode_message(await service.handle_message(image_req("img-w1")))
+        assert bad_w1.header["errorCode"] == 1 and bad_w1.body == {}
+        monkeypatch.setattr(service.clip, "embed_regions", AsyncMock(return_value=[[1.0] * 384]))
+        bad_w2 = decode_message(await service.handle_message(image_req("img-w2")))
+        assert bad_w2.header["errorCode"] == 1 and bad_w2.body == {}
+        assert service.status["image_queries"] == 1
+        assert service.status["image_failures"] == {"fetch": 1, "image_width": 2}
+        assert service.status["last_query"] == {
+            "kind": "image", "outcome": "failed", "failure": "image_width"}
+    finally:
+        await service.stop()

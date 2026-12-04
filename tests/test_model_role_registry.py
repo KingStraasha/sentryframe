@@ -27,7 +27,8 @@ def test_all_requested_roles_have_separate_explicit_contracts_without_io(tmp_pat
     key = by_role(model_roles.key_roles(raw, "a" * 64))
     port = by_role(model_roles.port_roles({}, "b" * 64))
     assert set(key) | set(port) == {"caption", "text_embedding", "search_image_text", "detection",
-        "reverification", "ocr", "speech", "reidentification", "recognition", "reranking", "enhancement"}
+        "reverification", "ocr", "speech", "reidentification", "recognition", "reranking",
+        "enhancement", "nl_parse"}
     assert key["text_embedding"]["dimensions"] == 384
     assert key["search_image_text"]["dimensions"] == clip.DIMENSIONS == 768
     assert key["reidentification"]["source_dimensions"] == deep_mode.REID_SOURCE_DIMENSIONS == 256

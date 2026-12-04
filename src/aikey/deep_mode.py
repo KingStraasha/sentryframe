@@ -74,16 +74,20 @@ def _decode_schema(value: str) -> dict:
 
 
 def validate_config(value: Any) -> dict | None:
-    """``deep_understanding: {"reid_server", "rerank_server"?}`` (local HTTP) or None.
+    """``deep_understanding: {"reid_server", "rerank_server"?, "rerank_enabled"?, "rerank_model"?}`` or None.
 
     ``rerank_server`` serves ``/v1/rerank`` for Protect's hybrid session search
-    (rerank_relay.py); without it the relay stays off.
+    (rerank_relay.py); without it or when ``rerank_enabled`` is false, the relay stays off.
     """
     if value is None:
         return None
-    if not isinstance(value, dict) or not {"reid_server"} <= set(value) <= {"reid_server", "rerank_server"}:
-        raise DeepModeError("deep_understanding needs reid_server and optionally rerank_server")
-    for key in value:
+    allowed = {"reid_server", "rerank_server", "rerank_enabled", "rerank_model"}
+    if not isinstance(value, dict) or not {"reid_server"} <= set(value) <= allowed:
+        raise DeepModeError("deep_understanding needs reid_server and optionally rerank settings")
+    result: dict[str, Any] = {}
+    for key in ("reid_server", "rerank_server"):
+        if key not in value:
+            continue
         server = value[key]
         parsed = urlsplit(server) if isinstance(server, str) else None
         try:
@@ -95,7 +99,18 @@ def validate_config(value: Any) -> dict | None:
                 or parsed.query or parsed.fragment or parsed.username or parsed.password):
             # Person crops and session texts never leave this host or its container network.
             raise DeepModeError(f"deep_understanding.{key} must be a local HTTP server")
-    return {key: server.rstrip("/") for key, server in value.items()}
+        result[key] = server.rstrip("/")
+    if "rerank_enabled" in value:
+        if type(value["rerank_enabled"]) is not bool:
+            raise DeepModeError("deep_understanding.rerank_enabled must be a JSON boolean")
+        result["rerank_enabled"] = value["rerank_enabled"]
+    if "rerank_model" in value:
+        model = value["rerank_model"]
+        if (not isinstance(model, str) or not model.strip() or len(model) > 128
+                or not model.isprintable()):
+            raise DeepModeError("deep_understanding.rerank_model must be a nonempty printable string")
+        result["rerank_model"] = model.strip()
+    return result
 
 
 def combo_key(types: list[str]) -> str:

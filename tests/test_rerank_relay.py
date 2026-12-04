@@ -71,3 +71,159 @@ async def test_a_bad_vision_reply_fails_closed_with_503(relay, vision, reply):
 async def test_the_relay_binds_loopback_on_protects_port():
     relay = RerankRelay("http://10.88.0.14:8190/")
     assert (relay.host, relay.port, relay.url) == ("127.0.0.1", 8123, "http://10.88.0.14:8190/v1/rerank")
+
+
+async def test_rerank_model_mismatch_fails_closed_without_fallback(vision):
+    import aiohttp
+
+    relay = RerankRelay(vision.origin, port=0, model="cross-encoder/expected-v1")
+    relay._session = aiohttp.ClientSession()
+    try:
+        async with TestClient(TestServer(relay.app())) as client:
+            vision.reply = web.json_response({"scores": [0.9], "model": "cross-encoder/other-v2"})
+            response = await client.post("/rerank", json={"query": "q", "documents": ["doc"]})
+            assert response.status == 503 and relay.status["failed"] == 1
+            vision.reply = web.json_response({"scores": [0.9], "model": "cross-encoder/expected-v1"})
+            ok = await client.post("/rerank", json={"query": "q", "documents": ["doc"]})
+            assert ok.status == 200 and await ok.json() == {"scores": [0.9]}
+    finally:
+        await relay._session.close()
+
+
+async def test_check_hybrid_extensions_runs_once_and_classifies_outcomes(tmp_path):
+    from aikey.rerank_relay import check_hybrid_extensions
+
+    pw = tmp_path / "database-password"
+    pw.write_text("synthetic-password\n")
+    pw.chmod(0o600)
+    ca = tmp_path / "ca.pem"
+    ca.write_text("synthetic-ca\n")
+    base_cfg = {"database": {"enabled": True, "host": "127.0.0.1", "port": 5432,
+                             "dbname": "unifi-protect", "user": "unifi-protect",
+                             "password_file": str(pw), "sslrootcert": str(ca)}}
+
+    assert await check_hybrid_extensions({"database": {"enabled": False}}, tmp_path) == (
+        False, "extensions_missing")
+
+    calls = []
+
+    class FakeCursor:
+        def __init__(self, rows):
+            self._rows = rows
+
+        async def fetchall(self):
+            return self._rows
+
+    class FakeConn:
+        def __init__(self, rows):
+            self._rows = rows
+            self.closed = False
+
+        async def execute(self, sql):
+            calls.append(sql)
+            return FakeCursor(self._rows)
+
+        async def close(self):
+            self.closed = True
+
+    conn_missing = FakeConn([("pg_tokenizer",)])
+    async def factory_missing(**kwargs):
+        return conn_missing
+
+    assert await check_hybrid_extensions(base_cfg, tmp_path, connection_factory=factory_missing) == (
+        False, "extensions_missing")
+    assert len(calls) == 1 and conn_missing.closed is True
+
+    conn_ready = FakeConn([("pg_tokenizer",), ("vchord_bm25",)])
+    async def factory_ready(**kwargs):
+        return conn_ready
+
+    assert await check_hybrid_extensions(base_cfg, tmp_path, connection_factory=factory_ready) == (
+        True, "ready")
+    assert len(calls) == 2 and conn_ready.closed is True
+
+    async def factory_down(**kwargs):
+        raise OSError("connection refused")
+
+    assert await check_hybrid_extensions(base_cfg, tmp_path, connection_factory=factory_down) == (
+        False, "database_unavailable")
+
+
+async def test_application_rerank_status_mirror_and_degradation(tmp_path):
+    from aikey.config import defaults, hydrate_secrets, validate_config
+    from aikey.runtime import Application
+    from aikey.tls import ensure_identity_certificate
+
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    (state / "management-password").write_text("synthetic-management-password-0123456789\n")
+    (state / "management-password").chmod(0o600)
+    (state / "database-password").write_text("synthetic-database-password-0123456789\n")
+    (state / "database-password").chmod(0o600)
+    cert, _ = ensure_identity_certificate(state, "020000000001")
+    (state / "controller-ca.pem").write_bytes(cert.read_bytes())
+
+    base = defaults(state, "020000000001")
+    base["runtime"].update(mode="lab", bind="127.0.0.1", https_port=8443)
+    base["controller"]["host"] = "127.0.0.1"
+    base["inference"]["model"] = "synthetic-model"
+
+    def validated_lab(cfg):
+        out = hydrate_secrets(validate_config(cfg))
+        out["runtime"]["https_port"] = 0
+        return out
+
+    # 1. Not configured
+    app_none = Application(validated_lab(base))
+    assert app_none.rerank is None
+    assert app_none.search.status["rerank"] == {
+        "enabled": False, "reason": "not_configured", "server": None, "model": None}
+
+    # 2. Explicitly disabled
+    cfg_disabled = {**base, "deep_understanding": {
+        "reid_server": "http://127.0.0.1:8190",
+        "rerank_server": "http://127.0.0.1:8191",
+        "rerank_enabled": False,
+        "rerank_model": "cross-encoder/synthetic-v1",
+    }}
+    app_disabled = Application(validated_lab(cfg_disabled))
+    assert app_disabled.rerank is None
+    assert app_disabled.search.status["rerank"] == {
+        "enabled": False, "reason": "disabled",
+        "server": "http://127.0.0.1:8191", "model": "cross-encoder/synthetic-v1"}
+
+    # 3. Configured and enabled, but DB extensions missing -> degrades gracefully once at startup
+    cfg_enabled = {**base, "database": {**base["database"], "enabled": True},
+                   "deep_understanding": {
+                       "reid_server": "http://127.0.0.1:8190",
+                       "rerank_server": "http://127.0.0.1:8191",
+                       "rerank_enabled": True,
+                       "rerank_model": "cross-encoder/synthetic-v1",
+                   }}
+    app_missing = Application(validated_lab(cfg_enabled))
+    connect_attempts = []
+
+    class MissingConn:
+        async def execute(self, sql):
+            connect_attempts.append(sql)
+            return type("C", (), {"fetchall": staticmethod(lambda: _async_val([]))})()
+
+        async def close(self):
+            pass
+
+    async def _async_val(v):
+        return v
+
+    async def fake_connect(**kwargs):
+        return MissingConn()
+
+    app_missing._rerank_db_connect = fake_connect
+    try:
+        await app_missing.start()
+        assert len(connect_attempts) == 1
+        assert app_missing.rerank is None
+        assert app_missing.search.status["rerank"] == {
+            "enabled": False, "reason": "extensions_missing",
+            "server": "http://127.0.0.1:8191", "model": "cross-encoder/synthetic-v1"}
+    finally:
+        await app_missing.stop()
