@@ -259,6 +259,7 @@ class ControlSite:
         app.router.add_get("/aiport-permissions", self.aiport_permissions)
         app.router.add_post("/aiport-permissions", self.restrict_aiport_permissions)
         app.router.add_post("/model-catalog", self.model_catalog)
+        app.router.add_post("/management/models/compare", self.caption_compare)
         app.router.add_post("/provider-probe", self.provider_probe)
         app.router.add_post("/logout", self.logout)
         app.router.add_get("/healthz", self.health)
@@ -915,6 +916,10 @@ class ControlSite:
     async def management(self, request):
         from .management import overview
         return await overview(self, request)
+
+    async def caption_compare(self, request):
+        from .caption_comparison import compare
+        return await compare(self, request)
 
     async def caption_workspace(self, request):
         from .management import STYLE
@@ -1620,7 +1625,7 @@ class ControlSite:
                                "<button>Preview model change</button></form>")
                     try:
                         saved, _, _ = store.catalog_configuration(revision, role)
-                        destination = saved.get("base_url") or DEFAULT_BASE_URLS.get(saved.get("provider"))
+                        destination = saved.get("base_url") or DEFAULT_BASE_URLS.get(saved.get("provider", "openai-compatible"))
                         control += ("<form method='post' action='/model-catalog'>"
                                     f"<input type='hidden' name='csrf' value='{_safe(csrf)}'>"
                                     f"<input type='hidden' name='profile' value='{_safe(profile)}'>"
@@ -1629,6 +1634,9 @@ class ControlSite:
                                     f"<p>Catalog destination: {_safe(destination)}. Uses only this role's "
                                     "credential. Sends no camera media and runs no inference.</p>"
                                     "<button>List available model IDs</button></form>")
+                        if caption_only:
+                            from .caption_comparison import comparison_form
+                            control += comparison_form(self._probe_grants, csrf, revision, destination)
                         control += self._probe_form(csrf, profile, role, revision,
                                                     destination, saved.get("model"))
                     except (ConfigurationStoreError, AiPortConfigurationError):

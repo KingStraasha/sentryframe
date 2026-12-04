@@ -140,3 +140,38 @@ install/adopt/model/native-result observation must still be recorded separately.
 The integration-owner [5 November acceptance](evidence/first-install-acceptance-20261105.md)
 records a fresh installation through a persisted native result, with the explicit
 CPU profile above. Its limits and retained failed attempts are part of that record.
+
+## Release gate for a no-build installer (maintainers)
+
+Before offering an image-based Container Manager project, verify the release
+signature and select the correct Key index digest as described in
+[release verification](releasing.md#verify-before-installation). On a disposable
+QA machine with Skopeo and sufficient disk space, run both commands:
+
+```sh
+tools/install/check-public-image.sh "$VERIFIED_KEY_INDEX" amd64
+tools/install/check-public-image.sh "$VERIFIED_KEY_INDEX" arm64
+```
+
+Each check downloads the selected image into a fresh temporary directory
+without registry credentials or host registry mirrors/remaps. Use a disposable
+QA host authorized for direct GHCR access; leave its network proxy in place. Neither runs the image nor touches Docker.
+Record the digest, architecture and exit status; a proxy refusal is not a
+registry visibility verdict. This checks anonymous delivery only, not the
+release signature, the startup configuration, or the first Protect result.
+Do not change the visibility of the private alpha package for this test.
+
+After both download checks succeed, release maintainers can generate a
+standalone Compose file for a compatible **fresh Key** build:
+
+```sh
+python3 tools/install/render-key-project.py "$VERIFIED_KEY_INDEX" > compose.key-install.yaml
+docker compose -f compose.key-install.yaml config --quiet
+```
+
+Generate and validate the file in release staging, not on the user's NAS.
+Distribute it only with the matching verified release. It has no build step,
+retains the restrictions of the source project, and refuses to create the
+state mount implicitly. Prepare a new private state directory and initialize
+its config as described above before starting. This is not an existing-Key
+migration, a registry visibility change, or a tested Synology wizard.

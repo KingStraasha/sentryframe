@@ -604,6 +604,13 @@ not unsaved edits. A provider-reported model match is a self-report, not
 independent verification; arbitrary provider-returned model text is not
 displayed. No model request is made just by opening either page.
 
+**Compare caption models** is separate from the saved-model probe. Enter two
+distinct IDs at the saved caption API and acknowledge possible charges. Each
+receives the same generated shapes and prompt once; no camera data is read.
+Results display the requested and provider-reported IDs, bounded plain-text
+response and elapsed request time. An API may forward either request, even
+if its URL is local. No settings are saved and no camera permissions change.
+
 Each AI Port fleet card links to an authenticated, read-only camera activity
 snapshot. This uses the same pinned runtime observations and verified name
 mapping as Processing and budgets. It does not retrieve images or event
