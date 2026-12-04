@@ -1279,3 +1279,15 @@ Run the first command interactively to set the password. Open
 authenticated SSH local forward, not a public port or an HTTP reverse proxy.
 The management service is independent of the Key: starting it is not evidence
 of a running processor, successful adoption or a result in Protect.
+
+**Which model answered the last caption job?** Open **Processing and budgets →
+AI Key → Processing details → Last finished caption job**. The report comes
+from the accepted provider response for the most recently finished event or
+session caption job in this worker process. It is not the saved model, the
+synthetic model comparison, or independent verification of the backend's
+weights. Callback acceptance is separate. A failed job without an accepted
+response, an omitted model, or a withheld identifier replaces the previous
+report with “No usable provider model report”. Restarting clears it; an older
+worker reports Unknown. Player summaries, tags-only jobs and probes do not
+update it. Only a bounded model identifier is presented, not the caption,
+camera, event, endpoint or raw reply. Reading the report triggers no inference.

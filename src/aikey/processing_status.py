@@ -15,7 +15,7 @@ from .camera_inventory import InventoryError
 SCHEMA = "aikey-processing-status/1"
 _KEY = ("adopted", "connected", "search_connected", "search_queries", "queued", "active", "pending",
         "capacity", "ledger", "captions", "speech", "media_window", "reverification", "deep",
-        "inference_gate", "failure_notes", "caption_policy")
+        "inference_gate", "failure_notes", "caption_policy", "last_caption_model")
 _PORT = ("adopted", "control_connected", "active_streams", "streams_with_decoded_frames",
          "detector_frames_attempted", "detector_frames_succeeded", "snapshot_uploads", "inference")
 _CAMERA = ("ordinal", "stream_active", "policy_received", "enabled_types", "disabled", "pending",
@@ -250,6 +250,14 @@ class ProcessingStatus:
             ("Inference capacity", "capacity"), ("Active inference", "active"),
             ("Waiting inference", "waiting"), ("Waiting on-demand summaries", "on_demand_waiting"),
             ("Active caption jobs", "captions_active"), ("Waiting caption jobs", "captions_waiting"))])
+        report = r.get("last_caption_model") or {}
+        label = {"not_observed": "No caption job finished in this process",
+                 "unavailable": "No usable provider model report for this job",
+                 "reported": report.get("model")}.get(report.get("observation"))
+        body += _table("Last finished caption job", [("Provider-reported model", label)])
+        body += ("<p>This is the local Key worker’s observation, not verified model identity or "
+                 "callback success. The <a href='/management/models'>saved model and synthetic "
+                 "comparison</a> are separate. Player summaries do not update this value.</p>")
         captions = r.get("captions") or {}
         body += ("<h3>Caption admission</h3><p>When enabled, the metered continuous-caption policy "
                  "allows 12 new attempts per rolling hour globally, not per camera. An explicit "
