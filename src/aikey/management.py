@@ -66,10 +66,10 @@ def card(profile, row, cameras, model):
             + ("Observed " + safe(observed) if observed else "No runtime timestamp available") + "</small></article>")
 
 
-def nas_checklist(key_attached, saved_model, inventory):
+def setup_checklist(key_attached, saved_model, inventory):
     """Describe only the inputs already observed for this authenticated overview."""
     if not key_attached:
-        profile = "No Key attached to this console. An existing NAS installation may still be present."
+        profile = "No Key attached to this console. An existing installation may still be present."
     elif saved_model is None:
         profile = "Key attached; saved settings unknown. Check the private configuration mount."
     else:
@@ -80,23 +80,23 @@ def nas_checklist(key_attached, saved_model, inventory):
         count = len(inventory["cameras"])
         cameras = (f"Confirmed in inventory · {count} camera{'s' if count != 1 else ''} reported "
                    f"by Protect {safe(inventory['protect_version'])}. Visibility is not camera permission.")
-    return ("<section class='workspace checklist' id='nas-setup' aria-labelledby='setup-title'>"
-            "<span class='eyebrow'>Installation guide / Read-only</span><h2 id='setup-title'>NAS setup checklist</h2>"
-            "<p>Choose the path that matches the state on your NAS, not just what this console can see.</p>"
+    return ("<section class='workspace checklist' id='key-setup' aria-labelledby='setup-title'>"
+            "<span class='eyebrow'>Installation guide / Read-only</span><h2 id='setup-title'>Key setup checklist</h2>"
+            "<p>Choose the path that matches your installation, not just what this console can see.</p>"
             "<div class='fleet'><article><span class='eyebrow'>New installation</span><h3>Prepare a new Key</h3>"
-            "<ol><li>Choose an unused project name, a private state directory and a free management port. "
+            "<ol><li>For Docker, choose an unused Compose project. For native Apple silicon, use a separate macOS state directory. In either case, verify the management port is free. "
             "If the state directory already exists, stop and inspect it.</li>"
             "<li>Use the existing first-run preparation workflow with the verified controller fingerprint "
             "and your chosen vision model. See the "
-            "<a href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/nas-first-run.md' "
-            "referrerpolicy='no-referrer'>NAS first-run guide on GitHub</a>.</li>"
+            "<a href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/first-run.md' "
+            "referrerpolicy='no-referrer'>Key first-run guide on GitHub</a>.</li>"
             "<li>Complete local trust and readiness checks before starting the Key. "
             "Review camera scope, provider destination and cost before allowing processing.</li></ol></article>"
             "<article><span class='eyebrow'>Existing installation</span><h3>Keep your current Key</h3>"
-            "<ol><li>Identify the running project and its persistent state mount. "
+            "<ol><li>Identify the running Docker project or macOS service and its persistent state directory. "
             "Do not run first-run preparation or start a second copy of this identity.</li>"
             "<li>Check your backup and attach the existing configuration to this console. "
-            "A staged copy is not the live NAS mount.</li>"
+            "A staged copy is not the live state directory.</li>"
             "<li>Compare saved settings with <a href='/runtime-status'>runtime observations</a> "
             "before planning a change. Keep the existing identity and trust files.</li></ol></article></div>"
             "<h3>What this console can confirm</h3><dl class='observations'><dt>Key profile</dt>"
@@ -140,12 +140,12 @@ async def overview(site, request):
         "<a href='/'>Settings</a></header><div class='hero'><span class='eyebrow'>Management console</span>"
         "<h1>Fleet overview</h1><p>Monitor Protect connections, inspect camera assignments and manage the models behind your devices.</p>"
         "<dl class='stats'>" + "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in stats) +
-        "</dl></div><p><a href='#nas-setup'>Installing on a NAS? Open the setup checklist ↓</a></p><div class='bar'><h2>Devices</h2><a href='/management'>Refresh observations</a></div>"
+        "</dl></div><p><a href='#key-setup'>Setting up a Key? Open the setup checklist ↓</a></p><div class='bar'><h2>Devices</h2><a href='/management'>Refresh observations</a></div>"
         "<div class='fleet'>" + "".join(devices) + "</div><section class='workspace'><span class='eyebrow'>Model workspace</span>"
         "<h2>Caption configuration</h2><p>Preview a model change, inspect the provider catalog or send a synthetic image. "
         "Saving a selection does not restart a device.</p>" +
         ("<a class='jump' href='/management/models'>Manage caption model →</a>" if site.aikey else
-         "<p>No AI Key profile attached.</p>") + "</section>" + nas_checklist(site.aikey is not None, saved_model, inventory) + "<nav class='links' aria-label='Operations'>"
+         "<p>No AI Key profile attached.</p>") + "</section>" + setup_checklist(site.aikey is not None, saved_model, inventory) + "<nav class='links' aria-label='Operations'>"
         "<a href='/devices'>Device setup</a><a href='/runtime-status'>Runtime details</a>"
         "<a href='/processing'>Processing &amp; budgets</a><a href='/diagnostics'>Diagnostics</a></nav></div>",
         extra_style=STYLE)

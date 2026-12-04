@@ -39,19 +39,19 @@ async def test_management_routes_require_login_and_use_existing_write_boundary(t
         assert "name='csrf'" in text and "name='revision'" in text
 
 
-def test_nas_checklist_distinguishes_unattached_unreadable_and_saved():
-    from aikey.management import nas_checklist
-    assert "No Key attached to this console" in nas_checklist(False, None, None)
-    assert "saved settings unknown" in nas_checklist(True, None, None)
-    html = nas_checklist(True, "<vision>", None)
-    assert "href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/nas-first-run.md'" in html
+def test_setup_checklist_distinguishes_unattached_unreadable_and_saved():
+    from aikey.management import setup_checklist
+    assert "No Key attached to this console" in setup_checklist(False, None, None)
+    assert "saved settings unknown" in setup_checklist(True, None, None)
+    html = setup_checklist(True, "<vision>", None)
+    assert "href='https://github.com/Olli0103/unifi-protect-local-ai/blob/main/docs/first-run.md'" in html
     assert "&lt;vision&gt;" in html and "<vision>" not in html
     assert "<form" not in html and "<button" not in html
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fresh", [True, False])
-async def test_nas_checklist_reuses_validated_inventory_without_writes(tmp_path, fresh):
+async def test_setup_checklist_reuses_validated_inventory_without_writes(tmp_path, fresh):
     import time
 
     key, port = fixture(tmp_path)
@@ -72,7 +72,7 @@ async def test_nas_checklist_reuses_validated_inventory_without_writes(tmp_path,
         assert not calls
         await client.post("/login", data={"password": "test-checklist-password"}, headers={"Origin": site.origin})
         html = await (await client.get("/management")).text()
-        assert "href='#nas-setup'" in html and "id='nas-setup'" in html
+        assert "href='#key-setup'" in html and "id='key-setup'" in html
         assert "Confirmed in saved configuration" in html and "First Protect result</dt><dd>Unknown" in html
         assert ("0 cameras reported by Protect 7.4.96" in html) == fresh
         assert ("no current validated inventory" in html) != fresh
