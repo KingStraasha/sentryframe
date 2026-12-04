@@ -1,0 +1,55 @@
+name: Disposable Key two-boot trial
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: key24-offline-trial
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    if: >-
+      github.repository == 'Olli0103/unifi-protect-local-ai' &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/main' && github.actor == 'Olli0103' &&
+      github.triggering_actor == 'Olli0103' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install hypervisor and seed tooling
+        run: |
+          sudo apt-get -q update
+          sudo apt-get -qy install --no-install-recommends genisoimage gpgv qemu-utils qemu-system-x86 seabios
+      - name: Verify dated public inputs and run the two disconnected boots
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/key24.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          mkdir "$work/inputs" "$work/scratch"
+          cd "$work/inputs"
+          # Budget image download separately from the runner's 28 GiB scratch minimum.
+          free=$(df -Pk . | awk 'END {print $4}')
+          ((free >= 29*1024*1024)) || { echo 'Need 29 GiB before image acquisition'; exit 1; }
+          get=(curl --fail --silent --show-error --proto '=https' --connect-timeout 15 --max-time 300)
+          base=https://cloud-images.ubuntu.com/noble/20261017
+          for name in SHA256SUMS SHA256SUMS.gpg; do
+            "${get[@]}" --max-filesize 1048576 -o "$name" "$base/$name"
+          done
+          fp=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
+          "${get[@]}" --max-filesize 1048576 -o key.asc "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x$fp"
+          gpg --batch --dearmor --output "$work/public.gpg" key.asc
+          # The runner verifies the exact signer and signed checksum before QEMU.
+          name=noble-server-cloudimg-amd64.img
+          "${get[@]}" --max-filesize 1073741824 -o "$name" "$base/$name"
+          "$GITHUB_WORKSPACE/tools/key24/run.sh" --run-isolated "$PWD" "$work/public.gpg" "$work/scratch"
+          printf '%s\n' 'Both offline observations passed host comparison.' >> "$GITHUB_STEP_SUMMARY"
