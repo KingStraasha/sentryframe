@@ -420,16 +420,14 @@ async def test_nl_parser_derives_evidenced_filters_and_preserves_query(tmp_path,
     from aikey import clip, search
 
     seen = []
-    start_ms = 1_790_287_200_000
-    end_ms = 1_790_373_600_000
+    now_s = 1_790_442_000
+    now_ms = int(now_s * 1000)
 
     async def completions(request):
         seen.append(await request.json())
         reply = {
             "objectTypes": ["vehicle", "person"],
             "keyTags": [{"matchedWord": "delivery", "tags": ["package"]}],
-            "startTime": start_ms,
-            "endTime": end_ms,
             "timeTag": "yesterday",
         }
         return web.json_response({"choices": [{
@@ -463,7 +461,8 @@ async def test_nl_parser_derives_evidenced_filters_and_preserves_query(tmp_path,
     vector = [1.0] + [0.0] * 767
     encode = AsyncMock(return_value=vector)
     monkeypatch.setattr(service.clip, "embed_text", encode)
-    monkeypatch.setattr(search, "time", SimpleNamespace(time=lambda: 1_790_442_000))
+    monkeypatch.setattr(search, "time", SimpleNamespace(time=lambda: now_s))
+    expected_yesterday = parse_query_filters("yesterday", now_ms, "Europe/Madrid")
     try:
         response = decode_message(await service.handle_message(encode_message(
             {"id": "nl-1", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
@@ -472,7 +471,10 @@ async def test_nl_parser_derives_evidenced_filters_and_preserves_query(tmp_path,
         assert response.header["errorCode"] == 0
         assert response.body["objectTypes"] == ["vehicle", "person"]
         assert response.body["keyTags"] == [{"matchedWord": "delivery", "tags": ["package"]}]
-        assert (response.body["startTime"], response.body["endTime"]) == (start_ms, end_ms)
+        assert (response.body["startTime"], response.body["endTime"]) == (
+            expected_yesterday["startTime"],
+            expected_yesterday["endTime"],
+        )
         assert response.body["timeTag"] == "yesterday"
         assert response.body["txtEmbed"] == vector
         encode.assert_awaited_once_with("delivery van yesterday")
@@ -987,3 +989,94 @@ def test_resolve_nl_time_window_days_ago_dst_fall_back_25h():
         "endTime": expected_end,
         "timeTag": "days_ago",
     }
+
+
+async def test_nl_parser_rejects_unexpected_timestamps_on_time_free_query(tmp_path, monkeypatch):
+    from aikey import clip, search
+
+    async def completions(request):
+        reply = {
+            "objectTypes": ["vehicle"],
+            "startTime": 1_790_287_200_000,
+            "endTime": 1_790_373_600_000,
+        }
+        return web.json_response({"choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json.dumps(reply)},
+        }]})
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", completions)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+
+    options = {
+        "search": {
+            "enabled": True,
+            "profile": clip.PROFILE,
+            "nl_parser": {
+                "provider": "openai-compatible",
+                "model": "synthetic-nl-model",
+                "base_url": f"http://127.0.0.1:{port}/v1",
+                "timeout_seconds": 3,
+            },
+        },
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+    }
+    service = SearchService(options, tmp_path)
+    vector = [1.0] + [0.0] * 767
+    monkeypatch.setattr(service.clip, "embed_text", AsyncMock(return_value=vector))
+    monkeypatch.setattr(search, "time", SimpleNamespace(time=lambda: 1_790_442_000))
+    try:
+        response = decode_message(await service.handle_message(encode_message(
+            {"id": "nl-no-ts", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "a vehicle in the driveway"},
+        )))
+        assert response.header["errorCode"] == 0
+        assert "startTime" not in response.body
+        assert "endTime" not in response.body
+        assert "timeTag" not in response.body
+        assert service.status["nl_parser_fallbacks"] == {"invalid_schema": 1}
+    finally:
+        await service.stop()
+        await runner.cleanup()
+
+
+def test_validate_nl_parser_output_rejects_model_timestamps():
+    from aikey.search import NLParseFallbackError, resolve_time_rule_id, validate_nl_parser_output
+
+    now_ms = 1_790_442_000_000
+    zone = "Europe/Madrid"
+
+    with pytest.raises(NLParseFallbackError) as exc_no_tag:
+        validate_nl_parser_output(
+            {"objectTypes": ["vehicle"], "startTime": 1_790_287_200_000, "endTime": 1_790_373_600_000},
+            now_ms=now_ms,
+            zone=zone,
+        )
+    assert exc_no_tag.value.reason == "invalid_schema"
+
+    with pytest.raises(NLParseFallbackError) as exc_with_tag:
+        validate_nl_parser_output(
+            {
+                "objectTypes": ["vehicle"],
+                "startTime": 1_790_287_200_000,
+                "endTime": 1_790_373_600_000,
+                "timeTag": "yesterday",
+            },
+            now_ms=now_ms,
+            zone=zone,
+        )
+    assert exc_with_tag.value.reason == "invalid_schema"
+
+    validated = validate_nl_parser_output(
+        {"objectTypes": ["vehicle"], "timeTag": "yesterday"},
+        now_ms=now_ms,
+        zone=zone,
+    )
+    expected_bounds = resolve_time_rule_id("yesterday", now_ms, zone)
+    assert expected_bounds is not None
+    assert validated == {"objectTypes": ["vehicle"], "keyTags": [], **expected_bounds}

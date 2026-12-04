@@ -651,21 +651,13 @@ def validate_nl_parser_output(raw: Any, *, now_ms: int | None = None, zone: str 
         tags.append({"matchedWord": word.strip(), "tags": clean_tags})
 
     result: dict[str, Any] = {"objectTypes": object_types, "keyTags": tags}
-    start = raw.get("startTime")
-    end = raw.get("endTime")
+    if raw.get("startTime") is not None or raw.get("endTime") is not None:
+        raise NLParseFallbackError("invalid_schema")
     time_tag = raw.get("timeTag")
-    if start is not None or end is not None:
-        if (type(start) is not int or type(end) is not int
-                or start <= 0 or end <= start or end - start > _MAX_TIME_WINDOW_MS):
+    if time_tag is not None:
+        if (not isinstance(time_tag, str) or not time_tag.strip()
+                or len(time_tag) > 64 or not time_tag.isprintable()):
             raise NLParseFallbackError("invalid_schema")
-        result["startTime"] = start
-        result["endTime"] = end
-        if time_tag is not None:
-            if (not isinstance(time_tag, str) or not time_tag.strip()
-                    or len(time_tag) > 64 or not time_tag.isprintable()):
-                raise NLParseFallbackError("invalid_schema")
-            result["timeTag"] = time_tag.strip()
-    elif time_tag is not None:
         return _apply_time_rule_tag(result, time_tag, now_ms, zone)
     return result
 
