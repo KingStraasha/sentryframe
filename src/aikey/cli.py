@@ -31,7 +31,8 @@ def _parser():
     setup.add_argument("--controller-fingerprint", help="Independently verified SHA-256 pin; not trust import")
     setup.add_argument("--search-fingerprint", help="Separate verified search-channel SHA-256 pin; not trust import")
     setup.add_argument("--pin-only-hostname", action="store_true", help="Disable hostname matching, requiring the explicit pin")
-    setup.add_argument("--request-mp4-exports", action="store_true")
+    setup.add_argument("--request-mp4-exports", action=argparse.BooleanOptionalAction, default=True,
+                       help="Request MP4 for supported video exports (default for new profiles)")
     setup.add_argument("--ffmpeg-path", type=Path, help="Absolute path in the eventual runtime")
     setup.add_argument("--worker-timeout-seconds", type=int,
                        help="Explicit worker request budget, 1–600 seconds; default unchanged")

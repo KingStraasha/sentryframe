@@ -61,7 +61,7 @@ def test_prepares_config_identity_and_safe_next_steps(tmp_path, capsys):
     assert config["controller"]["verify_hostname"] is True
     assert config["inference"]["provider"] == "ollama"
     assert config["inference"]["model"] == "fictional-vision"
-    assert not config["worker"]["request_mp4_exports"]
+    assert config["worker"]["request_mp4_exports"] is True
     assert config["worker"]["timeout_s"] == 120
     assert "caption_timeout_s" not in config["worker"] and "max_images" not in config["worker"]
     assert not any(key in config["worker"] for key in ("continuous", "test_scope", "test_scopes"))
@@ -77,6 +77,12 @@ def test_prepares_config_identity_and_safe_next_steps(tmp_path, capsys):
                for path in root.rglob("*") if path.is_file())
     assert main(["check", "--config", str(root / "config.json")]) == 2
     assert not json.loads(capsys.readouterr().out)["checks"]["controller_trust_file"]
+
+
+def test_new_profile_can_opt_out_of_mp4(tmp_path):
+    root = tmp_path / "fresh"
+    assert main(arguments(root, "--no-request-mp4-exports")) == 0
+    assert load_config(root / "config.json")["worker"]["request_mp4_exports"] is False
 
 
 def test_explicit_nat_pin_mp4_and_hosted_key_reference_without_read(tmp_path, capsys):
