@@ -3,6 +3,14 @@
 ## Preconditions
 For each outside tester: isolated supported test system, recovery backup and test camera; no developer access. Do not post identifiers or media.
 
+## Tester wanted
+
+A second independent installation, by a different person, is outstanding for the community gate. The
+[trial card](tester-trial-card.md) collects the four conditions that most often make a first clean-room
+attempt look like a failure: the Python 3.12 controller-TLS condition, the MP4-export default,
+pre-adoption control retries, and version-gated versus on-demand captions. Use one report per
+installation and keep retries on that report so distinct installations stay countable.
+
 ## Readings before
 Tester alias, OS/architecture, runtime, camera family, starting version, backup method, expected caption event.
 

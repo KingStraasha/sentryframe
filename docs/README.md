@@ -29,6 +29,7 @@
 - [Contributing](../CONTRIBUTING.md), [maintainers](../MAINTAINERS.md), [roadmap](../PLAN.md) and [changelog](../CHANGELOG.md)
 - [Evidence index](evidence/README.md) and [compatibility matrix](evidence/compatibility-matrix.md)
 - [Native acceptance checklist](planning/owner-acceptance-gates.md)
+- [Community installation trial card](acceptance/tester-trial-card.md) and [27-community acceptance record](acceptance/issue-27-community.md)
 - [Release procedure](releasing.md) and [release readiness](legal/release-readiness.md)
 
 Deployment pages are instructions. Dated evidence pages are limited observations,
