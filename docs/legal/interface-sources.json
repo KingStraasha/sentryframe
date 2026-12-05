@@ -433,8 +433,8 @@
       "inventory_key": "inventory:10001",
       "fact": "inventory: 10001",
       "code_locations": [
-        "src/aikey/aiport_deployment.py:210",
-        "src/aikey/aiport_deployment.py:26",
+        "src/aikey/aiport_deployment.py:212",
+        "src/aikey/aiport_deployment.py:28",
         "src/aikey/config.py:87",
         "src/aikey/discovery.py:25",
         "src/aikey/first_run.py:72"
@@ -468,7 +468,7 @@
       "fact": "inventory: 7442",
       "code_locations": [
         "src/aikey/aiport_candidate.py:743",
-        "src/aikey/aiport_deployment.py:27",
+        "src/aikey/aiport_deployment.py:29",
         "src/aikey/config.py:305",
         "src/aikey/config.py:77",
         "src/aikey/device.py:492",
