@@ -49,6 +49,9 @@ jobs:
       - name: Build both exact-commit images and exercise new-process installed state
         shell: bash
         run: bash tools/container_install_run.sh build
+      - name: Check offline AI Port preparation, host bind and isolated HTTPS first start
+        timeout-minutes: 3
+        run: bash tools/check_port_offline_prep.sh
       - name: Check generated management service sign-in over verified TLS
         if: matrix.arch == 'amd64'
         timeout-minutes: 3
