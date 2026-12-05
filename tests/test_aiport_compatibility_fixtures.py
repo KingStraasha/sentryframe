@@ -103,7 +103,7 @@ async def test_negative_case_is_silent_or_refused_without_echo(tmp_path, case):
 
 @pytest.mark.asyncio
 async def test_onvif_stream_control_is_refused_without_echo(tmp_path):
-    """OnvifStreamControl is refused, never acknowledged as ingest, in every mode."""
+    """OnvifStreamControl is refused, never acknowledged as ingest, without an operator-configured ingress."""
     secret = "synthetic-onvif-private-stream"
     for hello in (True, False):
         case = {"id": "inline", "preconditions": {"params_agreed": True,

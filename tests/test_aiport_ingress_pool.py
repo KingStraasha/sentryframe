@@ -30,7 +30,7 @@ class FakeIngress:
         self.report_healthy = True
         self.observer = frame_observer
 
-    async def control(self, payload):
+    async def control(self, payload, *, require_ready=False):
         if not payload["streaming"]:
             self.reserved_points = 0
             return {"status": "stopped", "usedPoints": 0}

@@ -1,6 +1,6 @@
 {
  "schema": "aikey-compatibility-manifest/1",
- "manifest_version": "ai-port/2026-12-01.1",
+ "manifest_version": "ai-port/2026-12-05.1",
  "processor_profile": "ai-port",
  "base_commit": "68b0e30",
  "emulated_identity": {
@@ -315,26 +315,27 @@
    "id": "control.onvif_stream_control",
    "area": "control",
    "title": "OnvifStreamControl for ONVIF camera streams",
-   "status": "unsupported",
+   "status": "needs_evidence",
    "live": {},
    "static": [
     "aiport-static-protect-7.2.105"
    ],
    "tests": [
-    "tests/test_aiport_compatibility_fixtures.py::test_onvif_stream_control_is_refused_without_echo"
+    "tests/test_aiport_compatibility_fixtures.py::test_onvif_stream_control_is_refused_without_echo",
+    "tests/test_aiport_ingest.py::test_onvif_control_reports_actual_decoder_lifecycle"
    ],
    "implementation": [
-    "src/aikey/aiport_candidate.py"
+    "src/aikey/aiport_candidate.py",
+    "src/aikey/aiport_ingest.py"
    ],
-   "activation": "default",
+   "activation": "explicit_opt_in",
    "missing_evidence": [
-    "Payload field names and semantics",
-    "Whether Protect sends it instead of UiStreamControl for ONVIF cameras",
-    "Which side supplies the stream and on which port",
-    "Credential handling for the ONVIF camera"
+    "Native request field shape and relay source",
+    "Controller acceptance of the synchronous response",
+    "Persistent ONVIF association after inventory refresh"
    ],
-   "rejection": "Refused with 501 stream_ingest_unavailable; the payload is never echoed or retained.",
-   "notes": "The command name is listed as a wire atom in docs/legal/interface-sources.md; that establishes the name only."
+   "rejection": "Without configured ingress, refused with 501 stream_ingest_unavailable.",
+   "notes": "Only the authorized Protect relay payload shape is implemented and synthetically exercised. No direct camera RTSP URL or ONVIF credentials are accepted. No native pairing result."
   },
   {
    "id": "control.reset_aiport_streams",
@@ -621,7 +622,7 @@
     "ONVIF transport and any additional listeners",
     "Whether a software AI Port may mix ONVIF and Protect cameras"
    ],
-   "rejection": "The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable."
+   "rejection": "The metadata catalog does not implement direct ingest, PTZ or recording; a bounded relay control reply does not establish these features."
   },
   {
    "id": "onvif.ptz",
@@ -642,7 +643,7 @@
    "missing_evidence": [
     "Supported PTZ axes and the native command path"
    ],
-   "rejection": "The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable."
+   "rejection": "The metadata catalog does not implement direct ingest, PTZ or recording; a bounded relay control reply does not establish these features."
   },
   {
    "id": "onvif.edge_recording",
@@ -664,7 +665,7 @@
     "Native recording behavior",
     "Actual storage and the original-camera timeline association"
    ],
-   "rejection": "The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable."
+   "rejection": "The metadata catalog does not implement direct ingest, PTZ or recording; a bounded relay control reply does not establish these features."
   }
  ],
  "contradictions": [
