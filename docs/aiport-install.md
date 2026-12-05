@@ -117,12 +117,12 @@ only for a separately reviewed model mount or internal health network.
 
 ### Offline preparation with an already verified Linux image
 
-With an existing reviewed plan, you can run the two commands above without
-host Python or building the image. Save the [Bash helper](../tools/install/port-tool)
+You can prepare a plan, provision a slot, and generate its Compose manifest
+without host Python or building the image. Save the [Bash helper](../tools/install/port-tool)
 from the reviewed revision. Set `PORT_ROOT` to the canonical absolute path of
 a dedicated directory owned by your non-root account (mode 0700, not your
-home). Create the private parent and place the reviewed plan and verified
-public control certificate there. **Leave `slot-1` absent for a new identity.**
+home). Place the verified public control certificate there along with either
+your reviewed plan or your private preflight inventory. **Leave `slot-1` absent for a new identity.**
 Never delete an existing identity to retry. Use native Linux Docker with
 ordinary UID mapping at `/var/run/docker.sock`. Load the verified image into
 that daemon: the helper does not use the selected Docker context or
@@ -133,7 +133,25 @@ sufficient. No checkout or host Python is needed for these steps.
 Set `PORT_TOOL` to the absolute path of your saved helper, `PORT_IMAGE` to
 the independently verified, already-local Port registry digest, and the
 controller address, verified pin, host address, subnet, gateway and Ethernet
-interface to the values established in steps 2–3. In a fresh Bash:
+interface to the values established in steps 2–3.
+
+**Inventory instead of a plan?** Before provisioning, put the private preflight
+in `$PORT_ROOT/inventory.json` (mode 0600) and set `PORT_IP` and `KEY_IP` to
+the reserved Port and Key addresses. This one-Port example uses no live inventory.
+Use a verified image with planner `--output` support. It publishes only a complete
+plan and refuses to replace an existing file. Review the plan before continuing.
+
+```bash
+(
+  set -eu
+  export PORT_ROOT PORT_IMAGE
+  bash "${PORT_TOOL:?}" local-aiport-plan --inventory "${PORT_ROOT:?}/inventory.json" \
+    --camera-scope legacy-and-g3-g5 --ai-port-ip "${PORT_IP:?}" --ai-key-ip "${KEY_IP:?}" \
+    --output "$PORT_ROOT/plan.json"
+)
+```
+
+With a reviewed plan in place, run in a fresh Bash:
 
 ```bash
 set -eu
@@ -147,23 +165,6 @@ bash "$PORT_TOOL" local-aiport-nas-compose --plan "$PORT_ROOT/plan.json" \
   --slot-state "1=$PORT_ROOT/slot-1" --controller-ip "$CONTROLLER_IP" --controller-pin "$CONTROL_PIN" \
   --nas-ip "$HOST_IP" --subnet "$LAN_CIDR" --gateway "$LAN_GATEWAY" --parent "$LAN_INTERFACE" \
   --image "$PORT_IMAGE" --uid "$(id -u)" --gid "$(id -g)" --output "$PORT_ROOT/compose.json"
-```
-
-If you already have a private preflight inventory instead of a plan, use
-the same helper to generate one before provisioning. Set the reserved addresses
-for your installation; this example is for one Port. Run in a subshell so an
-existing plan cannot be overwritten. Review the output before using it. If the
-command fails, do not use its partial output. This does not fetch live inventory.
-
-```bash
-(
-  set -euC
-  umask 077
-  export PORT_ROOT PORT_IMAGE
-  bash "${PORT_TOOL:?}" local-aiport-plan --inventory "${PORT_ROOT:?}/inventory.json" \
-    --camera-scope legacy-and-g3-g5 --ai-port-ip "${PORT_IP:?}" --ai-key-ip "${KEY_IP:?}" \
-    > "$PORT_ROOT/plan.json"
-)
 ```
 
 The helper mounts the private parent at the identical absolute guest path.

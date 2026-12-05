@@ -23,7 +23,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-only \
 pin=$(openssl x509 -in fixture.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d :)
 # Derive the plan with the installed Port CLI, not a handcrafted plan.
 printf '%s\n' '{"schema":"aikey-camera-preflight/1","cameras":[{"id":"000000000000000000000001","model":"UVC G3 Test Camera","state":"CONNECTED","processing_class":"legacy_ingress_needed"}]}' > inventory.json
-"$tool" local-aiport-plan --inventory "$PORT_ROOT/inventory.json" --ai-port-ip 10.77.0.2 --ai-key-ip 10.77.0.4 > plan.json
+"$tool" local-aiport-plan --inventory "$PORT_ROOT/inventory.json" --ai-port-ip 10.77.0.2 --ai-key-ip 10.77.0.4 --camera-scope legacy-and-g3-g5 --output "$PORT_ROOT/plan.json"
 jq -e '.ai_port_instances_required == 1 and .instances[0].host_ip == "10.77.0.2" and .instances[0].camera_ids == ["000000000000000000000001"]' plan.json >/dev/null
 provision() {
   "$tool" local-aiport-provision --plan "$PORT_ROOT/plan.json" --slot 1 --state-dir "$PORT_ROOT/slot-1" \

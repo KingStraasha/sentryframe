@@ -13,8 +13,10 @@ import asyncio
 from fractions import Fraction
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 
 from .aiport_ingest import stream_capacity_points
 from .camera_inventory import InventoryError, fetch_inventory
@@ -311,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ai-key-ip")
     parser.add_argument("--camera-scope", choices=sorted(_SCOPES),
                         default="legacy-only")
+    parser.add_argument("--output", type=Path, help="Create a new private plan file instead of writing to stdout")
     args = parser.parse_args(argv)
     if args.controller:
         if not all((args.api_key_file, args.web_trust_file, args.web_cert_file)):
@@ -336,9 +339,17 @@ def main(argv: list[str] | None = None) -> int:
                 raise AiPortPlanError("Checking recording links requires a previous plan")
             verify_recording_links(previous_plan, plan, *[
                 json.loads(path.read_text()) for path in args.check_recording_events])
+        rendered = json.dumps(plan, indent=2) + "\n"
+        if args.output is not None:
+            with tempfile.NamedTemporaryFile(dir=args.output.parent, prefix=".plan-") as staged:
+                staged.write(rendered.encode("utf-8"))
+                staged.flush()
+                os.fsync(staged.fileno())
+                os.link(staged.name, args.output)  # Atomic, including against concurrent writers.
+        else:
+            print(rendered, end="")
     except (OSError, json.JSONDecodeError, AiPortPlanError, InventoryError) as exc:
         parser.error(str(exc))
-    print(json.dumps(plan, indent=2))
     return 0
 
 
