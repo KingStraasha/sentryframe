@@ -120,7 +120,7 @@ def test_charges_over_the_cap_are_rejected():
         _absence_row("C3", "T2", charged_camera="C2"),
     ]
     violations = check.validate(rows, "absence")
-    assert any("C2: 10 charged submissions exceed the cap" in v for v in violations)
+    assert any("C2: 10 charged submissions exceed the cap of 8" in v for v in violations)
 
 
 def test_balanced_assignment_fits_a_raised_cap():
@@ -132,6 +132,19 @@ def test_balanced_assignment_fits_a_raised_cap():
         rows.append(_absence_row(camera, "T3", charged_camera=after_next))
         rows.append(_absence_row(camera, "T4", charged_camera=camera))
     assert check.validate(rows, "absence", cap=8) == []
+    assert check.validate(rows, "absence") == []  # ledger A is the default
+
+
+def test_ledger_a_assignment_does_not_fit_the_old_seven_cap():
+    check = _checker()
+    rows = []
+    for camera, next_camera, after_next in (("C1", "C2", "C3"), ("C2", "C3", "C1"),
+                                            ("C3", "C1", "C2")):
+        rows.append(_absence_row(camera, "T2", charged_camera=next_camera))
+        rows.append(_absence_row(camera, "T3", charged_camera=after_next))
+        rows.append(_absence_row(camera, "T4", charged_camera=camera))
+    violations = check.validate(rows, "absence", cap=7)
+    assert len([v for v in violations if "exceed the cap of 7" in v]) == 3
 
 
 def test_checker_does_not_echo_an_unrecognized_camera_value():

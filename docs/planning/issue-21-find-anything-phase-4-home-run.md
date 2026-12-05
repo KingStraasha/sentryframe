@@ -102,19 +102,20 @@ only the camera changed, then `F2`/`T4` with only the window changed, then `T2`.
 changes between them. Each witness is rechecked with the same query at `30`
 immediately before its absence row is submitted.
 
-The ledger depends on the recheck mode the owner chose in the contract, because
+The ledger is **ledger A**, adopted by the installation owner on 2026-12-05, because
 every submission is charged to the camera it aims at, not to the camera whose row
 is being run:
 
 | Mode | Rows + restart readback | Console rechecks | Spare per camera |
 | --- | --- | --- | --- |
-| A — console rechecks | 5 | 1 own `T4` + 2 incoming = 8 charged | none; the cap must be 8 |
-| B — local rechecks | 5 | none | 2, so a console confirmation is affordable where it matters |
+| **A — console rechecks (adopted)** | 5 | 1 own `T4` + 2 incoming = 8 charged | none; the cap is `8` |
+| B — local rechecks (fallback, not authorized for this run) | 5 | none | 2, but a third of the absence rows would be inconclusive |
 
 Before the first submission, write the planned charge per camera in the private
-record and check it with `tools/issue21_witness_check.py --cap <cap>`; under mode
-A the assignment must let each camera carry at most 8. Record a row that would
-need a second attempt as observed instead of resubmitting it.
+record and check it with `tools/issue21_witness_check.py --cap 8`; the assignment
+must let each camera carry at most 8, which means `T2` witnesses on the next
+camera and `T3` witnesses on the one after. Record a row that would need a second
+attempt as observed instead of resubmitting it.
 
 1. Create or identify the approved controlled event. Wait for its normal
    worker/intake path; do not fabricate a crop, callback, or index entry.
@@ -149,12 +150,12 @@ need a second attempt as observed instead of resubmitting it.
    restart, recheck the locked identity, and repeat the predeclared positive
    text readback once at the frozen text threshold.
 
-Never exceed the per-camera cap in the ledger the owner locked: `7` under local
-rechecks, `8` only if the owner raised the cap for console rechecks. The two image
-uploads are a separate cap and are not consumed by these rows. The remaining
-budget is not an invitation to investigate or tune. Stop rather than extending the
-matrix if the safety, budget, provider-boundary, profile-identity, or
-controller-health precondition fails.
+Never exceed the adopted per-camera cap of `8` (ledger A: four rows, two incoming
+rechecks, one own-`T4` recheck, one restart readback). The two image uploads are a
+separate cap and are not consumed by these rows. The remaining budget is not an
+invitation to investigate or tune — there is no headroom at 8. Stop rather than
+extending the matrix if the safety, budget, provider-boundary, profile-identity,
+or controller-health precondition fails.
 
 ## Protect 7.4.114 operational notes
 

@@ -21,7 +21,7 @@ ABSENCE_ROWS = ("T2", "T3", "T4")
 DECISIONS = frozenset({"pass", "fail", "inconclusive", "not-run"})
 ROW_KINDS = frozenset({"class-discrimination", "scope-isolation"})
 BROADENED = frozenset({"yes", "true", "1"})
-DEFAULT_CAP = 7
+DEFAULT_CAP = 8  # ledger A, adopted 2026-12-05: console rechecks, cap raised from 7
 DEFAULT_RESTART_READBACKS = 1
 DEFAULT_BASELINE_ROWS = 1
 

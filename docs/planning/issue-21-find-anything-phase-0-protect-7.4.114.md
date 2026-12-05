@@ -2,7 +2,9 @@
 
 **Status: `frozen` for the next bounded owner acceptance run.** Frozen by the
 installation owner on 3 December 2026 after the 2 December compatibility probe
-and the 3 December CLIP score/output calibration. This contract extends the
+and the 3 December CLIP score/output calibration, and amended on 5 December 2026
+with the retrieval/filter separation and the **ledger-A** submission budget
+(console witness rechecks, per-camera cap `8`). This contract extends the
 native search matrix to Protect `7.4.114` on UNVR-Instant; it does not replace
 or relax the frozen `7.3.74` acceptance criteria. A phase-4
 run on `7.4.114` is valid only under this document, and only as a bounded native
@@ -114,21 +116,20 @@ request. Two admissible ledgers:
 
 | Ledger | Rechecks | Charge per camera | Cap consequence |
 | --- | --- | --- | --- |
-| A — console rechecks | `detection-nls` GETs at `30`, each charged to the witness camera | 6 base + 2 incoming = **8**, which requires a balanced assignment: each camera's `T2` witness on the next camera and `T3` witness on the one after it | the frozen `7` must be raised to `8`, and there is no headroom at all |
-| B — local rechecks | local index plus the pinned text encoder, diagnostic only; console confirmations only within the spare budget | 4 rows + 1 restart readback = **5**, leaving 2 spare per camera for console confirmations | the frozen `7` stands, but only **two of the three** absence rows per camera can carry a console witness; the third is recorded inconclusive |
+| **A — console rechecks (adopted 2026-12-05)** | `detection-nls` GETs at `30`, each charged to the witness camera | 6 base + 2 incoming = **8**, which requires a balanced assignment: each camera's `T2` witness on the next camera and `T3` witness on the one after it | the per-camera cap is **`8`** for this run; there is no headroom at all |
+| B — local rechecks (fallback only) | local index plus the pinned text encoder, diagnostic only; console confirmations only within the spare budget | 4 rows + 1 restart readback = **5**, leaving 2 spare per camera for console confirmations | the frozen `7` would stand, but only **two of the three** absence rows per camera could carry a console witness; the third would be inconclusive |
 
 A full nine-row acceptance therefore needs ledger A and the raised cap. Ledger B
 bounds the claim to six qualified absence rows and three inconclusive rows, and
 makes the first acceptance criterion untickable for this profile on those three
 camera/row pairs.
 
-The installation owner chooses the ledger before the run and the choice is
+The installation owner adopted **ledger A** on 2026-12-05 and the choice is
 recorded verbatim in the private worksheet. Under ledger A, if a camera's control
 camera is forced by the physical layout and the assignment cannot be balanced, the
 run is over budget: record the affected rows as inconclusive rather than exceed
-the cap. Under ledger B, the local reading is diagnostic only and is never
-acceptance evidence; a row whose witness exists only as a local reading is
-inconclusive.
+the cap, and ledger B's reduced claim is the fallback rather than a silent
+substitution.
 
 Either way the private predeclaration must state the planned charge per camera,
 and `tools/issue21_witness_check.py` enforces it: it sums each camera's own rows,
@@ -247,10 +248,10 @@ range for eligible matches on the target camera plus a witness outside it that i
 still indexed. A zero from a row whose witness is missing or stale proves nothing
 and is not recorded as a pass.
 
-The maximum planned direct activity per camera is the ledger chosen above (frozen
-`7`, or `8` only if the owner raises the cap for console rechecks), and two image
-uploads. Controller-initiated automatic requests are excluded from the cap but
-are still recorded.
+The maximum planned direct activity per camera is `8` under the adopted ledger A
+(four rows, two incoming rechecks, one own-`T4` recheck, one post-restart
+readback), plus two image uploads. Controller-initiated automatic requests are
+excluded from the cap but are still recorded.
 
 ## Interpretation rules
 
@@ -295,3 +296,9 @@ are still recorded.
    rather than a pass or a failure, and state the submission ledger that spends
    the seven-submission cap exactly. They add requirements for the next run; they
    do not regrade the 3 December rows.
+6. Ledger decision (2026-12-05): the installation owner adopted **ledger A** —
+   console witness rechecks at `30`, per-camera cap raised from `7` to **`8`**,
+   balanced witness assignment, no retry headroom. The checker enforces `8` by
+   default; a run that cannot be balanced is recorded inconclusive rather than
+   over-cap. Ledger B remains a documented fallback with a reduced claim and is
+   not authorized for this run.
