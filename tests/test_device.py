@@ -521,6 +521,34 @@ async def test_replaced_pending_token_cannot_be_consumed_by_old_connection(confi
         assert json.loads(device.state_path.read_text())["management"]["token"] == replacement
 
 
+@pytest.mark.parametrize(("verify_message", "label"), [
+    ("invalid CA certificate", "ControllerTLSInvalidCA"),
+    ("certificate has expired", "ClientConnectorCertificateError"),
+    ("invalid CA certificate: secret-fixture", "ClientConnectorCertificateError"),
+])
+async def test_control_certificate_failure_is_redacted(config, tmp_path, monkeypatch, caplog,
+                                                       verify_message, label):
+    device = service(config, tmp_path)
+    cause = ssl.SSLCertVerificationError(1, "secret-fixture")
+    cause.verify_message = verify_message
+
+    async def rejected():
+        # An aiohttp connection key can also contain identifying information.
+        raise aiohttp.ClientConnectorCertificateError("secret-fixture-host", cause)
+
+    async def stop_after_attempt(waiter, *, timeout):
+        waiter.close()
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(device, "_connect_once", rejected)
+    monkeypatch.setattr("aikey.device.asyncio.wait_for", stop_after_attempt)
+    with pytest.raises(asyncio.CancelledError):
+        await device._run()
+    assert device.status["last_error"] == label
+    assert f"Control connection failed ({label})" in caplog.text
+    assert "secret-fixture" not in caplog.text
+
+
 async def test_control_reset_uses_exponential_backoff(config, tmp_path, monkeypatch):
     device = service(config, tmp_path)
     waits = []
