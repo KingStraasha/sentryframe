@@ -8,7 +8,15 @@ test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.ima
 export PORT_IMAGE="$(docker image inspect -f '{{.Id}}' "$image")"
 [[ "$PORT_IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]
 PORT_ROOT=$(mktemp -d "${RUNNER_TEMP:?}/port-prep.XXXXXXXX"); export PORT_ROOT
-trap 'rm -rf -- "$PORT_ROOT"' EXIT
+cleanup() {
+  local rc=$?
+  if [[ -s "$PORT_ROOT/service.cid" ]]; then
+    docker rm -f "$(cat "$PORT_ROOT/service.cid")" >/dev/null || exit 1
+  fi
+  rm -rf -- "$PORT_ROOT" || exit 1
+  exit "$rc"
+}
+trap cleanup EXIT
 cd "$PORT_ROOT"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture-only \
   -keyout dummy.key -out fixture.pem 2>/dev/null
@@ -38,3 +46,43 @@ jq -e --arg path "$PORT_ROOT/slot-1" 'any(.services.aiport_slot_1.volumes[]; .ty
 jq -e --arg path "$PORT_ROOT/slot-1" --arg image "$ref" \
   '(.services|length)==1 and (.services.aiport_slot_1 | .image==$image and (has("build")|not) and any(.volumes[]; .type=="bind" and .source==$path and .target=="/state"))' resolved.json >/dev/null
 echo 'PASS: offline preparation, unchanged identity and host bind in resolved Compose'
+# Anchor TLS to the identity saved before first start, not a certificate
+# obtained from the listener. Exercise the image's real default entrypoint.
+device_pin=$(openssl x509 -in slot-1/device.crt -outform DER | sha256sum | cut -d' ' -f1)
+docker run --detach --cidfile "$PORT_ROOT/service.cid" --pull=never --network none \
+  --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
+  --mount "type=bind,src=$PORT_ROOT/slot-1,dst=/state" "$PORT_IMAGE" \
+  --config /state/config.json --bind 127.0.0.1 --port 8443 >/dev/null
+docker exec -i "$(cat service.cid)" python - "$device_pin" <<'PY'
+import asyncio
+import socket
+import sys
+
+import aiohttp
+
+
+async def probe():
+    assert {name for _, name in socket.if_nameindex()} == {"lo"}
+    pin = aiohttp.Fingerprint(bytes.fromhex(sys.argv[1]))
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as client:
+        for attempt in range(20):
+            try:
+                async with client.get("https://127.0.0.1:8443/healthz", ssl=pin,
+                                      allow_redirects=False) as response:
+                    assert response.status == 200
+                    result = await response.json()
+                break
+            except aiohttp.ClientConnectorError:
+                if attempt == 19:
+                    raise
+                await asyncio.sleep(0.5)
+    assert result["service"] == "aiport-candidate"
+    assert all(result[k] is False for k in ("adopted", "adoption_pending", "control_connected"))
+    assert all(type(result[k]) is int and result[k] == 0
+               for k in ("active_streams", "streams_with_decoded_frames"))
+
+
+asyncio.run(probe())
+PY
+echo 'PASS: isolated first start, pinned HTTPS 200, unadopted, disconnected, zero streams'
