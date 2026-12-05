@@ -21,8 +21,8 @@ def settings(*, enable=True, zones=None, start=1000, stop=2000):
                 "1": {"coord": LEFT_HALF, "level": 50, "triggerLight": True}}}
 
 
-def frame(box=None, *, brightness=230):
-    image = Image.new("RGB", (320, 180), (40, 40, 40))
+def frame(box=None, *, brightness=230, background=40):
+    image = Image.new("RGB", (320, 180), (background,) * 3)
     if box is not None:
         ImageDraw.Draw(image).rectangle(box, fill=(brightness,) * 3)
     data = BytesIO()
@@ -89,6 +89,20 @@ def test_whole_frame_change_and_disabled_policy_do_not_start_motion():
         settings(enable=False, start=0), camera_mac=CAMERA))
     for index, image in enumerate((STILL, IN_ZONE, STILL, IN_ZONE)):
         assert disabled.observe(image, now=index) == ()
+
+
+def test_low_light_flicker_is_quiet_but_local_motion_still_starts():
+    detector = MotionDetector(parse_motion_settings(settings(), camera_mac=CAMERA))
+    # Dim grayscale scene with sustained small exposure fluctuations.
+    for index, value in enumerate((5, 9, 4, 8, 5, 9)):
+        assert detector.observe(frame(background=value), now=index * 0.5) == ()
+    # A local change remains detectable without brightening the whole scene.
+    target = frame((40, 40, 110, 160), background=6, brightness=38)
+    assert detector.observe(target, now=3.0) == ()
+    assert detector.observe(target, now=3.5) == ()
+    start, = detector.observe(target, now=4.0)
+    assert start.edge == "start" and set(start.levels) == {"1"}
+    assert detector.snapshot()["scene_changes"] == 0
 
 
 def test_motion_payload_matches_protects_required_fields():
