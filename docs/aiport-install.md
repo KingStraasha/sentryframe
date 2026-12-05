@@ -124,7 +124,11 @@ a dedicated directory owned by your non-root account (mode 0700, not your
 home). Create the private parent and place the reviewed plan and verified
 public control certificate there. **Leave `slot-1` absent for a new identity.**
 Never delete an existing identity to retry. Use native Linux Docker with
-ordinary UID mapping. No checkout or host Python is needed for these steps.
+ordinary UID mapping at `/var/run/docker.sock`. Load the verified image into
+that daemon: the helper does not use the selected Docker context or
+`DOCKER_HOST`. Keep both `plan.json` and `control-leaf.pem` owned by the
+invoking account with mode 0600; mode 0700 on the directory alone is not
+sufficient. No checkout or host Python is needed for these steps.
 
 Set `PORT_TOOL` to the absolute path of your saved helper, `PORT_IMAGE` to
 the independently verified, already-local Port registry digest, and the
