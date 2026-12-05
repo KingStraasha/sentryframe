@@ -67,6 +67,51 @@ A row whose witness is missing or no longer indexed at submission time is
 recorded as **inconclusive**, never as passed. Each row records its witness set
 in the private worksheet.
 
+## Retrieval and filter separation (2026-12-05)
+
+Retrieval quality and filter correctness are recorded as different questions, one
+change at a time, on one known indexed event with the frozen query, profile and
+threshold:
+
+1. **R0 — positive baseline.** Correct camera and declared window at `30`. The
+   event must be returned, must appear among the returned detections, and
+   selecting the result must play the recorded passage. Navigation is a required
+   observation here, not something inferred from a hit.
+2. **F1 — camera filter only.** The identical query, window and threshold with
+   only the searched camera replaced by the predeclared control camera.
+3. **F2 — time filter only.** The identical query, camera and threshold with only
+   the window replaced by the predeclared disjoint half-open range.
+
+`F1` is the wrong-camera row and `F2` the disjoint-date row; they are submitted
+once and are not rescored as separate rows. Each row is recorded independently: an
+`R0` pass does not make `F1` or `F2` pass, and an `F1`/`F2` pass evidences filters,
+not retrieval quality.
+
+`top five` is defined against the measured ordering. `order_idx` is time-ordered,
+not similarity-ordered, and a window typically returns one to seven detections, so
+each row records the returned count, the target's returned position and its
+`vectorSimilarity`; the target is within the top five when it appears among the at
+most five returned detections.
+
+Text and image evidence are not interchangeable. A text pass does not satisfy the
+image clause, and console-originated by-image rows do not evidence the Key's
+`IMAGE_SEARCH` socket path.
+
+### Submission ledger
+
+Per camera the planned spend is `R0`, `T2`, `T3`, `T4` (4 submissions) plus one
+console witness recheck per absence row (3) = **7**, which is the cap, leaving no
+retry budget. A witness recheck is a `detection-nls` GET with the same query and
+`minSimilarity=30` scoped to the witness camera and window, and it is charged to
+the camera it targets — a `T2`/`T3` witness on another enrolled camera is charged
+there, not to the target camera. Predeclaration may additionally use the local
+index (Key `ramDetections` plus the pinned local CLIP text encoder) as a
+**diagnostic** check with its cosine and the displayed-threshold equivalent
+(`similarity ≈ 302.7 × cosine − 23.1` on this build, residuals ≤ 0.21); that
+reading never replaces the console recheck and is never acceptance evidence. A
+row that would need a second attempt to be interpretable is recorded as observed,
+not repeated.
+
 ## Control-design rule
 
 At `minSimilarity=30`, a class-level text query matches any crop of that class
@@ -162,13 +207,13 @@ contract:
 
 | Control | Scope | Required result |
 | --- | --- | --- |
-| Positive text | Correct camera and date | Predeclared object is in the top five at `30` |
+| Positive text | Correct camera and date | Predeclared object appears among the at most five returned detections at `30`, and selecting it plays the recorded passage |
 | Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
 | Wrong camera | Positive text against a concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **holding a threshold-meeting witness, re-verified at submission** (scope-isolation; claim limited to witnessed boundaries; the target holds no crop scoring at or above `30` for the query) | Zero results at `30` |
 | Disjoint date | Positive text, non-overlapping half-open range on the target camera, predeclared after verifying the range holds no eligible matches, with a threshold-meeting witness outside the range still indexed at submission | Zero results at `30` |
 | Positive image | Correct camera/date, UI `IMAGE_SEARCH` from the event thumbnail as the build exposes it — uncropped where no crop control exists, cropped where one does | Same object is rank one at `70` and navigates to the original event |
 | Synthetic image negative | Correct camera/date, UI `IMAGE_SEARCH` | Zero results at `70`, no encoding failure |
-| Reload/restart | Repeat the positive text readback after an approved normal reload/restart | Same locked profile identity and top-five result |
+| Reload/restart | Repeat the positive text readback after an approved normal reload/restart | Same locked profile identity, top-five result and navigation behaviour |
 
 Every absence-based row is verified at predeclaration **and** again at
 submission, and is never inferred from a zero result: the control window is
@@ -192,6 +237,12 @@ which are still recorded.
   private worksheet. Counters alone are not acceptance evidence.
 - `searchMode` values are recorded as observed. A change of mode between a hit
   row and a zero-result row is not by itself an automatic broadening.
+- Threshold broadening and every other automatic scope change are recorded as
+  **`inconclusive`** on an absence row: the submitted threshold did not decide the
+  row, so it is neither a filter pass nor a filter failure. On a positive row a
+  broadening invalidates the row and the camera stops; it is never restated as a
+  pass. In both cases the browser-initiated requests are counted and kept
+  separate from the direct submissions.
 - Do not change the profile, encoder revision, preprocessing or tokenizer to
   make a row pass; that invalidates the fingerprint and the index generation.
 - Do not post-filter results, add query-specific rules, or remove a
@@ -212,3 +263,10 @@ which are still recorded.
    witness that is still indexed when the row is submitted. They correct the
    contract's description; they change no observed result and no recorded
    outcome.
+5. Post-run corrections (2026-12-05) add the retrieval/filter separation
+   (`R0` baseline with a required navigation observation, then camera-only `F1`,
+   then time-only `F2`), define `top five` against the measured time-ordered
+   `order_idx`, record an absence-row threshold broadening as `inconclusive`
+   rather than a pass or a failure, and state the submission ledger that spends
+   the seven-submission cap exactly. They add requirements for the next run; they
+   do not regrade the 3 December rows.

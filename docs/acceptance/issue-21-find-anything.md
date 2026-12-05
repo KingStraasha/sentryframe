@@ -35,7 +35,8 @@ Same counters and worker start; event ID, job state, received vs selected IDs by
 | duplicate | Original job reused; not another queue insertion. |
 | queued then failed | Worker-stage failure. |
 | Indexed but missing | Compare selected crop ID with native thumbnails. |
-| Per-camera search | Pass only if object event top five, negative zero results, same event first in image search. |
+| Per-camera search | Pass only if object event top five, negative zero results, same event first in image search, and the returned text result plays the recorded passage. |
+| Threshold broadened by the UI on an absence row | Inconclusive — the submitted threshold did not decide the row. Not a filter pass and not a filter failure; do not resubmit. |
 
 ## What this does not prove
 Worker-wide counters cannot identify a camera. Records are last observations per key. This excludes indexKeyFrames and does not establish general quality.

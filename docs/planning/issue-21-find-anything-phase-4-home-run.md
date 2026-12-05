@@ -51,8 +51,23 @@ reload, or restart.
 ### Witness worksheet for the nine absence rows (7.4.114)
 
 Copy the [blank CSV](issue-21-private-witness-worksheet.csv) **outside the
-checkout** before the run. Never commit the completed copy. The first alias
-is the matrix camera; the target is the camera actually searched. Bind each row
+checkout** before the run. Never commit the completed copy. The positive
+baseline (`R0`) uses its own [blank baseline CSV](issue-21-private-baseline-worksheet.csv),
+copied outside the checkout in the same way; it records the returned count, the
+target's returned position, its similarity and whether the result plays the
+recorded passage. Validate either filled copy without moving it into the tree:
+
+```sh
+python tools/issue21_witness_check.py /path/outside/checkout/absence.csv --kind absence
+python tools/issue21_witness_check.py /path/outside/checkout/baseline.csv --kind baseline
+```
+
+The checker prints row slots and broken rules only — it never echoes witness
+references, ids, queries or timestamps, and it writes nothing. A clean run means
+the private record does not contradict this contract; it is not acceptance
+evidence by itself.
+
+The first alias is the matrix camera; the target is the camera actually searched. Bind each row
 to its submitted query and half-open window privately. Use that exact query,
 the locked profile and native threshold 30 for both checks; a class label or
 raw cosine alone is not a threshold observation.
@@ -79,6 +94,17 @@ Run the complete matrix once for `C1`, then independently for `C2` and `C3`.
 Do not retry a failed row with a different query, event, model, threshold, or
 scope. Record controller-initiated automatic requests separately.
 
+The rows are separated so retrieval and filtering are judged independently. For
+each camera the order is fixed: `R0` positive baseline (the target event is
+returned **and** selecting it plays the recorded passage), then `F1`/`T3` with
+only the camera changed, then `F2`/`T4` with only the window changed, then `T2`.
+`R0`, `F1` and `F2` use the same query, profile and threshold; nothing else
+changes between them. Each witness is rechecked with the same query at `30`
+immediately before its absence row is submitted. The planned ledger is four
+submissions plus three witness rechecks per camera, which consumes the
+seven-submission cap exactly — plan for no retries and record a row that would
+need one as observed instead.
+
 1. Create or identify the approved controlled event. Wait for its normal
    worker/intake path; do not fabricate a crop, callback, or index entry.
 2. Record the intake/worker result for that exact event. A refusal, queue
@@ -86,8 +112,10 @@ scope. Record controller-initiated automatic requests separately.
    expand the run.
 3. At the correct camera and date scope, submit the predeclared positive text
    query once at the frozen text threshold. Record the submitted scope and threshold,
-   returned-count bucket, positive-rank bucket, and whether each result remains
-   in scope.
+   returned-count bucket, positive-rank bucket, whether each result remains
+   in scope, and whether selecting the returned result plays the recorded
+   passage. A returned hit that does not open the expected event is a recorded
+   failure, not a partial pass.
 4. At that unchanged scope and threshold, submit the known-absent text query
    once. Record every request and any automatic broadening.
 5. At the frozen text threshold, submit the positive text query once with the
@@ -162,9 +190,13 @@ Treat any of the following as a recorded failure or inconclusive outcome, as
 specified by the contract:
 
 - the controlled event does not complete the normal path;
-- the positive text result is not top five at the frozen text threshold;
+- the positive text result is not top five at the frozen text threshold, or the
+  returned result does not play the recorded passage;
 - an absent-text, wrong-camera, or disjoint-date check has a result at the frozen text threshold;
-- Protect broadens threshold or scope, or a result escapes the declared scope;
+- Protect broadens the threshold on an absence row — that row is recorded
+  **inconclusive**, neither a pass nor a filter failure, and is not resubmitted;
+- a positive-row broadening, or a result escaping the declared scope, is a
+  failure — stop the camera;
 - the positive image is not rank one at the frozen image threshold or does not navigate to the
   original event;
 - the synthetic image negative has a result, is broadened, or cannot be
