@@ -673,3 +673,40 @@ async def test_onvif_control_reports_actual_decoder_lifecycle(tmp_path, pooled, 
         assert not ingress.list_streams()
     finally:
         await service.ingress.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_reset_keeps_only_unconfirmed_decoder_and_accepts_retry(tmp_path, monkeypatch):
+    from test_aiport_compatibility_fixtures import Sink
+
+    decoder, _ = fake_decoder(tmp_path)
+    other = "2A1122334466"
+    config = fixture_state(tmp_path)
+    config["paired_streams"] = [{"camera_mac": mac, "source_ip": SOURCE_IP,
+                                 "ffmpeg_path": decoder} for mac in (CAMERA_MAC, other)]
+    service = CandidateService(config, tmp_path)
+    pool = service.ingress
+    sink = Sink()
+    service._params_agreed = True
+
+    async def reset(n):
+        sink.messages.clear()
+        await service._handle_diagnostic_frame(sink, json.dumps({
+            "functionName": "ResetAIPortStreams", "messageId": n, "payload": {}}).encode())
+        return next(m for m in sink.messages if m.get("inResponseTo") == n)
+
+    async def fail():
+        raise IngressError("decoder_stop_timeout")
+
+    try:
+        for mac in (CAMERA_MAC, other):
+            await pool.control(start_payload(deviceID=mac))
+        with monkeypatch.context() as patch:
+            patch.setattr(pool._ingresses[CAMERA_MAC]._session, "close", fail)
+            assert (await reset(31))["statusCode"] != 0
+            assert pool._ingresses[other].reserved_points == 0
+            assert pool._ingresses[CAMERA_MAC].reserved_points == 2
+        assert (await reset(32))["statusCode"] == 0
+        assert pool.reserved_points == 0
+    finally:
+        await pool.close()

@@ -2830,7 +2830,10 @@ class CandidateService:
                             ws, streaming=True,
                             camera_mac=stream["deviceID"])
                 elif had_disconnect_grace:
-                    await self.ingress.close()
+                    try:
+                        await self.ingress.close()
+                    except IngressError:
+                        self.last_result = "decoder_stop_timeout"
             return
         if function == "ResetAIPortStreams":
             self.last_control_command = function
@@ -2848,10 +2851,16 @@ class CandidateService:
                 streams = self.ingress.list_streams()
                 if isinstance(self.ingress, AiPortIngress):
                     await self._revoke_single_policy(ws)
-                await self.ingress.close()
                 if isinstance(self.ingress, AiPortIngressPool):
                     for stream in streams:
                         await self._revoke_pool_policy(stream["deviceID"])
+                try:
+                    await self.ingress.close()
+                except IngressError:
+                    await self._reply_control(ws, function, request_id, 5,
+                                              {"description": "decoder_stop_timeout"})
+                    self.stream_resets_rejected += 1
+                    return
                 if self._stream_control_enabled():
                     for stream in streams:
                         await self._send_stream_status(
@@ -3321,22 +3330,26 @@ class CandidateService:
                       or "paired_streams" in self.config)
         delay = (self.disconnect_grace_seconds if persistent
                  else min(self.disconnect_grace_seconds, max(0, until - time.time())))
-        if delay <= 0 or not self.ingress.list_streams():
-            await self.ingress.close()
+        async def cleanup() -> bool:
+            try:
+                await self.ingress.close()
+            except IngressError:
+                self.last_result = "decoder_stop_timeout"
+                return False
             if time.time() >= until and "live_pool_detector" not in self.config:
                 self._detector = None
                 if self._inference is not None:
                     await self._inference.close()
+            return True
+
+        if delay <= 0 or not self.ingress.list_streams():
+            await cleanup()
             return
 
         async def close_after_grace() -> None:
             await asyncio.sleep(delay)
-            await self.ingress.close()
-            if time.time() >= until and "live_pool_detector" not in self.config:
-                self._detector = None
-                if self._inference is not None:
-                    await self._inference.close()
-            self.stream_grace_closures += 1
+            if await cleanup():
+                self.stream_grace_closures += 1
 
         self._ingress_close_task = asyncio.create_task(close_after_grace())
 

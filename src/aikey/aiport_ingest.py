@@ -999,5 +999,11 @@ class AiPortIngressPool:
 
     async def close(self) -> None:
         async with self._lock:
+            failure = None
             for ingress in self._ingresses.values():
-                await ingress.close()
+                try:
+                    await ingress.close()
+                except IngressError as exc:
+                    failure = exc
+            if failure is not None:
+                raise failure
