@@ -475,11 +475,12 @@ def readiness(config: dict) -> dict:
         "management_credential_file": Path(config["device"]["management_password_file"]).is_file(),
         "vision_model_configured": bool(config["inference"].get("model")),
     }
+    control_trust = None
     if any(config['controller'].get(field) for field in ('trust_ref','search_trust_ref')):
         from .controller_trust import selected
         try:
-            for channel in ('control','search'):
-                selected(config,kind='aikey',state_dir=state,channel=channel)
+            control_trust = selected(config, kind='aikey', state_dir=state)
+            selected(config, kind='aikey', state_dir=state, channel='search')
             if config['controller'].get('trust_ref'):
                 checks['controller_trust_file']=True
         except ValueError:
@@ -508,7 +509,13 @@ def readiness(config: dict) -> dict:
         errors["vision_configuration_valid"] = (
             "Vision configuration cannot be validated until required credentials are readable"
         )
-    return {"ready_for_device_start": all(checks.values()), "checks": checks, "errors": errors,
+    warnings = {}
+    if checks["controller_trust_file"]:
+        from .tls import pinned_v1_control_warning
+        warning = pinned_v1_control_warning(config["controller"], control_trust)
+        if warning:
+            warnings["controller_tls"] = warning
+    return {"warnings": warnings, "ready_for_device_start": all(checks.values()), "checks": checks, "errors": errors,
             "target": {"console": "UniFi Protect", "protect": config["controller"].get("protect_version"),
                        "deployment": config["runtime"].get("deployment", "unspecified")},
             "inspected_controller": "7.2.105", "native_compatibility": "needs_evidence",
