@@ -3,11 +3,11 @@
 ## Preconditions
 For each outside tester: isolated supported test system, recovery backup and test camera; no developer access. Do not post identifiers or media.
 
-## Tester wanted
+## For the next outside installation
 
-A second independent installation, by a different person, is outstanding for the community gate. The
+The gate still needs a second independent installation, by a different person. The
 [trial card](tester-trial-card.md) collects the four conditions that most often make a first clean-room
-attempt look like a failure: the Python 3.12 controller-TLS condition, the MP4-export default,
+attempt look like a failure: the tested controller runtime pairs, the `v0.1.0a1` MP4 export opt-in,
 pre-adoption control retries, and version-gated versus on-demand captions. Use one report per
 installation and keep retries on that report so distinct installations stay countable.
 
