@@ -149,6 +149,23 @@ bash "$PORT_TOOL" local-aiport-nas-compose --plan "$PORT_ROOT/plan.json" \
   --image "$PORT_IMAGE" --uid "$(id -u)" --gid "$(id -g)" --output "$PORT_ROOT/compose.json"
 ```
 
+If you already have a private preflight inventory instead of a plan, use
+the same helper to generate one before provisioning. Set the reserved addresses
+for your installation; this example is for one Port. Run in a subshell so an
+existing plan cannot be overwritten. Review the output before using it. If the
+command fails, do not use its partial output. This does not fetch live inventory.
+
+```bash
+(
+  set -euC
+  umask 077
+  export PORT_ROOT PORT_IMAGE
+  bash "${PORT_TOOL:?}" local-aiport-plan --inventory "${PORT_ROOT:?}/inventory.json" \
+    --camera-scope legacy-and-g3-g5 --ai-port-ip "${PORT_IP:?}" --ai-key-ip "${KEY_IP:?}" \
+    > "$PORT_ROOT/plan.json"
+)
+```
+
 The helper mounts the private parent at the identical absolute guest path.
 Neither network access nor a Docker socket is provided to the guest. The
 output is a manifest for review, not a deployment; live inventory and host
