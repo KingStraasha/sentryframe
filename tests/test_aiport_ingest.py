@@ -610,3 +610,66 @@ async def test_a_plate_camera_decodes_its_twin_at_native_width(tmp_path):
         assert "min(iw,3840)" in graph and "min(iw,1280)" in graph
     finally:
         await pool.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pooled", [False, True])
+async def test_onvif_control_reports_actual_decoder_lifecycle(tmp_path, pooled, monkeypatch):
+    from test_aiport_compatibility_fixtures import Sink
+
+    decoder, args = fake_decoder(tmp_path, emit_frame=False)
+    config = fixture_state(tmp_path)
+    policy = {"camera_mac": CAMERA_MAC, "source_ip": SOURCE_IP, "ffmpeg_path": decoder}
+    config.update({"paired_streams": [policy]} if pooled else {"paired_stream": policy})
+    service = CandidateService(config, tmp_path)
+    sink = Sink()
+    ingress = service.ingress._ingresses[CAMERA_MAC] if pooled else service.ingress
+    ingress.start_timeout = 0.4
+
+    async def command(n, payload):
+        sink.messages.clear()
+        await service._handle_diagnostic_frame(sink, json.dumps({
+            "functionName": "OnvifStreamControl", "messageId": n, "payload": payload}).encode())
+        assert "SyntheticAlias123" not in repr(sink.messages)
+        if sink.messages:
+            assert sink.messages[0]["functionName"] == "OnvifStreamControl"
+            assert sink.messages[0]["inResponseTo"] == n
+
+    async def refusal(n, payload, reason):
+        await command(n, payload)
+        assert len(sink.messages) == 1
+        assert sink.messages[0]["statusCode"] != 0
+        assert sink.messages[0]["payload"] == {"description": reason}
+
+    stop = {"streaming": False, "deviceID": CAMERA_MAC}
+    try:
+        await command(1, start_payload())
+        assert not sink.messages
+        service._params_agreed = True
+        await refusal(2, stop, "stream_not_running")
+        await refusal(3, start_payload(deviceID="2A1122334456"), "camera_not_authorized")
+        await refusal(4, start_payload(ip="192.168.10.99"), "stream_source_not_authorized")
+        assert not args.exists()
+        await refusal(5, start_payload(), "stream_start_timeout")
+        assert args.exists() and ingress._restart_task is None and not ingress.reserved_points
+        fake_decoder(tmp_path)
+        await command(6, start_payload())
+        assert sink.messages[0]["statusCode"] == 0
+        assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 2}
+        assert sink.messages[-1]["functionName"] == "EventAIPortStatus"
+        assert ingress.latest_frame() == FRAME
+        process = ingress._session.process
+        async def unconfirmed_stop():
+            raise IngressError("decoder_stop_timeout")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ingress._session, "close", unconfirmed_stop)
+            await refusal(7, stop, "decoder_stop_timeout")
+            assert process.returncode is None and ingress.reserved_points == 2
+        await command(8, stop)
+        assert sink.messages[0]["statusCode"] == 0
+        assert sink.messages[0]["payload"] == {"status": "stopped", "usedPoints": 0}
+        assert process.returncode is not None and ingress._restart_task is None
+        assert not ingress.list_streams()
+    finally:
+        await service.ingress.close()

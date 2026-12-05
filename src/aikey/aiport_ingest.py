@@ -180,6 +180,18 @@ def _stream_spec(payload: object, *, camera_mac: str, source_ip: str) -> StreamS
     return StreamSpec(device_id, source_ip, alias, width, height, float(fps), points)
 
 
+async def _cancel_readers(*tasks: asyncio.Task | None) -> None:
+    readers = {task for task in tasks if task is not None}
+    if not readers:
+        return
+    for task in readers:
+        task.cancel()
+    done, pending = await asyncio.wait(readers, timeout=2)
+    await asyncio.gather(*done, return_exceptions=True)
+    if pending:
+        raise IngressError("decoder_stop_timeout")
+
+
 class _Session:
     def __init__(self, spec: StreamSpec, ffmpeg_path: str,
                  frame_observer: Callable[[bytes], Awaitable[None]] | None = None,
@@ -413,19 +425,11 @@ class _Session:
                     process.kill()
                 except ProcessLookupError:
                     pass
-                await process.wait()
-        if self.reader is not None:
-            self.reader.cancel()
-            await asyncio.gather(self.reader, return_exceptions=True)
-        if self.stderr_reader is not None:
-            self.stderr_reader.cancel()
-            await asyncio.gather(self.stderr_reader, return_exceptions=True)
-        if self.observer_task is not None:
-            self.observer_task.cancel()
-            await asyncio.gather(self.observer_task, return_exceptions=True)
-        if self.full_reader is not None:
-            self.full_reader.cancel()
-            await asyncio.gather(self.full_reader, return_exceptions=True)
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=2)
+                except TimeoutError as exc:
+                    raise IngressError("decoder_stop_timeout") from exc
+        await _cancel_readers(self.reader, self.stderr_reader, self.observer_task, self.full_reader)
         if self._full_transport is not None:
             self._full_transport.close()
         self.reader = None
@@ -519,11 +523,11 @@ class _AudioSession:
             except TimeoutError:
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
-                await process.wait()
-        for task in (self.reader, self.stderr_reader):
-            if task is not None:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=2)
+                except TimeoutError as exc:
+                    raise IngressError("decoder_stop_timeout") from exc
+        await _cancel_readers(self.reader, self.stderr_reader)
         self.reader = self.stderr_reader = None
         self.process = None
 
@@ -575,7 +579,7 @@ class AiPortIngress:
         self.audio_starts = 0
         self.audio_failures = 0
 
-    async def control(self, payload: object) -> dict:
+    async def control(self, payload: object, *, require_ready: bool = False) -> dict:
         if not isinstance(payload, dict) or "streaming" not in payload:
             raise IngressError("invalid_stream_command")
         if payload["streaming"] is False:
@@ -587,6 +591,8 @@ class AiPortIngress:
             if restart_task is not None:
                 restart_task.cancel()
             async with self._lock:
+                if require_ready and self._session is None and self._desired_spec is None:
+                    raise IngressError("stream_not_running")
                 self._desired_spec = None
                 self._restart_task = None
                 await self._close_locked()
@@ -596,7 +602,7 @@ class AiPortIngress:
         spec = _stream_spec(payload, camera_mac=self.camera_mac, source_ip=self.source_ip)
         async with self._lock:
             if self._session is not None:
-                if self._session.spec == spec and self._session.healthy:
+                if self._desired_spec == spec and self._session.spec == spec and self._session.healthy:
                     return {"status": "started", "usedPoints": spec.points}
             if self._restart_task is not None:
                 self._restart_task.cancel()
@@ -608,13 +614,18 @@ class AiPortIngress:
                                self.full_max_width, timed_frame_observer=self.timed_frame_observer)
             try:
                 await session.start(self.start_timeout)
+            except asyncio.CancelledError:
+                self._session = session
+                await self._close_locked()
+                raise
             except (OSError, IngressError) as exc:
                 self.last_decoder_exit_code = session.exit_code
                 self.last_decoder_stderr_seen = session.stderr_seen
                 self.last_decoder_error_markers = session.error_markers
                 self.last_decoder_error_terms = session.error_terms
-                await session.close()
-                if isinstance(exc, IngressError) and _retryable_start(exc.code):
+                self._session = session
+                await self._close_locked()
+                if not require_ready and isinstance(exc, IngressError) and _retryable_start(exc.code):
                     # After a Protect restart its RTSP relay can refuse
                     # connections for a while, and Protect does not retry a
                     # failed UiStreamControl. Accept the stream and let the
@@ -635,6 +646,10 @@ class AiPortIngress:
             self._session = session
             self._desired_spec = spec
             await self._restart_audio_locked(spec)
+            if require_ready and not session.healthy:
+                self._desired_spec = None
+                await self._close_locked()
+                raise IngressError("stream_unavailable")
             self._restart_task = asyncio.create_task(self._watch_decoder())
             return {"status": "started", "usedPoints": spec.points}
 
@@ -670,7 +685,8 @@ class AiPortIngress:
                 try:
                     await session.start(self.start_timeout)
                 except asyncio.CancelledError:
-                    await session.close()
+                    self._session = session
+                    await self._close_locked()
                     raise
                 except (OSError, IngressError) as exc:
                     code = exc.code if isinstance(exc, IngressError) else "stream_decoder_unavailable"
@@ -687,7 +703,8 @@ class AiPortIngress:
                     self.last_decoder_stderr_seen = session.stderr_seen
                     self.last_decoder_error_markers = session.error_markers
                     self.last_decoder_error_terms = session.error_terms
-                    await session.close()
+                    self._session = session
+                    await self._close_locked()
                     delay = min(delay * 2, 30)
                     continue
                 self.last_decoder_exit_code = None
@@ -756,7 +773,8 @@ class AiPortIngress:
     @property
     def reserved_points(self) -> int:
         """Count a decoder against capacity even if its frames have stalled."""
-        return self._desired_spec.points if self._desired_spec is not None else 0
+        spec = self._desired_spec or (self._session.spec if self._session is not None else None)
+        return spec.points if spec is not None else 0
 
     @property
     def stream_geometry(self) -> dict[str, object] | None:
@@ -854,7 +872,7 @@ class AiPortIngressPool:
                 **({"audio_observer": audio} if audio is not None else {}))
         self._lock = asyncio.Lock()
 
-    async def control(self, payload: object) -> dict:
+    async def control(self, payload: object, *, require_ready: bool = False) -> dict:
         if not isinstance(payload, dict):
             raise IngressError("invalid_stream_command")
         camera_mac = normalize_mac(payload.get("deviceID"))
@@ -868,7 +886,7 @@ class AiPortIngressPool:
                 used = sum(item.reserved_points for item in self._ingresses.values())
                 if used - ingress.reserved_points + spec.points > 10:
                     raise IngressError("stream_capacity_exceeded")
-            return await ingress.control(payload)
+            return await ingress.control(payload, require_ready=require_ready)
 
     def list_streams(self) -> list[dict]:
         return [stream for _, ingress in sorted(self._ingresses.items())

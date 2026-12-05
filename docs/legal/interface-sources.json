@@ -40,9 +40,9 @@
         "src/aikey/aiport_candidate.py:3006",
         "src/aikey/aiport_candidate.py:3047",
         "src/aikey/aiport_candidate.py:3068",
-        "src/aikey/aiport_candidate.py:3098",
-        "src/aikey/aiport_candidate.py:3227",
-        "src/aikey/aiport_candidate.py:3287"
+        "src/aikey/aiport_candidate.py:3102",
+        "src/aikey/aiport_candidate.py:3231",
+        "src/aikey/aiport_candidate.py:3291"
       ],
       "source_class": "protect_own_installation",
       "reference": "docs/evidence/interface-installed-backend-20261112.md#findings",
@@ -69,12 +69,12 @@
         "src/aikey/aiport_candidate.py:2947",
         "src/aikey/aiport_candidate.py:2954",
         "src/aikey/aiport_candidate.py:3001",
-        "src/aikey/aiport_candidate.py:3080",
-        "src/aikey/aiport_candidate.py:3136",
-        "src/aikey/aiport_candidate.py:3158",
-        "src/aikey/aiport_candidate.py:3186",
-        "src/aikey/aiport_candidate.py:3221",
-        "src/aikey/aiport_candidate.py:3241"
+        "src/aikey/aiport_candidate.py:3084",
+        "src/aikey/aiport_candidate.py:3140",
+        "src/aikey/aiport_candidate.py:3162",
+        "src/aikey/aiport_candidate.py:3190",
+        "src/aikey/aiport_candidate.py:3225",
+        "src/aikey/aiport_candidate.py:3245"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-project-decisions.md#decisions",
@@ -100,8 +100,8 @@
         "src/aikey/aiport_candidate.py:2975",
         "src/aikey/aiport_candidate.py:2994",
         "src/aikey/aiport_candidate.py:3058",
-        "src/aikey/aiport_candidate.py:3116",
-        "src/aikey/aiport_candidate.py:3126"
+        "src/aikey/aiport_candidate.py:3120",
+        "src/aikey/aiport_candidate.py:3130"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-project-decisions.md#decisions",
@@ -343,7 +343,7 @@
       "inventory_key": "inventory:/camera/1.0/ws",
       "fact": "inventory: /camera/1.0/ws",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3457"
+        "src/aikey/aiport_candidate.py:3461"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-public-protocols-20261111.md#attributed-facts",
@@ -418,7 +418,7 @@
       "inventory_key": "inventory:0xa5f1",
       "fact": "inventory: 0xa5f1",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3455"
+        "src/aikey/aiport_candidate.py:3459"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",
@@ -595,9 +595,8 @@
       "fact": "inventory: UiStreamControl",
       "code_locations": [
         "src/aikey/aiport_candidate.py:3062",
-        "src/aikey/aiport_candidate.py:3071",
         "src/aikey/aiport_candidate.py:99",
-        "src/aikey/aiport_ingest.py:620"
+        "src/aikey/aiport_ingest.py:631"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/ai-port-controller-contract.md#L34",
@@ -643,8 +642,8 @@
       "inventory_key": "inventory:secure_transfer",
       "fact": "inventory: secure_transfer",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3463",
-        "src/aikey/aiport_candidate.py:3466"
+        "src/aikey/aiport_candidate.py:3467",
+        "src/aikey/aiport_candidate.py:3470"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-public-protocols-20261111.md#attributed-facts",
@@ -801,7 +800,7 @@
       "inventory_key": "wire_atom:/camera/1.0/ws",
       "fact": "wire_atom: /camera/1.0/ws",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3457"
+        "src/aikey/aiport_candidate.py:3461"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-public-protocols-20261111.md#attributed-facts",
@@ -1043,7 +1042,7 @@
       "inventory_key": "wire_atom:Adopted",
       "fact": "wire_atom: Adopted",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3456",
+        "src/aikey/aiport_candidate.py:3460",
         "src/aikey/processing_status.py:226",
         "src/aikey/processing_status.py:323"
       ],
@@ -1059,7 +1058,7 @@
       "inventory_key": "wire_atom:Camera-Firmware",
       "fact": "wire_atom: Camera-Firmware",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3455"
+        "src/aikey/aiport_candidate.py:3459"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",
@@ -1073,7 +1072,7 @@
       "inventory_key": "wire_atom:Camera-IP",
       "fact": "wire_atom: Camera-IP",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3454"
+        "src/aikey/aiport_candidate.py:3458"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",
@@ -1087,7 +1086,7 @@
       "inventory_key": "wire_atom:Camera-MAC",
       "fact": "wire_atom: Camera-MAC",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3454"
+        "src/aikey/aiport_candidate.py:3458"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-public-protocols-20261111.md#attributed-facts",
@@ -1099,7 +1098,7 @@
       "inventory_key": "wire_atom:Camera-Model",
       "fact": "wire_atom: Camera-Model",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3455"
+        "src/aikey/aiport_candidate.py:3459"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-existing-channels-20261111.md#attributed-facts",
@@ -1323,7 +1322,7 @@
         "src/aikey/aiport_candidate.py:2304",
         "src/aikey/aiport_candidate.py:2710",
         "src/aikey/aiport_candidate.py:2717",
-        "src/aikey/aiport_candidate.py:3396",
+        "src/aikey/aiport_candidate.py:3400",
         "src/aikey/aiport_candidate.py:95"
       ],
       "source_class": "public_documentation",
@@ -1353,9 +1352,9 @@
       "inventory_key": "wire_atom:GetRequest",
       "fact": "wire_atom: GetRequest",
       "code_locations": [
-        "src/aikey/aiport_candidate.py:3130",
-        "src/aikey/aiport_candidate.py:3241",
-        "src/aikey/aiport_candidate.py:3287",
+        "src/aikey/aiport_candidate.py:3134",
+        "src/aikey/aiport_candidate.py:3245",
+        "src/aikey/aiport_candidate.py:3291",
         "src/aikey/aiport_candidate.py:99"
       ],
       "source_class": "live_trial",
@@ -1456,6 +1455,7 @@
       "fact": "wire_atom: OnvifStreamControl",
       "code_locations": [
         "src/aikey/aiport_candidate.py:3062",
+        "src/aikey/aiport_candidate.py:3075",
         "src/aikey/aiport_candidate.py:99"
       ],
       "source_class": "protect_own_installation",
@@ -1577,7 +1577,7 @@
       "fact": "wire_atom: UpdateFirmwareRequest",
       "code_locations": [
         "src/aikey/aiport_candidate.py:103",
-        "src/aikey/aiport_candidate.py:3120"
+        "src/aikey/aiport_candidate.py:3124"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-observations-20261111.md#new-scoped-evidence",
@@ -2909,8 +2909,8 @@
         "src/aikey/aiport_candidate.py:2981",
         "src/aikey/aiport_candidate.py:3012",
         "src/aikey/aiport_candidate.py:3064",
-        "src/aikey/aiport_candidate.py:3124",
-        "src/aikey/aiport_candidate.py:3132"
+        "src/aikey/aiport_candidate.py:3128",
+        "src/aikey/aiport_candidate.py:3136"
       ],
       "source_class": "public_documentation",
       "reference": "docs/evidence/interface-public-protocols-20261111.md#attributed-facts",
@@ -3079,11 +3079,12 @@
         "src/aikey/aiport_candidate.py:3017",
         "src/aikey/aiport_candidate.py:3029",
         "src/aikey/aiport_candidate.py:3033",
-        "src/aikey/aiport_candidate.py:3075",
-        "src/aikey/aiport_candidate.py:3089",
-        "src/aikey/aiport_candidate.py:3105",
-        "src/aikey/aiport_candidate.py:3142",
-        "src/aikey/aiport_candidate.py:3183",
+        "src/aikey/aiport_candidate.py:3077",
+        "src/aikey/aiport_candidate.py:3079",
+        "src/aikey/aiport_candidate.py:3093",
+        "src/aikey/aiport_candidate.py:3109",
+        "src/aikey/aiport_candidate.py:3146",
+        "src/aikey/aiport_candidate.py:3187",
         "src/aikey/device.py:1386"
       ],
       "source_class": "public_documentation",

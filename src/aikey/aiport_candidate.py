@@ -3068,11 +3068,15 @@ class CandidateService:
                 await self._reply_control(ws, function, request_id, 0,
                                           {"list": self.ingress.list_streams() if self.ingress else []})
                 self.stream_lists_answered += 1
-            elif function == "UiStreamControl" and self.ingress is not None:
+            elif self.ingress is not None:
                 try:
                     if not self._stream_control_enabled():
                         raise IngressError("diagnostic_expired")
-                    result = await self.ingress.control(message.get("payload"))
+                    if function == "OnvifStreamControl":
+                        # Never report a deferred reconnect as a synchronous ONVIF start.
+                        result = await self.ingress.control(message.get("payload"), require_ready=True)
+                    else:
+                        result = await self.ingress.control(message.get("payload"))
                     if not self._stream_control_enabled():
                         await self.ingress.close()
                         raise IngressError("diagnostic_expired")
