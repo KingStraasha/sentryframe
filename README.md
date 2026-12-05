@@ -68,6 +68,14 @@ administrator check the chain and issuer CA constraints. If the endpoint
 certificate changes, verify the new fingerprint independently before updating
 trust. Do not clear strict verification or substitute a pin for chain validation.
 
+**Before adoption:** In the [7.4.114 trial](https://github.com/Olli0103/unifi-protect-local-ai/issues/398),
+the new Key repeatedly logged `Control connection failed (ContractError)` before
+adoption. The operator adopted it through the normal Protect interface and then
+confirmed both `adopted: true` and `connected: true`. The message alone does
+not establish that adoption failed or succeeded. If it persists after adoption,
+or the diagnostic names a certificate error, investigate the control connection
+rather than treating it as a normal startup retry.
+
 The service can receive camera media and send it to the configured provider.
 Use a local model server if you want to keep inference within your network;
 verify that it does not forward requests elsewhere. Hosted services may charge
