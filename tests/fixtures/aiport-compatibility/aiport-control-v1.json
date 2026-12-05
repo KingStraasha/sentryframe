@@ -1,6 +1,6 @@
 {
  "schema": "aiport-compatibility-fixture/1",
- "manifest": "ai-port/2026-12-01.1",
+ "manifest": "ai-port/2026-12-05.1",
  "provenance": {
   "kind": "synthetic",
   "captured_from_device": false,

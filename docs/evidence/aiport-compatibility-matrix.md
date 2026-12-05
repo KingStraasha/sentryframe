@@ -1,8 +1,8 @@
 # AI Port compatibility matrix
 
-<!-- Generated from aiport-compatibility-manifest.json (ai-port/2026-12-01.1). Run `python tests/test_aiport_compatibility_manifest.py --write`; do not edit by hand. -->
+<!-- Generated from aiport-compatibility-manifest.json (ai-port/2026-12-05.1). Run `python tests/test_aiport_compatibility_manifest.py --write`; do not edit by hand. -->
 
-Manifest `ai-port/2026-12-01.1` for the `ai-port` profile, based on commit `68b0e30`. AI Port profile only; identity and state are separate from the AI Key manifest. Statuses describe this repository's behavior, not vendor parity. See issues #6 and #28.
+Manifest `ai-port/2026-12-05.1` for the `ai-port` profile, based on commit `68b0e30`. AI Port profile only; identity and state are separate from the AI Key manifest. Statuses describe this repository's behavior, not vendor parity. See issues #6 and #28.
 
 - `native-verified`: Observed on a live Protect controller; see the per-version live results. Applies only to those versions and conditions.
 - `fixture-tested`: Implemented and covered by synthetic tests; native behavior is not individually verified.
@@ -23,7 +23,7 @@ Live columns show each live trial separately. `indirect` means the behavior was 
 | `control.hello_param_agreement`: ubnt_avclient_hello and parameter agreement over the pinned secure_transfer WebSocket | native-verified | native-verified | native-verified | — | Protect 7.2.105 | default |
 | `control.get_stream_list`: GetStreamList answered from the ingress stream list (empty when passive) | native-verified | native-verified | — | — | Protect 7.2.105 | default |
 | `control.ui_stream_control`: UiStreamControl start/stop for Protect-adopted camera pairing with controller-source RTSP | native-verified | native-verified | — | — | Protect 7.2.105 | explicit_opt_in |
-| `control.onvif_stream_control`: OnvifStreamControl for ONVIF camera streams | unsupported | — | — | — | Protect 7.2.105 | default |
+| `control.onvif_stream_control`: OnvifStreamControl for ONVIF camera streams | needs_evidence | — | — | — | Protect 7.2.105 | explicit_opt_in |
 | `control.reset_aiport_streams`: ResetAIPortStreams closes the decoder and replies with status 0 | fixture-tested | indirect | — | — | Protect 7.2.105 | explicit_opt_in |
 | `control.provisioning_settings`: Minimal provisioning replies: ChangeVideoSettings, ChangeIspSettings, StopService ssh, sound/LED and timezone settings | native-verified | native-verified | — | — | Protect 7.2.105 | explicit_opt_in |
 | `control.update_username_password`: UpdateUsernamePassword persists a private SHA-512 crypt hash before the reply | native-verified | native-verified | native-verified | indirect | Protect 7.2.105 | default |
@@ -54,10 +54,9 @@ Live columns show each live trial separately. `indirect` means the behavior was 
 - `control.ui_stream_control`: Pairing on Protect versions other than 7.3.60
 - `control.ui_stream_control`: Durable multi-camera streaming and all-camera pairing
 - `control.ui_stream_control`: ONVIF cameras, whose control command may differ
-- `control.onvif_stream_control`: Payload field names and semantics
-- `control.onvif_stream_control`: Whether Protect sends it instead of UiStreamControl for ONVIF cameras
-- `control.onvif_stream_control`: Which side supplies the stream and on which port
-- `control.onvif_stream_control`: Credential handling for the ONVIF camera
+- `control.onvif_stream_control` (needs_evidence): Native request field shape and relay source
+- `control.onvif_stream_control` (needs_evidence): Controller acceptance of the synchronous response
+- `control.onvif_stream_control` (needs_evidence): Persistent ONVIF association after inventory refresh
 - `control.reset_aiport_streams`: Whether Protect processed the reply
 - `control.reset_aiport_streams`: Why no new UiStreamControl followed the reset
 - `control.provisioning_settings`: One unclassified control request remained after the settings sequence
@@ -88,12 +87,11 @@ Live columns show each live trial separately. `indirect` means the behavior was 
 ## Refused or unsupported behavior
 
 - `adoption.management_login`: The experimental login routes were retired and return 404; Protect 7.4.96 enrollment used manage, not login.
-- `control.onvif_stream_control`: Refused with 501 stream_ingest_unavailable; the payload is never echoed or retained.
 - `control.update_face_db_request`: Refused with 501 face_database_unavailable; the URI is never fetched or echoed.
 - `control.update_firmware_request`: Refused with 501 firmware_update_unsupported; the download link is never fetched or echoed.
-- `onvif.ingest`: The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable.
-- `onvif.ptz`: The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable.
-- `onvif.edge_recording`: The admin status reports ingest, ptz and recording as not_implemented, and OnvifStreamControl is refused with 501 stream_ingest_unavailable.
+- `onvif.ingest`: The metadata catalog does not implement direct ingest, PTZ or recording; a bounded relay control reply does not establish these features.
+- `onvif.ptz`: The metadata catalog does not implement direct ingest, PTZ or recording; a bounded relay control reply does not establish these features.
+- `onvif.edge_recording`: The metadata catalog does not implement direct ingest, PTZ or recording; a bounded relay control reply does not establish these features.
 
 ## Contradictions and stale records
 
