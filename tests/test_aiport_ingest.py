@@ -710,3 +710,38 @@ async def test_partial_reset_keeps_only_unconfirmed_decoder_and_accepts_retry(tm
         assert pool.reserved_points == 0
     finally:
         await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_undecodable_added_camera_preserves_existing_decoder(tmp_path):
+    """Shared Mac/NAS ingest boundary; neither fixture contacts a camera."""
+    healthy_dir = tmp_path / "healthy"
+    candidate_dir = tmp_path / "candidate"
+    healthy_dir.mkdir()
+    candidate_dir.mkdir()
+    healthy, _ = fake_decoder(healthy_dir)
+    candidate, attempted = fake_decoder(candidate_dir, emit_frame=False,
+                                        stderr_text="Could not find codec parameters")
+    candidate_mac = "2A1122334466"
+    pool = AiPortIngressPool([
+        {"camera_mac": CAMERA_MAC, "source_ip": SOURCE_IP, "ffmpeg_path": healthy},
+        {"camera_mac": candidate_mac, "source_ip": SOURCE_IP, "ffmpeg_path": candidate},
+    ])
+    try:
+        await pool.control(start_payload(), require_ready=True)
+        session = pool._ingresses[CAMERA_MAC]._session
+        assert session is not None and session.healthy
+        process = session.process
+        assert process is not None and process.returncode is None
+
+        with pytest.raises(IngressError, match="stream_ended"):
+            await pool.control(start_payload(deviceID=candidate_mac), require_ready=True)
+
+        assert attempted.is_file()
+        assert "codec_parameters_missing" in pool._ingresses[candidate_mac].last_decoder_error_markers
+        assert pool._ingresses[CAMERA_MAC]._session is session
+        assert session.process is process and process.returncode is None and session.healthy
+        assert pool.list_streams() == [{"deviceID": CAMERA_MAC, "points": 2}]
+        assert pool.reserved_points == 2
+    finally:
+        await pool.close()
