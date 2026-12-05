@@ -29,8 +29,12 @@ adopted identity at the same time.
 
 - A trusted host and private network reachable by the Protect console. Do not
   expose management, discovery, search or the control site to the public internet.
-- Python 3.12+ and a virtual environment for host tools. Install a compatible
-  FFmpeg executable separately if processing MP4 exports or camera streams.
+- Python 3.12 or newer and a virtual environment for host tools. Before
+  adoption, verify the control TLS handshake on the exact interpreter and
+  OpenSSL build; a 3.13/OpenSSL 3.5 runtime may reject a controller's X.509 v1
+  trust anchor even when the pin matches. See the
+  [controller TLS compatibility note](../README.md#install-and-deploy).
+- A compatible FFmpeg executable if processing MP4 exports or camera streams.
 - Private persistent storage owned by the service account. Device keys,
   credentials, controller trust and job journals are not disposable cache.
 - The exact controller address, Protect version, independently checked SHA-256
@@ -125,6 +129,21 @@ it does not prove model availability or native compatibility. Search has a
 separate trust channel and database/model setup. Leave it disabled initially
 unless you have completed [database preparation](database-contract.md) before
 adoption's credential rotation.
+
+### Control TLS runtime pair
+
+A trust import proves the fingerprint, not that the runtime accepts the
+controller's certificate as an anchor. In the 7.4.114 field comparison, CPython
+3.12.16 / OpenSSL 3.0.22 completed the control handshake, while CPython 3.13.5 /
+OpenSSL 3.5.6 rejected the same X.509 v1 leaf with `invalid CA certificate`
+before any HTTP request. Setup also warns when the configured pin matches a
+directly trusted v1 certificate; treat that as a runtime-verifier warning, not a
+bad pin. Keep certificate verification, hostname checking (or
+`--pin-only-hostname`) and the pin; do not disable checks or use a
+post-handshake-only trust model. Record the exact interpreter and OpenSSL
+versions with any connection failure. See the
+[controller TLS compatibility note](../README.md#install-and-deploy) for the
+field comparison and scope.
 
 ## 4. Start, adopt and verify one camera
 
