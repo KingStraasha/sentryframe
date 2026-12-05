@@ -56,17 +56,24 @@ chosen vision-capable model. Linux containers support AMD64 and ARM64 builds.
 Optional detectors, speech, face recognition and search need additional models
 or services. They are not installed or enabled by the base image.
 
-**Controller TLS on Python 3.13+:** Python 3.13 enables strict X.509 validation
-by default. [One 7.4.114 installation](https://github.com/Olli0103/unifi-protect-local-ai/issues/398)
-reported that its device-service certificate failed with `invalid CA certificate`
-on 3.13; Python 3.12.3 connected at that site. A successful trust import confirms
-the supplied fingerprint, not that the runtime will accept the certificate chain.
-If the control log shows `ControllerTLSInvalidCA` (the released 0.1.0a1 wheel
-only reports `ClientConnectorCertificateError`), check that the imported trust
-belongs to the **control** endpoint, not the web UI. Have the controller
-administrator check the chain and issuer CA constraints. If the endpoint
-certificate changes, verify the new fingerprint independently before updating
-trust. Do not clear strict verification or substitute a pin for chain validation.
+**Controller TLS compatibility:** In a [Protect 7.4.114 field comparison](https://github.com/Olli0103/unifi-protect-local-ai/issues/398#issuecomment-7440634954),
+both runtimes contacted the same control endpoint and matched the imported
+fingerprint. The controller presented an X.509 v1 certificate without Basic
+Constraints. The tests used the same project revision, not the released wheel.
+
+| Runtime | OpenSSL | Result on this controller |
+| --- | --- | --- |
+| CPython 3.12.16 | 3.0.22 | TLS 1.3 succeeded. The controller then returned HTTP 401 for the unadopted test identity. |
+| CPython 3.13.5 | 3.5.6 | Strict verification rejected the handshake before HTTP (`ControllerTLSInvalidCA`). |
+
+For this controller, the first combination also connected with the adopted
+identity. This is not a general Python version limit: both OpenSSL and the
+default verification flags differed. If you see a certificate error (the
+0.1.0a1 wheel reports `ClientConnectorCertificateError`), record the Python
+and OpenSSL versions used by the service and check the certificate for the
+**control** endpoint, not the web UI. Verify any changed fingerprint
+independently. Keep certificate and hostname verification and the pin enabled;
+a matching fingerprint alone does not establish a valid TLS connection.
 
 **Before adoption:** In the [7.4.114 trial](https://github.com/Olli0103/unifi-protect-local-ai/issues/398),
 the new Key repeatedly logged `Control connection failed (ContractError)` before
