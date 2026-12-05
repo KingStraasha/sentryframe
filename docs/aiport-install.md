@@ -115,6 +115,25 @@ manifest before startup, including image, user, state bind, network and address.
 Use the [existing-runtime layout input](aiport-nas-compose.md#explicit-existing-nas-runtime-layout)
 only for a separately reviewed model mount or internal health network.
 
+### Offline preparation with an already verified Linux image
+
+With an existing reviewed plan, you can run the two commands above without
+host Python or building the image. Save the [Bash helper](../tools/install/port-tool)
+from the reviewed revision. Set `PORT_ROOT` to the canonical absolute path of
+a dedicated directory owned by your non-root account (mode 0700, not your
+home); put the plan, public control certificate and slot directory under it.
+Use a native Linux Docker Engine with ordinary UID mapping. Set `PORT_IMAGE`
+to the independently verified, already-local AI Port registry digest. A local
+image ID is also accepted for disposable build testing, not as release provenance.
+
+Replace each `.venv/bin/` prefix in step 4 with `bash /path/to/port-tool `
+(note the space); export both variables and use the same verified registry
+digest for the generator's `--image`. Absolute paths inside the helper are
+identical to host paths so the resulting Compose bind is usable on the host.
+Only these two offline commands are accepted. No Docker socket or network is
+provided to the guest. The output is a manifest for review, not a deployment;
+this helper does not replace the live inventory or host reconciliation steps.
+
 ## 5. Start, adopt and configure one camera
 
 Starting makes real controller connections and can create a pending device:

@@ -1,0 +1,15 @@
+#!/bin/bash
+# Offline preparation only. Run as the non-root owner of a dedicated state tree.
+set -eu
+fail() { printf '%s\n' "$1" >&2; exit 2; }
+[[ $(id -u) != 0 ]] || fail 'Use an ordinary user.'
+[[ ${PORT_IMAGE:-} =~ ^sha256:[a-f0-9]{64}$ || ${PORT_IMAGE:-} =~ ^ghcr\.io/olli0103/[a-z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || fail 'Use a verified registry digest or an exact local image ID.'
+[[ ${PORT_ROOT:-} = /* && -d "$PORT_ROOT" && ! -L "$PORT_ROOT" ]] || fail 'Expected a private absolute project directory.'
+root=$(cd -P -- "$PORT_ROOT" && pwd -P)
+[[ "$root" = "$PORT_ROOT" && "$root" != / && "$root" != "${HOME:-}" && "$root" != *,* ]] || fail 'Use a dedicated canonical path without commas.'
+[[ $(stat -c '%u:%a' -- "$root") = "$(id -u):700" ]] || fail 'The project directory must be owned by you and mode 0700.'
+case "${1:-}" in local-aiport-provision|local-aiport-nas-compose) tool=$1; shift;; *) fail 'Only offline provision and compose generation are supported.';; esac
+exec docker --host unix:///var/run/docker.sock run --rm --pull=never --network none \
+  --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 \
+  --mount "type=bind,src=$root,dst=$root" --workdir "$root" --entrypoint "$tool" "$PORT_IMAGE" "$@"
