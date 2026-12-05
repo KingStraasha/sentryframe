@@ -121,18 +121,34 @@ With an existing reviewed plan, you can run the two commands above without
 host Python or building the image. Save the [Bash helper](../tools/install/port-tool)
 from the reviewed revision. Set `PORT_ROOT` to the canonical absolute path of
 a dedicated directory owned by your non-root account (mode 0700, not your
-home); put the plan, public control certificate and slot directory under it.
-Use a native Linux Docker Engine with ordinary UID mapping. Set `PORT_IMAGE`
-to the independently verified, already-local AI Port registry digest. A local
-image ID is also accepted for disposable build testing, not as release provenance.
+home). Create the private parent and place the reviewed plan and verified
+public control certificate there. **Leave `slot-1` absent for a new identity.**
+Never delete an existing identity to retry. Use native Linux Docker with
+ordinary UID mapping. No checkout or host Python is needed for these steps.
 
-Replace each `.venv/bin/` prefix in step 4 with `bash /path/to/port-tool `
-(note the space); export both variables and use the same verified registry
-digest for the generator's `--image`. Absolute paths inside the helper are
-identical to host paths so the resulting Compose bind is usable on the host.
-Only these two offline commands are accepted. No Docker socket or network is
-provided to the guest. The output is a manifest for review, not a deployment;
-this helper does not replace the live inventory or host reconciliation steps.
+Set `PORT_TOOL` to the absolute path of your saved helper, `PORT_IMAGE` to
+the independently verified, already-local Port registry digest, and the
+controller address, verified pin, host address, subnet, gateway and Ethernet
+interface to the values established in steps 2–3. In a fresh Bash:
+
+```bash
+set -eu
+: "${PORT_ROOT:?}" "${PORT_TOOL:?}" "${PORT_IMAGE:?}" "${CONTROLLER_IP:?}" "${CONTROL_PIN:?}"
+: "${HOST_IP:?}" "${LAN_CIDR:?}" "${LAN_GATEWAY:?}" "${LAN_INTERFACE:?}"
+export PORT_ROOT PORT_IMAGE
+bash "$PORT_TOOL" local-aiport-provision --plan "$PORT_ROOT/plan.json" --slot 1 \
+  --state-dir "$PORT_ROOT/slot-1" --controller "$CONTROLLER_IP" \
+  --controller-cert-file "$PORT_ROOT/control-leaf.pem" --controller-pin "$CONTROL_PIN"
+bash "$PORT_TOOL" local-aiport-nas-compose --plan "$PORT_ROOT/plan.json" \
+  --slot-state "1=$PORT_ROOT/slot-1" --controller-ip "$CONTROLLER_IP" --controller-pin "$CONTROL_PIN" \
+  --nas-ip "$HOST_IP" --subnet "$LAN_CIDR" --gateway "$LAN_GATEWAY" --parent "$LAN_INTERFACE" \
+  --image "$PORT_IMAGE" --uid "$(id -u)" --gid "$(id -g)" --output "$PORT_ROOT/compose.json"
+```
+
+The helper mounts the private parent at the identical absolute guest path.
+Neither network access nor a Docker socket is provided to the guest. The
+output is a manifest for review, not a deployment; live inventory and host
+reconciliation remain separate steps.
 
 ## 5. Start, adopt and configure one camera
 

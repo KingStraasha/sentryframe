@@ -19,17 +19,22 @@ provision() {
     --controller 10.77.0.1 --controller-cert-file "$PORT_ROOT/fixture.pem" --controller-pin "$pin"
 }
 provision > first.json
-sha256sum slot-1/* > original.sha256
+snapshot() { find slot-1 -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; }
+snapshot > original.sha256
 provision > second.json
-sha256sum -c original.sha256 > /dev/null
+snapshot > second.sha256
+cmp original.sha256 second.sha256
 # A synthetic registry pin for rendering only; no fetch or activation.
 ref="ghcr.io/olli0103/fixture@sha256:$(printf '%064d' 0)"
 "$tool" local-aiport-nas-compose --plan "$PORT_ROOT/plan.json" --slot-state "1=$PORT_ROOT/slot-1" \
   --controller-ip 10.77.0.1 --controller-pin "$pin" --nas-ip 10.77.0.3 --subnet 10.77.0.0/24 \
   --gateway 10.77.0.254 --parent eth0 --image "$ref" --uid "$(id -u)" --gid "$(id -g)" --output "$PORT_ROOT/compose.json"
+snapshot > rendered.sha256
+cmp original.sha256 rendered.sha256
 docker compose -f compose.json config --format json > resolved.json
-jq -e 'any(.[]; . == "created")' first.json >/dev/null
-jq -e 'any(.[]; . == "verified_existing")' second.json >/dev/null
+jq -e '.state == "created"' first.json >/dev/null
+jq -e '.state == "verified_existing"' second.json >/dev/null
+jq -e --arg path "$PORT_ROOT/slot-1" 'any(.services.aiport_slot_1.volumes[]; .type=="bind" and .source==$path and .target=="/state" and .bind.create_host_path==false)' compose.json >/dev/null
 jq -e --arg path "$PORT_ROOT/slot-1" --arg image "$ref" \
-  '(.services|length)==1 and (.services[] | .image==$image and (has("build")|not) and any(.volumes[]; .type=="bind" and .source==$path))' resolved.json >/dev/null
+  '(.services|length)==1 and (.services.aiport_slot_1 | .image==$image and (has("build")|not) and any(.volumes[]; .type=="bind" and .source==$path and .target=="/state"))' resolved.json >/dev/null
 echo 'PASS: offline preparation, unchanged identity and host bind in resolved Compose'
