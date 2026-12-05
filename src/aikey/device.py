@@ -1037,7 +1037,7 @@ class DeviceService:
                 raise
             except Exception as exc:
                 # Exception text may contain transport/request secrets.
-                self._last_error = type(exc).__name__
+                self._last_error = _control_error_label(exc)
                 self.log.warning("Control connection failed (%s)", self._last_error)
                 delay = min(30.0, delay * 2)
             try:
@@ -1620,3 +1620,13 @@ class DeviceService:
                 self._save_state()
             return body
         raise CommandFailure(95, f"Unsupported command: {action}")
+
+
+def _control_error_label(exc: Exception) -> str:
+    # Never render an exception, connection key or peer-supplied certificate name.
+    if isinstance(exc, aiohttp.ClientConnectorCertificateError):
+        cause = exc.certificate_error
+        if (isinstance(cause, ssl.SSLCertVerificationError)
+                and getattr(cause, "verify_message", None) == "invalid CA certificate"):
+            return "ControllerTLSInvalidCA"
+    return type(exc).__name__
