@@ -3,7 +3,8 @@
 The filled worksheet stays outside the repository: this tool takes its path as an
 argument and never writes, uploads or copies it. Output names only the row slot
 and the broken rule -- it never echoes witness references, event/object ids,
-queries, timestamps or decisions taken from the file.
+queries, timestamps or decisions taken from the file, and an unrecognised camera
+or row value is reported by position only, never by its contents.
 
 A pass here means "this private record does not contradict the contract". It is
 not acceptance evidence and does not by itself tick any issue checkbox.
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from collections import Counter
 from pathlib import Path
 
 CAMERAS = ("C1", "C2", "C3")
@@ -19,14 +21,18 @@ ABSENCE_ROWS = ("T2", "T3", "T4")
 DECISIONS = frozenset({"pass", "fail", "inconclusive", "not-run"})
 ROW_KINDS = frozenset({"class-discrimination", "scope-isolation"})
 BROADENED = frozenset({"yes", "true", "1"})
+DEFAULT_CAP = 7
+DEFAULT_RESTART_READBACKS = 1
+DEFAULT_BASELINE_ROWS = 1
 
 ABSENCE_REQUIRED = frozenset({
     "camera", "row", "row_kind", "declared_target_check", "declared_at",
     "declared_witness_ref", "declared_witness_camera", "declared_witness_time",
     "declared_witness_score", "rechecked_target_check", "rechecked_at",
     "rechecked_witness_ref", "rechecked_witness_camera", "rechecked_witness_time",
-    "rechecked_witness_score", "recheck_console_get", "witness_similarity_source",
-    "submitted_at", "native_count", "ui_behavior", "broadening", "decision",
+    "rechecked_witness_score", "recheck_console_get", "charged_camera",
+    "witness_similarity_source", "submitted_at", "native_count", "ui_behavior",
+    "broadening", "decision",
 })
 
 BASELINE_REQUIRED = frozenset({
@@ -41,12 +47,31 @@ def _blank(row: dict[str, str], *fields: str) -> list[str]:
     return [f for f in fields if not (row.get(f) or "").strip()]
 
 
-def validate_absence_rows(rows: list[dict[str, str]]) -> list[str]:
+def _slot(index: int, row: dict[str, str]) -> str:
+    """Label a row without echoing anything the operator typed.
+
+    Only whitelisted camera and row identifiers are printed. Anything else is
+    reported by position, so a real camera id pasted into the sheet cannot leak
+    into the terminal, a log or a pasted transcript.
+    """
+    camera = (row.get("camera") or "").strip()
+    label = (row.get("row") or "").strip()
+    if camera in CAMERAS and label in ABSENCE_ROWS:
+        return f"{camera} {label}"
+    if camera in CAMERAS:
+        return f"{camera} row {index + 1} (unrecognized row label)"
+    return f"row {index + 1} (unrecognized slot)"
+
+
+def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
+                          restart_readbacks: int = DEFAULT_RESTART_READBACKS,
+                          baseline_rows: int = DEFAULT_BASELINE_ROWS) -> list[str]:
     """Return human-readable violations; an empty list means the record is admissible."""
     violations: list[str] = []
     seen: set[tuple[str, str]] = set()
-    for row in rows:
-        slot = f"{row.get('camera', '?')} {row.get('row', '?')}"
+    charges: Counter[str] = Counter()
+    for index, row in enumerate(rows):
+        slot = _slot(index, row)
         missing = ABSENCE_REQUIRED - row.keys()
         if missing:
             violations.append(f"{slot}: template is missing columns {sorted(missing)}")
@@ -67,13 +92,23 @@ def validate_absence_rows(rows: list[dict[str, str]]) -> list[str]:
         if decision == "not-run":
             continue
 
+        charges[key[0]] += 1
+        recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
+        if recheck_is_console:
+            charged = (row.get("charged_camera") or "").strip()
+            if charged not in CAMERAS:
+                violations.append(
+                    f"{slot}: a console witness recheck must record which camera is charged")
+            else:
+                charges[charged] += 1
+
         if _blank(row, "declared_at", "declared_witness_ref", "declared_witness_camera"):
             violations.append(f"{slot}: predeclared witness is incomplete")
         if _blank(row, "rechecked_at", "rechecked_witness_ref", "rechecked_witness_camera"):
             violations.append(f"{slot}: witness was not rechecked at submission")
-        if (row.get("recheck_console_get") or "").strip() not in {"yes"}:
+        if (row.get("recheck_console_get") or "").strip() not in {"yes", "no"}:
             violations.append(
-                f"{slot}: the pre-submission recheck must be a console request at the frozen threshold")
+                f"{slot}: record whether the pre-submission recheck was a console request")
         if (row.get("witness_similarity_source") or "").strip() not in {"console", "local-diagnostic"}:
             violations.append(f"{slot}: witness similarity source must be recorded")
         if (row.get("row_kind") or "").strip() not in ROW_KINDS:
@@ -96,6 +131,14 @@ def validate_absence_rows(rows: list[dict[str, str]]) -> list[str]:
             if (row.get("witness_similarity_source") or "").strip() == "local-diagnostic":
                 violations.append(
                     f"{slot}: a local diagnostic reading cannot carry a passing absence row")
+
+    for camera in CAMERAS:
+        total = charges[camera] + baseline_rows + restart_readbacks
+        if total > cap:
+            violations.append(
+                f"{camera}: {total} charged submissions exceed the cap of {cap} "
+                f"({charges[camera]} absence-row/recheck charges, {baseline_rows} positive "
+                f"baseline, {restart_readbacks} restart readback)")
     return violations
 
 
@@ -144,9 +187,12 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
     return violations
 
 
-def validate(rows: list[dict[str, str]], kind: str) -> list[str]:
+def validate(rows: list[dict[str, str]], kind: str, cap: int = DEFAULT_CAP,
+             restart_readbacks: int = DEFAULT_RESTART_READBACKS,
+             baseline_rows: int = DEFAULT_BASELINE_ROWS) -> list[str]:
     if kind == "absence":
-        return validate_absence_rows(rows)
+        return validate_absence_rows(rows, cap=cap, restart_readbacks=restart_readbacks,
+                                     baseline_rows=baseline_rows)
     if kind == "baseline":
         return validate_baseline_rows(rows)
     raise ValueError(f"unknown worksheet kind: {kind}")
@@ -161,8 +207,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check a filled Issue #21 worksheet.")
     parser.add_argument("worksheet", type=Path)
     parser.add_argument("--kind", choices=("absence", "baseline"), default="absence")
+    parser.add_argument("--cap", type=int, default=DEFAULT_CAP,
+                        help="per-camera submission cap to enforce (contract default 7)")
+    parser.add_argument("--restart-readbacks", type=int, default=DEFAULT_RESTART_READBACKS,
+                        help="post-restart positive readbacks planned per camera (1 in the contract)")
+    parser.add_argument("--baseline-rows", type=int, default=DEFAULT_BASELINE_ROWS,
+                        help="positive baseline rows planned per camera (R0, 1 in the contract)")
     args = parser.parse_args(argv)
-    violations = validate(load(args.worksheet), args.kind)
+    violations = validate(load(args.worksheet), args.kind, cap=args.cap,
+                          restart_readbacks=args.restart_readbacks,
+                          baseline_rows=args.baseline_rows)
     for violation in violations:
         print(violation)
     print(f"{len(violations)} violation(s)")

@@ -99,18 +99,42 @@ image clause, and console-originated by-image rows do not evidence the Key's
 
 ### Submission ledger
 
-Per camera the planned spend is `R0`, `T2`, `T3`, `T4` (4 submissions) plus one
-console witness recheck per absence row (3) = **7**, which is the cap, leaving no
-retry budget. A witness recheck is a `detection-nls` GET with the same query and
-`minSimilarity=30` scoped to the witness camera and window, and it is charged to
-the camera it targets — a `T2`/`T3` witness on another enrolled camera is charged
-there, not to the target camera. Predeclaration may additionally use the local
-index (Key `ramDetections` plus the pinned local CLIP text encoder) as a
-**diagnostic** check with its cosine and the displayed-threshold equivalent
-(`similarity ≈ 302.7 × cosine − 23.1` on this build, residuals ≤ 0.21); that
-reading never replaces the console recheck and is never acceptance evidence. A
-row that would need a second attempt to be interpretable is recorded as observed,
-not repeated.
+Every submission targets exactly one camera, and the cap is charged to the camera
+the request is aimed at, not to the camera whose row is being run. Per camera the
+matrix therefore costs: its own four rows (`R0`, `T2`, `T3`, `T4`), the `T4`
+witness recheck (that witness sits on the target camera, outside the window), the
+`T2` and `T3` rechecks (which aim at other cameras), and the single post-restart
+readback.
+
+Arithmetic, before any assignment is chosen: three cameras × (4 rows + 1 own-`T4`
+recheck + 1 restart readback) = 18, plus six rechecks aimed at other cameras =
+**24 submissions across three cameras**, an average of 8 per camera. A
+seven-per-camera cap therefore cannot hold if every witness recheck is a console
+request. Two admissible ledgers:
+
+| Ledger | Rechecks | Charge per camera | Cap consequence |
+| --- | --- | --- | --- |
+| A — console rechecks | `detection-nls` GETs at `30`, each charged to the witness camera | 6 base + 2 incoming = **8**, which requires a balanced assignment: each camera's `T2` witness on the next camera and `T3` witness on the one after it | the frozen `7` must be raised to `8`, and there is no headroom at all |
+| B — local rechecks | local index plus the pinned text encoder, diagnostic only; console confirmations only within the spare budget | 4 rows + 1 restart readback = **5**, leaving 2 spare per camera for console confirmations | the frozen `7` stands, but only **two of the three** absence rows per camera can carry a console witness; the third is recorded inconclusive |
+
+A full nine-row acceptance therefore needs ledger A and the raised cap. Ledger B
+bounds the claim to six qualified absence rows and three inconclusive rows, and
+makes the first acceptance criterion untickable for this profile on those three
+camera/row pairs.
+
+The installation owner chooses the ledger before the run and the choice is
+recorded verbatim in the private worksheet. Under ledger A, if a camera's control
+camera is forced by the physical layout and the assignment cannot be balanced, the
+run is over budget: record the affected rows as inconclusive rather than exceed
+the cap. Under ledger B, the local reading is diagnostic only and is never
+acceptance evidence; a row whose witness exists only as a local reading is
+inconclusive.
+
+Either way the private predeclaration must state the planned charge per camera,
+and `tools/issue21_witness_check.py` enforces it: it sums each camera's own rows,
+every console recheck charged to it, and the restart readback, and reports any
+camera above the cap. The tool takes `--cap` and `--restart-readbacks` so the
+chosen ledger is checked as written.
 
 ## Control-design rule
 
@@ -223,9 +247,10 @@ range for eligible matches on the target camera plus a witness outside it that i
 still indexed. A zero from a row whose witness is missing or stale proves nothing
 and is not recorded as a pass.
 
-The maximum planned direct activity is seven search submissions and two image
-uploads per camera, excluding only controller-initiated automatic requests,
-which are still recorded.
+The maximum planned direct activity per camera is the ledger chosen above (frozen
+`7`, or `8` only if the owner raises the cap for console rechecks), and two image
+uploads. Controller-initiated automatic requests are excluded from the cap but
+are still recorded.
 
 ## Interpretation rules
 

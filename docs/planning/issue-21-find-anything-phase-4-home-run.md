@@ -100,10 +100,21 @@ returned **and** selecting it plays the recorded passage), then `F1`/`T3` with
 only the camera changed, then `F2`/`T4` with only the window changed, then `T2`.
 `R0`, `F1` and `F2` use the same query, profile and threshold; nothing else
 changes between them. Each witness is rechecked with the same query at `30`
-immediately before its absence row is submitted. The planned ledger is four
-submissions plus three witness rechecks per camera, which consumes the
-seven-submission cap exactly — plan for no retries and record a row that would
-need one as observed instead.
+immediately before its absence row is submitted.
+
+The ledger depends on the recheck mode the owner chose in the contract, because
+every submission is charged to the camera it aims at, not to the camera whose row
+is being run:
+
+| Mode | Rows + restart readback | Console rechecks | Spare per camera |
+| --- | --- | --- | --- |
+| A — console rechecks | 5 | 1 own `T4` + 2 incoming = 8 charged | none; the cap must be 8 |
+| B — local rechecks | 5 | none | 2, so a console confirmation is affordable where it matters |
+
+Before the first submission, write the planned charge per camera in the private
+record and check it with `tools/issue21_witness_check.py --cap <cap>`; under mode
+A the assignment must let each camera carry at most 8. Record a row that would
+need a second attempt as observed instead of resubmitting it.
 
 1. Create or identify the approved controlled event. Wait for its normal
    worker/intake path; do not fabricate a crop, callback, or index entry.
@@ -116,14 +127,14 @@ need one as observed instead.
    in scope, and whether selecting the returned result plays the recorded
    passage. A returned hit that does not open the expected event is a recorded
    failure, not a partial pass.
-4. At that unchanged scope and threshold, submit the known-absent text query
-   once. Record every request and any automatic broadening.
-5. At the frozen text threshold, submit the positive text query once with the
+4. At the frozen text threshold, submit the positive text query once with the
    predeclared different enrolled camera. Record the wrong-camera count bucket
    and any broadening.
-6. At the frozen text threshold, submit the positive text query once with the
+5. At the frozen text threshold, submit the positive text query once with the
    predeclared disjoint half-open date range on the target camera. Record the
    disjoint-date count bucket and any broadening.
+6. At that unchanged scope and threshold, submit the known-absent text query
+   once. Record every request and any automatic broadening.
 7. Run image search from the controlled event's Protect thumbnail at
    the frozen image threshold. Record the image-rank bucket, original-event-navigation
    result, and the Key's image-query counter with any recorded image failure. Read
@@ -138,12 +149,12 @@ need one as observed instead.
    restart, recheck the locked identity, and repeat the predeclared positive
    text readback once at the frozen text threshold.
 
-Never exceed seven direct search submissions or two image uploads per camera.
-The image rows consume the two-upload cap exactly, while the text rows normally
-leave headroom in the seven-submission cap; the remaining budget is not an
-invitation to investigate or tune. Stop rather than extending the matrix if
-the safety, budget, provider-boundary, profile-identity, or controller-health
-precondition fails.
+Never exceed the per-camera cap in the ledger the owner locked: `7` under local
+rechecks, `8` only if the owner raised the cap for console rechecks. The two image
+uploads are a separate cap and are not consumed by these rows. The remaining
+budget is not an invitation to investigate or tune. Stop rather than extending the
+matrix if the safety, budget, provider-boundary, profile-identity, or
+controller-health precondition fails.
 
 ## Protect 7.4.114 operational notes
 
@@ -193,10 +204,11 @@ specified by the contract:
 - the positive text result is not top five at the frozen text threshold, or the
   returned result does not play the recorded passage;
 - an absent-text, wrong-camera, or disjoint-date check has a result at the frozen text threshold;
-- Protect broadens the threshold on an absence row — that row is recorded
-  **inconclusive**, neither a pass nor a filter failure, and is not resubmitted;
-- a positive-row broadening, or a result escaping the declared scope, is a
-  failure — stop the camera;
+- Protect broadens the threshold **or widens the camera/date scope automatically**
+  on an absence row — that row is recorded **inconclusive**, neither a pass nor a
+  filter failure, and is not resubmitted;
+- a result simply escapes the declared scope under unchanged filters, or a
+  positive row is broadened — that is a failure; stop the camera;
 - the positive image is not rank one at the frozen image threshold or does not navigate to the
   original event;
 - the synthetic image negative has a result, is broadened, or cannot be

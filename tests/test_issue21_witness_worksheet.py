@@ -13,7 +13,8 @@ ABSENCE_PATH = ROOT / "docs" / "planning" / "issue-21-private-witness-worksheet.
 BASELINE_PATH = ROOT / "docs" / "planning" / "issue-21-private-baseline-worksheet.csv"
 
 ABSENCE_ADDED = (
-    "row_kind", "recheck_console_get", "witness_similarity_source", "session_epoch",
+    "row_kind", "recheck_console_get", "charged_camera",
+    "witness_similarity_source", "session_epoch",
 )
 BASELINE_COLUMNS = (
     "camera", "window_ref", "query_ref", "threshold", "declared_at",
@@ -77,7 +78,7 @@ def _absence_row(camera, row, **overrides):
         "rechecked_at": "t2", "rechecked_target_check": "checked", "rechecked_witness_ref": "w1",
         "rechecked_witness_camera": "C9", "rechecked_witness_time": "t3",
         "rechecked_witness_score": "30", "recheck_console_get": "yes",
-        "witness_similarity_source": "console", "submitted_at": "t4",
+        "charged_camera": "C2", "witness_similarity_source": "console", "submitted_at": "t4",
         "native_count": "0", "ui_behavior": "no results", "broadening": "no",
         "decision": "pass", "session_epoch": "e1",
     }
@@ -96,19 +97,49 @@ def test_broadening_cannot_be_recorded_as_a_filter_pass():
     assert any("inconclusive" in v for v in violations)
 
 
-def test_pass_without_a_pre_submission_console_recheck_is_rejected():
-    check = _checker()
-    violations = check.validate([_absence_row("C1", "T3", rechecked_at="")], "absence")
-    assert any("not rechecked at submission" in v for v in violations)
-    violations = check.validate([_absence_row("C1", "T3", recheck_console_get="no")], "absence")
-    assert any("console request" in v for v in violations)
-
-
-def test_local_diagnostic_witness_cannot_carry_a_pass():
+def test_local_only_witness_cannot_carry_a_pass():
     check = _checker()
     violations = check.validate(
-        [_absence_row("C2", "T4", witness_similarity_source="local-diagnostic")], "absence")
+        [_absence_row("C2", "T4", recheck_console_get="no",
+                      witness_similarity_source="local-diagnostic")], "absence")
     assert any("local diagnostic" in v for v in violations)
+
+
+def test_console_recheck_must_record_which_camera_is_charged():
+    check = _checker()
+    violations = check.validate([_absence_row("C1", "T2", charged_camera="")], "absence")
+    assert any("which camera is charged" in v for v in violations)
+
+
+def test_charges_over_the_cap_are_rejected():
+    check = _checker()
+    rows = [
+        _absence_row("C2", "T2"), _absence_row("C2", "T3"),
+        _absence_row("C2", "T4", charged_camera="C2"),
+        _absence_row("C1", "T2", charged_camera="C2"),
+        _absence_row("C3", "T2", charged_camera="C2"),
+    ]
+    violations = check.validate(rows, "absence")
+    assert any("C2: 10 charged submissions exceed the cap" in v for v in violations)
+
+
+def test_balanced_assignment_fits_a_raised_cap():
+    check = _checker()
+    rows = []
+    for camera, next_camera, after_next in (("C1", "C2", "C3"), ("C2", "C3", "C1"),
+                                            ("C3", "C1", "C2")):
+        rows.append(_absence_row(camera, "T2", charged_camera=next_camera))
+        rows.append(_absence_row(camera, "T3", charged_camera=after_next))
+        rows.append(_absence_row(camera, "T4", charged_camera=camera))
+    assert check.validate(rows, "absence", cap=8) == []
+
+
+def test_checker_does_not_echo_an_unrecognized_camera_value():
+    check = _checker()
+    leaked = "64aa11bb22cc33dd44ee55ff"
+    violations = check.validate([_absence_row(leaked, "T2")], "absence")
+    assert any("unrecognized" in v for v in violations)
+    assert all(leaked not in v for v in violations)
 
 
 def test_duplicate_slots_and_unknown_cameras_are_rejected():
