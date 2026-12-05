@@ -12,10 +12,10 @@ hostnames, addresses or credentials.
 
 | Check | Why it matters |
 |---|---|
-| Python **3.12.x** for the host installation | Python 3.13 enables strict X.509 validation. A 7.4.114 installation reported `invalid CA certificate` for the console's device-service leaf on 3.13 and connected on 3.12.3. The [README](../../README.md) carries the condition and what a trust import does and does not prove. Do not disable verification to work around it. |
-| If an interpreter other than 3.12 is all you have, say so in the report | The control session will not connect, and that is a recordable `blocked` result rather than a failed trial. |
+| Python **3.12.x**, or another runtime whose pair you record | 3.12.x is the supported runtime. The [README](../../README.md) records a Protect 7.4.114 comparison: CPython 3.12.16 with OpenSSL 3.0.22 completed TLS 1.3 and the controller answered HTTP 401 for an unadopted identity, while CPython 3.13.5 with OpenSSL 3.5.6 was rejected during the handshake before any HTTP response. That is one controller's certificate, not a general version rule. Record your Python and OpenSSL versions and exactly where the connection stopped. |
+| If an interpreter other than 3.12 is all you have, say so in the report | Record the runtime pair and the observed stop point — before TLS, during the handshake, or an HTTP status. A certificate error is a `blocked` transport result carrying its diagnostic, not a predicted failure and not a failed trial. |
 | A downloaded release asset with a verified digest | Record the tag, the wheel or source digest, and that it matched the published `SHA256SUMS`. Do not install a similarly named package from an index. |
-| MP4 exports requested | Profiles created before the first-run default changed store `worker.request_mp4_exports` as false. Video caption jobs then fail at the media-decode phase with no callback. The [worker contract](../worker-contract.md) describes the setting; the first-run flow now requests supported MP4 exports by default. |
+| MP4 exports requested explicitly | On the published `v0.1.0a1` wheel, select **Request supported MP4 exports** during first setup or pass `--request-mp4-exports`; the changed first-run default on `main` does not apply to a new installation of that wheel. With the option off, a video job can stop at the media-decode phase without a callback, but that is one possible cause, not the diagnosis for every decode failure. The [worker contract](../worker-contract.md) describes the setting. |
 | One test camera and one expected caption event | Native readback needs an event of your own. There is no API to inject motion. |
 | A backup method you can actually restore | The recovery step is a real restore on a fresh instance, not a reinstall, so plan where the copy lives. |
 
@@ -29,7 +29,7 @@ hostnames, addresses or credentials.
 | Adoption | state; whether the console shows the device adopted and connected | Pre-adoption control retries are expected; see below. |
 | Caption request | state; the phase if it failed | Distinguish the continuous path from an on-demand test scope. |
 | Readback after reload | state; whether the saved description was still on the same original event | This is the native acceptance observation. Callback status alone is not readback. |
-| Backup and restore | state; which artifacts you compared; whether identity and readback survived | Restore on a fresh instance and compare the identity files byte for byte. |
+| Backup and restore | state; which artifacts you compared; whether identity and readback survived | Restore on a fresh instance, **stop the original instance before starting the restored identity**, and compare the identity files byte for byte. Two live processes holding one identity invalidate the result. |
 | Release-to-release update | state | Only possible between two distinct published versions. Reinstalling the same version is not an update. |
 | Speech, search or faces | state | Mark `not run` unless the capability was configured and exercised. |
 
@@ -39,9 +39,10 @@ hostnames, addresses or credentials.
    `Control connection failed (ContractError)` until it was adopted through the Protect interface, and
    then reported both adopted and connected. The message alone proves neither state. Record it, do not
    abandon the trial over it; the [README](../../README.md) describes the pattern.
-2. **MP4 export default.** A profile created before the default changed needs
-   `worker.request_mp4_exports` set to true, or every video job stops at media decode. That is a
-   configuration default, not a media, transport or model defect.
+2. **MP4 export opt-in on the published wheel.** On `v0.1.0a1` the exports option is not enabled by a
+   changed default, so a new installation must select **Request supported MP4 exports** or pass
+   `--request-mp4-exports`. With it off, a video job can stop at media decode without a callback.
+   Exclude that cause before attributing a decode failure to media, transport or the model.
 3. **Version-gated captions.** Continuous captioning is admitted only on console versions with
    published evidence. On a newer console the continuous worker refuses unless the operator opts in to
    an unverified version, and every gate then reports `needs_evidence`. That state is honest, not
@@ -59,5 +60,7 @@ per installation, with the installation context and per-step states above. Keep 
 on the same report so distinct installations stay countable.
 
 Two independent installations, by different people, each completing install, restore and a same-event
-caption readback, are what the [acceptance record](issue-27-community.md) counts. A partial or failed
-run is useful evidence and is not counted as a completed installation.
+caption readback, are what the [acceptance record](issue-27-community.md) counts. A site also needs a
+release-to-release update to be complete: with one published version, report it as partial rather than
+complete, because reinstalling the same version is not an update. A partial or failed run is useful
+evidence and is not counted as a completed installation.

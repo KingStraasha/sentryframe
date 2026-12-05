@@ -7,10 +7,10 @@ Use the repository's Releases and its signed manifest for actual availability.
 
 - Added a [community installation trial card](docs/acceptance/tester-trial-card.md) for outside
   testers, linked from the [27-community acceptance record](docs/acceptance/issue-27-community.md).
-  It collects the four conditions most often mistaken for trial failures: the Python 3.12
-  controller-TLS condition, the MP4-export default, pre-adoption control retries, and version-gated
-  versus on-demand captions. Deployment requirements now point at that TLS condition instead of
-  stating "Python 3.12+" alone. Documentation only; no behaviour change.
+  It collects the four conditions most often mistaken for trial failures: the tested controller runtime
+  pairs and the `v0.1.0a1` MP4 export opt-in, pre-adoption control retries, and version-gated versus
+  on-demand captions. Deployment requirements now point at the tested runtime pairs instead of stating
+  "Python 3.12+" alone. Documentation only; no behaviour change.
 
 - Added an authenticated fleet overview and per-camera AI Port activity view.
   Missing observations are distinct from zero, and locally counted events do not
