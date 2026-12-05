@@ -365,16 +365,6 @@ class AbnormalControlClosure(ConnectionError):
     """The control transport ended without a WebSocket close handshake."""
 
 
-def _control_error_label(exc: Exception) -> str:
-    # Never render an exception, connection key or peer-supplied certificate name.
-    if isinstance(exc, aiohttp.ClientConnectorCertificateError):
-        cause = exc.certificate_error
-        if (isinstance(cause, ssl.SSLCertVerificationError)
-                and getattr(cause, "verify_message", None) == "invalid CA certificate"):
-            return "ControllerTLSInvalidCA"
-    return type(exc).__name__
-
-
 class VerifiedConnector(aiohttp.TCPConnector):
     """Check an optional leaf pin before aiohttp can write HTTP headers.
 
@@ -1630,3 +1620,13 @@ class DeviceService:
                 self._save_state()
             return body
         raise CommandFailure(95, f"Unsupported command: {action}")
+
+
+def _control_error_label(exc: Exception) -> str:
+    # Never render an exception, connection key or peer-supplied certificate name.
+    if isinstance(exc, aiohttp.ClientConnectorCertificateError):
+        cause = exc.certificate_error
+        if (isinstance(cause, ssl.SSLCertVerificationError)
+                and getattr(cause, "verify_message", None) == "invalid CA certificate"):
+            return "ControllerTLSInvalidCA"
+    return type(exc).__name__
