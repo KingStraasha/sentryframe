@@ -29,12 +29,12 @@ adopted identity at the same time.
 
 - A trusted host and private network reachable by the Protect console. Do not
   expose management, discovery, search or the control site to the public internet.
-- Python 3.12.x and a virtual environment for host tools. The [README](../README.md)
-  records the tested controller runtime pairs for Protect 7.4.114: CPython 3.12.16 completed
-  TLS 1.3 where CPython 3.13.5 was rejected during the handshake, so record your own Python and
-  OpenSSL pair rather than assuming either outcome, and keep certificate and hostname verification
-  and the pin enabled. Install a compatible FFmpeg executable separately if processing MP4 exports
-  or camera streams.
+- Python 3.12 or newer and a virtual environment for host tools. `pyproject.toml` declares `>=3.12`
+  and 3.12.x is the tested runtime; **3.13 is exploratory**. The [README](../README.md) records a
+  Protect 7.4.114 comparison in which CPython 3.12.16 completed TLS 1.3 and CPython 3.13.5 was rejected
+  during the handshake, so record your own Python and OpenSSL pair rather than assuming either outcome,
+  and keep certificate and hostname verification and the pin enabled. Install a compatible FFmpeg
+  executable separately if processing MP4 exports or camera streams.
 - Private persistent storage owned by the service account. Device keys,
   credentials, controller trust and job journals are not disposable cache.
 - The exact controller address, Protect version, independently checked SHA-256

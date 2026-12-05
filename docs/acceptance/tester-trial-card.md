@@ -12,8 +12,8 @@ hostnames, addresses or credentials.
 
 | Check | Why it matters |
 |---|---|
-| Python **3.12.x**, or another runtime whose pair you record | 3.12.x is the supported runtime. The [README](../../README.md) records a Protect 7.4.114 comparison: CPython 3.12.16 with OpenSSL 3.0.22 completed TLS 1.3 and the controller answered HTTP 401 for an unadopted identity, while CPython 3.13.5 with OpenSSL 3.5.6 was rejected during the handshake before any HTTP response. That is one controller's certificate, not a general version rule. Record your Python and OpenSSL versions and exactly where the connection stopped. |
-| If an interpreter other than 3.12 is all you have, say so in the report | Record the runtime pair and the observed stop point — before TLS, during the handshake, or an HTTP status. A certificate error is a `blocked` transport result carrying its diagnostic, not a predicted failure and not a failed trial. |
+| Python **3.12 or newer**; 3.12.x is the tested runtime | `pyproject.toml` declares `>=3.12` and the [README](../../README.md) says 3.12+. **3.13 is exploratory.** The README records a Protect 7.4.114 comparison: CPython 3.12.16 with OpenSSL 3.0.22 completed TLS 1.3 and the controller answered HTTP 401 for an unadopted identity, while CPython 3.13.5 with OpenSSL 3.5.6 was rejected during the handshake before any HTTP response. That is one controller's certificate, not a general version rule. Record your Python and OpenSSL versions and exactly where the connection stopped. |
+| If you run 3.13 or another untested runtime, label it exploratory in the report | Record the runtime pair and the observed stop point — before TLS, during the handshake, or an HTTP status. A certificate error is a `blocked` transport result carrying its diagnostic, not a predicted failure and not a failed trial. |
 | A downloaded release asset with a verified digest | Record the tag, the wheel or source digest, and that it matched the published `SHA256SUMS`. Do not install a similarly named package from an index. |
 | MP4 exports requested explicitly | On the published `v0.1.0a1` wheel, select **Request supported MP4 exports** during first setup or pass `--request-mp4-exports`; the changed first-run default on `main` does not apply to a new installation of that wheel. With the option off, a video job can stop at the media-decode phase without a callback, but that is one possible cause, not the diagnosis for every decode failure. The [worker contract](../worker-contract.md) describes the setting. |
 | One test camera and one expected caption event | Native readback needs an event of your own. There is no API to inject motion. |
@@ -29,7 +29,7 @@ hostnames, addresses or credentials.
 | Adoption | state; whether the console shows the device adopted and connected | Pre-adoption control retries are expected; see below. |
 | Caption request | state; the phase if it failed | Distinguish the continuous path from an on-demand test scope. |
 | Readback after reload | state; whether the saved description was still on the same original event | This is the native acceptance observation. Callback status alone is not readback. |
-| Backup and restore | state; which artifacts you compared; whether identity and readback survived | Restore on a fresh instance, **stop the original instance before starting the restored identity**, and compare the identity files byte for byte. Two live processes holding one identity invalidate the result. |
+| Backup and restore | state; which artifacts you compared; whether identity and readback survived, and whether the restored Key reports **both adopted and connected** | Restore on a fresh instance, **stop the original instance before starting the restored identity**, and compare the identity files byte for byte. Two live processes holding one identity invalidate the result; `adopted` without `connected` is a partial restore. |
 | Release-to-release update | state | Only possible between two distinct published versions. Reinstalling the same version is not an update. |
 | Speech, search or faces | state | Mark `not run` unless the capability was configured and exercised. |
 
@@ -43,10 +43,14 @@ hostnames, addresses or credentials.
    changed default, so a new installation must select **Request supported MP4 exports** or pass
    `--request-mp4-exports`. With it off, a video job can stop at media decode without a callback.
    Exclude that cause before attributing a decode failure to media, transport or the model.
-3. **Version-gated captions.** Continuous captioning is admitted only on console versions with
-   published evidence. On a newer console the continuous worker refuses unless the operator opts in to
-   an unverified version, and every gate then reports `needs_evidence`. That state is honest, not
-   broken.
+3. **Version-gated captions, and no override on the published wheel.** Continuous captioning is
+   admitted only on console versions with published evidence. On `main`, a listed unverified version
+   (`7.4.110`, `7.4.114`) can be admitted with an explicit operator opt-in
+   (`--allow-unverified-version`, or `worker.continuous.allow_unverified_controller_version`), and the
+   override covers only those listed versions — not every newer console — with each gate reporting
+   `needs_evidence`. The published `v0.1.0a1` wheel has no such override, so on a 7.4.x console its
+   continuous path refuses; on that artifact the on-demand scope below is the end-to-end option.
+   Recording that as `blocked` or `not run` is honest, not broken.
 4. **On-demand test scope.** A single-use scope admits exactly one job for one camera and is not
    version-gated. It is useful for a first end-to-end caption, but it is not the continuous path, and
    its result must be labelled as an on-demand permit in the report. The
