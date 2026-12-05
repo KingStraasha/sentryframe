@@ -1,0 +1,10 @@
+camera,row,target_camera,window_ref,query_ref,control_kind,declared_at,declared_target_check,declared_witness_ref,declared_witness_camera,declared_witness_time,declared_witness_score,rechecked_at,rechecked_target_check,rechecked_witness_ref,rechecked_witness_camera,rechecked_witness_time,rechecked_witness_score,submitted_at,native_count,ui_behavior,broadening,decision
+C1,T2,,,,,,,,,,,,,,,,,,,,,
+C1,T3,,,,,,,,,,,,,,,,,,,,,
+C1,T4,,,,,,,,,,,,,,,,,,,,,
+C2,T2,,,,,,,,,,,,,,,,,,,,,
+C2,T3,,,,,,,,,,,,,,,,,,,,,
+C2,T4,,,,,,,,,,,,,,,,,,,,,
+C3,T2,,,,,,,,,,,,,,,,,,,,,
+C3,T3,,,,,,,,,,,,,,,,,,,,,
+C3,T4,,,,,,,,,,,,,,,,,,,,,

@@ -48,6 +48,31 @@ Lock the profile fingerprint, encoder revision, preprocessing, and
 tokenizer/text-policy identity. Do not change any of them through the run,
 reload, or restart.
 
+### Witness worksheet for the nine absence rows (7.4.114)
+
+Copy the [blank CSV](issue-21-private-witness-worksheet.csv) **outside the
+checkout** before the run. Never commit the completed copy. The first alias
+is the matrix camera; the target is the camera actually searched. Bind each row
+to its submitted query and half-open window privately. Use that exact query,
+the locked profile and native threshold 30 for both checks; a class label or
+raw cosine alone is not a threshold observation.
+
+| Row | Target check | Position of qualifying indexed witness |
+| --- | --- | --- |
+| T2 | Absent query has no eligible match in the searched camera/window | Another enrolled camera in the searched window matching the **absent query** at 30 or higher |
+| T3 | Wrong-camera target has neither the class nor a crop meeting 30 in the control window; record class-distinct vs scope-isolation design | A different enrolled camera in the same control window matching the positive query at 30 or higher |
+| T4 | Disjoint window does not overlap the original window and has no eligible match on the target | On the target camera **outside** the disjoint window, so ignoring time alone would reveal the match; a crop only on a different camera does not test time isolation |
+
+Record the inventory check and the private witness reference, camera, crop
+time and score at predeclaration. Immediately before **each** submission,
+recheck the target and that same indexed witness and record both again,
+with the check and submission times. Record which boundaries had witnesses;
+do not generalize to other cameras. If a necessary witness is unavailable
+or stale, mark the row inconclusive rather than substituting another query,
+loosening a filter or spending extra submissions to find a witness. Record
+native counts, UI behavior and any broadening separately from that decision.
+This blank worksheet neither grades results nor changes any historical row.
+
 ## Per-camera execution order
 
 Run the complete matrix once for `C1`, then independently for `C2` and `C3`.
