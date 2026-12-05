@@ -30,9 +30,10 @@ local-aikey check --config ./new-key/config.json
 The default listener is the advertised device IP, HTTPS port 8080. For a container
 whose published address differs from its internal listener, explicitly use
 `--bind 0.0.0.0` and choose `--https-port` to match the intended deployment. This
-does not open a firewall or configure port forwarding. An explicit
-`--ffmpeg-path /usr/bin/ffmpeg --request-mp4-exports` prepares the supported MP4
-export setting; the executable must exist in the eventual runtime. No executable
+does not open a firewall or configure port forwarding. New profiles request MP4 on supported video exports so FFmpeg can decode them.
+Use `--no-request-mp4-exports` to preserve the original export format. Existing
+profiles are unchanged. FFmpeg must be available in the eventual runtime; use
+`--ffmpeg-path /usr/bin/ffmpeg` to select an explicit executable. No executable
 or model is downloaded, run or tested by setup.
 
 Provider selection shares the existing [provider command](providers.md):

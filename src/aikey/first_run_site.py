@@ -170,7 +170,7 @@ class FirstRunSite(ControlSite):
                 "<label><input type='checkbox' name='allow_remote' value='yes'> Allow this non-loopback API</label>"
                 "<label><input type='checkbox' name='allow_insecure_http' value='yes'> Allow unencrypted remote HTTP</label>"
                 "<label>FFmpeg absolute path in eventual runtime (optional)<input name='ffmpeg_path' maxlength='1024'></label>"
-                "<label><input type='checkbox' name='request_mp4_exports' value='yes'> Request supported MP4 exports</label>"
+                "<label><input type='checkbox' name='request_mp4_exports' value='yes' checked> Request supported MP4 exports</label>"
                 "<label><input type='checkbox' name='acknowledge_destination' value='yes' required> "
                 "I reviewed this model/destination and its future media-sharing, retention and cost. "
                 "Create local files only; do not contact a controller or model.</label>"
