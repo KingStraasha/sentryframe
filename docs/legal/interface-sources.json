@@ -597,7 +597,7 @@
       "code_locations": [
         "src/aikey/aiport_candidate.py:3071",
         "src/aikey/aiport_candidate.py:99",
-        "src/aikey/aiport_ingest.py:631"
+        "src/aikey/aiport_ingest.py:639"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/ai-port-controller-contract.md#L34",

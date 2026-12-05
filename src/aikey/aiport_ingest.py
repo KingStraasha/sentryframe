@@ -601,6 +601,14 @@ class AiPortIngress:
             return {"status": "stopped", "usedPoints": 0}
         spec = _stream_spec(payload, camera_mac=self.camera_mac, source_ip=self.source_ip)
         async with self._lock:
+            # ONVIF has no staged observer or second capacity reservation. Do
+            # not retire the accepted stream (including one in backoff), or
+            # reuse a decoder whose cleanup has not been confirmed.
+            if require_ready and (
+                (self._desired_spec is not None and self._desired_spec != spec)
+                or (self._session is not None and self._desired_spec is None)
+            ):
+                raise IngressError("stream_stop_required")
             if self._session is not None:
                 if self._desired_spec == spec and self._session.spec == spec and self._session.healthy:
                     return {"status": "started", "usedPoints": spec.points}

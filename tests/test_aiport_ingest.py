@@ -473,6 +473,11 @@ async def test_a_stop_ends_the_retries_of_a_deferred_start(tmp_path):
                            ffmpeg_path=decoder, start_timeout=2)
     try:
         await ingress.control(start_payload())
+        watcher = ingress._restart_task
+        with pytest.raises(IngressError, match="stream_stop_required"):
+            await ingress.control(start_payload(uri="DifferentAlias456"), require_ready=True)
+        assert ingress._restart_task is watcher and not watcher.done()
+        assert ingress.reserved_points == 2 and ingress._session is None
         await ingress.control({"streaming": False, "deviceID": CAMERA_MAC})
         assert ingress.reserved_points == 0 and ingress._restart_task is None
     finally:
@@ -658,7 +663,29 @@ async def test_onvif_control_reports_actual_decoder_lifecycle(tmp_path, pooled, 
         assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 2}
         assert sink.messages[-1]["functionName"] == "EventAIPortStatus"
         assert ingress.latest_frame() == FRAME
-        process = ingress._session.process
+        session = ingress._session
+        process = session.process
+        watcher = ingress._restart_task
+        changed = start_payload(uri="DifferentAlias456", width=3840, height=2160)
+        args.unlink()
+        await command(61, start_payload())  # identical replay is still idempotent
+        assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 2}
+        await refusal(62, dict(changed, ip="192.168.10.99"), "stream_source_not_authorized")
+
+        # Cancellation while admission is queued must not disturb the owner.
+        async with ingress._lock:
+            queued = asyncio.create_task(service.ingress.control(changed, require_ready=True))
+            await asyncio.sleep(0)
+            assert not queued.done()
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+        await refusal(63, changed, "stream_stop_required")
+        assert not args.exists()  # no second observer/decoder was started
+        assert ingress._session is session and process.returncode is None
+        assert ingress._restart_task is watcher and not watcher.done()
+        assert ingress.latest_frame() == FRAME and ingress.reserved_points == 2
+
         async def unconfirmed_stop():
             raise IngressError("decoder_stop_timeout")
 
@@ -666,11 +693,16 @@ async def test_onvif_control_reports_actual_decoder_lifecycle(tmp_path, pooled, 
             patch.setattr(ingress._session, "close", unconfirmed_stop)
             await refusal(7, stop, "decoder_stop_timeout")
             assert process.returncode is None and ingress.reserved_points == 2
+            await refusal(71, changed, "stream_stop_required")
+            assert not args.exists()
         await command(8, stop)
         assert sink.messages[0]["statusCode"] == 0
         assert sink.messages[0]["payload"] == {"status": "stopped", "usedPoints": 0}
         assert process.returncode is not None and ingress._restart_task is None
         assert not ingress.list_streams()
+        await command(9, changed)
+        assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 5}
+        assert "DifferentAlias456" in args.read_text()
     finally:
         await service.ingress.close()
 
