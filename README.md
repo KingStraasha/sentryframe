@@ -56,6 +56,18 @@ chosen vision-capable model. Linux containers support AMD64 and ARM64 builds.
 Optional detectors, speech, face recognition and search need additional models
 or services. They are not installed or enabled by the base image.
 
+**Controller TLS on Python 3.13+:** Python 3.13 enables strict X.509 validation
+by default. [One 7.4.114 installation](https://github.com/Olli0103/unifi-protect-local-ai/issues/398)
+reported that its device-service certificate failed with `invalid CA certificate`
+on 3.13; Python 3.12.3 connected at that site. A successful trust import confirms
+the supplied fingerprint, not that the runtime will accept the certificate chain.
+If the control log shows `ControllerTLSInvalidCA` (the released 0.1.0a1 wheel
+only reports `ClientConnectorCertificateError`), check that the imported trust
+belongs to the **control** endpoint, not the web UI. Have the controller
+administrator check the chain and issuer CA constraints. If the endpoint
+certificate changes, verify the new fingerprint independently before updating
+trust. Do not clear strict verification or substitute a pin for chain validation.
+
 The service can receive camera media and send it to the configured provider.
 Use a local model server if you want to keep inference within your network;
 verify that it does not forward requests elsewhere. Hosted services may charge
