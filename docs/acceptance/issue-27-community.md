@@ -46,3 +46,18 @@ vision model with a larger budget returned a description.
 **Acceptance decision:** useful evidence for these workflows, not a community
 gate pass. The report does not document a published-release update, backup
 restore, or persisted caption readback. Callback success is not UI readback.
+
+## Same installation: published wheel on Protect 7.4.114
+
+[KingStraasha's follow-up (#398)](https://github.com/Olli0103/unifi-protect-local-ai/issues/398)
+supersedes the earlier report for this site; it is not a second installation.
+The tester verified the published `v0.1.0a1` wheel, adopted the Key, and restored
+the same identity from backup on Ubuntu AMD64 with Python 3.12.3.
+
+With MP4 exports enabled and a single-use caption permit, one event retained
+its description after Protect was reloaded. This is native readback, not a
+continuous-caption test. The trial did not exercise speech, a container
+installation, or an update between distinct published releases.
+
+**Acceptance decision:** partial report from one site. It does not satisfy
+the two-installation gate or add 7.4.114 to the validated version list.
