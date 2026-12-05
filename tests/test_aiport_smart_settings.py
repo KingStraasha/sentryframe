@@ -119,6 +119,29 @@ def test_accepts_camera_bound_full_frame_policy_without_retaining_raw_payload():
     assert not hasattr(policy, "zones")
 
 
+@pytest.mark.parametrize("zoom", [True, False])
+def test_inactive_ptz_is_equivalent_to_no_ptz(zoom):
+    raw = full_frame_policy()
+    expected = parse_smart_settings(raw, camera_mac=CAMERA)
+    raw["enablePTZAutoTracking"] = {"objectTypes": [], "allowZoom": zoom}
+    assert parse_smart_settings(raw, camera_mac=CAMERA) == expected
+
+
+@pytest.mark.parametrize("value", [
+    {"objectTypes": ["vehicle"], "allowZoom": False},
+    {"objectTypes": [], "allowZoom": False, "unknown": True},
+    {"objectTypes": []}, {"allowZoom": False},
+    {"objectTypes": {}, "allowZoom": True},
+    {"objectTypes": [], "allowZoom": 0},
+    {"objectTypes": [], "allowZoom": 1},
+    {"objectTypes": [], "allowZoom": "false"},
+])
+def test_rejects_active_or_malformed_ptz(value):
+    raw = dict(full_frame_policy(), enablePTZAutoTracking=value)
+    with pytest.raises(SmartSettingsError, match="^unsupported_smart_feature:advanced$"):
+        parse_smart_settings(raw, camera_mac=CAMERA)
+
+
 def test_ignores_valid_empty_secondary_lens_placeholder_only():
     raw = full_frame_policy()
     raw["enableSmartDetect"] = ["person", "vehicle", "animal"]
