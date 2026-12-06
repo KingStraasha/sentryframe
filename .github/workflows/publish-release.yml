@@ -845,6 +845,11 @@ jobs:
             f.write("\nCandidate manifest SHA-256: `"+hashlib.sha256(p.read_bytes()).hexdigest()+"`\n")
         PY
   publish:
+    # The package profile intentionally skips transitive image dependencies.
+    # Require both direct prerequisites without the implicit success() check.
+    if: >-
+      ${{ !cancelled() && inputs.publish && needs.reserve.result == 'success'
+      && needs.assemble.result == 'success' }}
     needs:
     - reserve
     - assemble

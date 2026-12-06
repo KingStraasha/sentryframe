@@ -112,6 +112,11 @@ def workflow_policy(value, *, publisher=False):
                 "&& ((inputs.profile == 'package' && needs.images.result == 'skipped') "
                 "|| (inputs.profile == 'image' && needs.images.result == 'success'))"
             )
+        elif name == "publish":
+            assert " ".join(job["if"].split()) == (
+                "${{ !cancelled() && inputs.publish && needs.reserve.result == 'success' "
+                "&& needs.assemble.result == 'success' }}"
+            )
         elif name not in ("qualify", "reserve"):
             assert job.get("if") is None
         if name == "images":
