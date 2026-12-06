@@ -63,9 +63,9 @@ def copy_file(source, destination, limit=TOTAL_LIMIT):
     return {"bytes": total, "sha256": digest.hexdigest()}
 
 
-def project_archive(root, path):
+def project_archive(root, path, *, revision="HEAD"):
     with Path(path).open("xb") as output:
-        subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=root,
+        subprocess.run(["git", "archive", "--format=tar", revision], cwd=root,
                        stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=30)
     return file_info(path, 64 * 1024**2)["sha256"]
 
@@ -241,6 +241,27 @@ def unpack_regular(archive, unpacked):
     return seen
 
 
+def join_parts(directory, value, archive):
+    """Reassemble parts from a checked index and verify individual and aggregate bytes."""
+    digest = hashlib.sha256()
+    with archive.open("xb") as output:
+        for part in value["parts"]:
+            require(file_info(directory / part["name"], PART_LIMIT)
+                    == {"bytes": part["bytes"], "sha256": part["sha256"]},
+                    "source_delivery_part_bytes_mismatch")
+            with checked_file(directory / part["name"], PART_LIMIT) as source:
+                copied, part_digest = 0, hashlib.sha256()
+                while raw := source.read(1024**2):
+                    copied += len(raw)
+                    require(copied <= part["bytes"], "source_delivery_part_growth_refused")
+                    part_digest.update(raw)
+                    digest.update(raw)
+                    output.write(raw)
+                require(copied == part["bytes"] and part_digest.hexdigest() == part["sha256"],
+                        "source_delivery_digest_mismatch")
+    require(digest.hexdigest() == value["sha256"], "source_delivery_digest_mismatch")
+
+
 def validate(root, directory, plan):
     """Reconstruct only bounded regular files, then rerun the actual inventory checker."""
     directory = Path(directory)
@@ -248,23 +269,7 @@ def validate(root, directory, plan):
     with tempfile.TemporaryDirectory(prefix="source-delivery-") as temporary:
         stage = Path(temporary)
         archive = stage / "bundle.tar"
-        digest = hashlib.sha256()
-        with archive.open("xb") as output:
-            for part in value["parts"]:
-                require(file_info(directory / part["name"], PART_LIMIT)
-                        == {"bytes": part["bytes"], "sha256": part["sha256"]},
-                        "source_delivery_part_bytes_mismatch")
-                with checked_file(directory / part["name"], PART_LIMIT) as source:
-                    copied, part_digest = 0, hashlib.sha256()
-                    while raw := source.read(1024**2):
-                        copied += len(raw)
-                        require(copied <= part["bytes"], "source_delivery_part_growth_refused")
-                        part_digest.update(raw)
-                        digest.update(raw)
-                        output.write(raw)
-                    require(copied == part["bytes"] and part_digest.hexdigest() == part["sha256"],
-                            "source_delivery_digest_mismatch")
-        require(digest.hexdigest() == value["sha256"], "source_delivery_digest_mismatch")
+        join_parts(directory, value, archive)
         unpacked = stage / "unpacked"
         seen = unpack_regular(archive, unpacked)
         result = report(root, unpacked, plan)
