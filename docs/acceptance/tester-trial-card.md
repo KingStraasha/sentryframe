@@ -46,9 +46,10 @@ hostnames, addresses or credentials.
 3. **Version-gated captions, and no override on the published wheel.** Continuous captioning is
    admitted only on console versions with published evidence. On `main`, a listed unverified version
    (`7.4.110`, `7.4.114`) can be admitted with an explicit operator opt-in
-   (`--allow-unverified-version`, or `worker.continuous.allow_unverified_controller_version`), and the
+   (`worker.continuous.allow_unverified_controller_version`), and the
    override covers only those listed versions — not every newer console — with each gate reporting
-   `needs_evidence`. The published `v0.1.0a1` wheel has no such override, so on a 7.4.x console its
+   `needs_evidence`. The `inventory --allow-unverified-version` flag only affects inventory.
+   The published `v0.1.0a1` wheel has no such override, so on a 7.4.x console its
    continuous path refuses; on that artifact the on-demand scope below is the end-to-end option.
    Recording that as `blocked` or `not run` is honest, not broken.
 4. **On-demand test scope.** A single-use scope admits exactly one job for one camera and is not
