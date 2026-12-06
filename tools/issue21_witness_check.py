@@ -33,7 +33,7 @@ ABSENCE_REQUIRED = frozenset({
     "rechecked_witness_ref", "rechecked_witness_camera", "rechecked_witness_time",
     "rechecked_witness_score", "recheck_console_get", "charged_camera",
     "witness_similarity_source", "submitted_at", "native_count", "ui_behavior",
-    "broadening", "effective_threshold", "decision",
+    "broadening", "effective_threshold", "decision", "ui_count",
 })
 
 BASELINE_REQUIRED = frozenset({
@@ -70,13 +70,6 @@ def _at_threshold(value: str | None) -> bool:
     except ValueError:
         return False
     return math.isfinite(score) and score >= 30
-
-
-def _ui_zero_results(value: str | None) -> bool:
-    """A T2 pass needs a structured zero-result outcome, not just a native count."""
-    text = (value or "").strip().lower()
-    return bool(text) and any(marker in text for marker in
-                              ("no results", "zero results", "0 results", "empty"))
 
 
 def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
@@ -182,9 +175,9 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 violations.append(f"{slot}: pass without a submission time")
             if (row.get("native_count") or "").strip() != "0":
                 violations.append(f"{slot}: an absence row passes only with a zero native count")
-            if key[1] == "T2" and not _ui_zero_results(row.get("ui_behavior")):
+            if key[1] == "T2" and (row.get("ui_count") or "").strip() != "0":
                 violations.append(
-                    f"{slot}: a T2 pass needs a zero-result UI outcome, not only a zero native count")
+                    f"{slot}: a T2 pass needs a recorded zero UI count, not only a zero native count")
             if (row.get("broadening") or "").strip().lower() not in {"no", "none"}:
                 violations.append(f"{slot}: pass requires broadening recorded as no")
             if (row.get("witness_similarity_source") or "").strip() == "local-diagnostic":

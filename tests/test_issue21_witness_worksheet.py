@@ -14,7 +14,7 @@ BASELINE_PATH = ROOT / "docs" / "planning" / "issue-21-private-baseline-workshee
 
 ABSENCE_ADDED = (
     "row_kind", "recheck_console_get", "charged_camera",
-    "witness_similarity_source", "session_epoch", "effective_threshold",
+    "witness_similarity_source", "session_epoch", "effective_threshold", "ui_count",
 )
 BASELINE_COLUMNS = (
     "camera", "window_ref", "query_ref", "threshold", "declared_at",
@@ -87,7 +87,7 @@ def _absence_row(camera, row, **overrides):
         "rechecked_witness_camera": witness, "rechecked_witness_time": "t3",
         "rechecked_witness_score": "30", "recheck_console_get": "yes",
         "charged_camera": witness, "witness_similarity_source": "console", "submitted_at": "t4",
-        "native_count": "0", "ui_behavior": "no results", "broadening": "no",
+        "native_count": "0", "ui_count": "0", "ui_behavior": "no results", "broadening": "no",
         "decision": "pass", "session_epoch": "e1", "effective_threshold": "30",
     }
     filled.update(overrides)
@@ -295,13 +295,12 @@ def test_definitive_outcome_requires_the_recorded_target_checks():
         "absence") == []
 
 
-def test_a_t2_pass_needs_a_zero_result_ui_outcome():
+def test_a_t2_pass_needs_an_explicit_zero_ui_count():
     check = _checker()
-    assert any("zero-result UI outcome" in v for v in
-               check.validate([_absence_row("C1", "T2", ui_behavior="")], "absence"))
-    assert any("zero-result UI outcome" in v for v in
-               check.validate([_absence_row("C1", "T2", ui_behavior="results shown")], "absence"))
-    assert check.validate([_absence_row("C1", "T2", ui_behavior="no results")], "absence") == []
+    for count in ("", "1", "unknown"):
+        row = _absence_row("C1", "T2", ui_count=count, ui_behavior="not empty; 10 results")
+        assert any("recorded zero UI count" in v for v in check.validate([row], "absence"))
+    assert check.validate([_absence_row("C1", "T2", ui_count="0", ui_behavior="")], "absence") == []
 
 
 def test_a_broadened_positive_row_always_fails():

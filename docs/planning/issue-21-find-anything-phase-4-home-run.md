@@ -86,6 +86,10 @@ loosening a filter or spending extra submissions to find a witness. Record
 native counts, UI behavior and any broadening separately from that decision.
 This blank worksheet neither grades results nor changes any historical row.
 
+For a T2 pass, record the observed UI result count as `ui_count=0`
+in addition to `native_count=0`. Use `ui_behavior` solely for notes. If the
+UI count was not observed, leave it blank; do not infer zero or rerun.
+
 ## Per-camera execution order
 
 Run the complete matrix once for `C1`, then independently for `C2` and `C3`.
