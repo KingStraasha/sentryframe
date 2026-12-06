@@ -3,10 +3,7 @@
 Use this guide only when the installation owner is present, has authorized the
 run, and has an approved recovery path. It is a practical checklist for the
 bounded native acceptance run; the normative requirements are the frozen `7.4.114`
-acceptance contract in `docs/planning/issue-21-find-anything-phase-0-protect-7.4.114.md`
-(the revision reviewed for this run is pinned at
-[`1ed94ff1`](https://github.com/Olli0103/unifi-protect-local-ai/blob/1ed94ff1b957f6b0e2f76b2bbcbf2093441c66ce/docs/planning/issue-21-find-anything-phase-0-protect-7.4.114.md),
-the same text now in the tree),
+acceptance contract in [Phase 0](issue-21-find-anything-phase-0-protect-7.4.114.md),
 which replaces the `7.3.74` thresholds and adds its own control rules.
 
 Do not put controller addresses, credentials, certificate pins, browser
@@ -65,7 +62,8 @@ python tools/issue21_witness_check.py /path/outside/checkout/baseline.csv --kind
 The checker prints row slots and broken rules only — it never echoes witness
 references, ids, queries or timestamps, and it writes nothing. A clean run means
 the private record does not contradict this contract; it is not acceptance
-evidence by itself.
+evidence by itself. Record the observed effective threshold for each definitive
+absence result. If it cannot be verified as 30, record the row as inconclusive.
 
 The first alias is the matrix camera; the target is the camera actually searched. Bind each row
 to its submitted query and half-open window privately. Use that exact query,
@@ -112,7 +110,9 @@ is being run:
 | B — local rechecks (fallback, not authorized for this run) | 5 | none | 2, but a third of the absence rows would be inconclusive |
 
 Before the first submission, write the planned charge per camera in the private
-record and check it with `tools/issue21_witness_check.py --cap 8`; the assignment
+record. Mark each planned absence row `not-run`, fill its target, declared
+witness and charged camera, and set `recheck_console_get=yes`. Then check it with
+`python tools/issue21_witness_check.py /path/outside/checkout/absence.csv --planned --cap 8`; the assignment
 must let each camera carry at most 8, which means `T2` witnesses on the next
 camera and `T3` witnesses on the one after. Record a row that would need a second
 attempt as observed instead of resubmitting it.

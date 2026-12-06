@@ -33,7 +33,7 @@ ABSENCE_REQUIRED = frozenset({
     "rechecked_witness_ref", "rechecked_witness_camera", "rechecked_witness_time",
     "rechecked_witness_score", "recheck_console_get", "charged_camera",
     "witness_similarity_source", "submitted_at", "native_count", "ui_behavior",
-    "broadening", "decision",
+    "broadening", "effective_threshold", "decision",
 })
 
 BASELINE_REQUIRED = frozenset({
@@ -74,7 +74,8 @@ def _at_threshold(value: str | None) -> bool:
 
 def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                           restart_readbacks: int = DEFAULT_RESTART_READBACKS,
-                          baseline_rows: int = DEFAULT_BASELINE_ROWS) -> list[str]:
+                          baseline_rows: int = DEFAULT_BASELINE_ROWS,
+                          *, planned: bool = False) -> list[str]:
     """Return human-readable violations; an empty list means the record is admissible."""
     violations: list[str] = []
     seen: set[tuple[str, str]] = set()
@@ -98,7 +99,7 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
         if decision not in DECISIONS:
             violations.append(f"{slot}: decision must be one of {sorted(DECISIONS)}")
             continue
-        if decision == "not-run":
+        if decision == "not-run" and not planned:
             continue
 
         target = (row.get("target_camera") or "").strip()
@@ -106,7 +107,7 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
         rechecked = (row.get("rechecked_witness_camera") or "").strip()
         if target not in CAMERAS:
             violations.append(f"{slot}: submission needs a declared target camera")
-        elif not _blank(row, "submitted_at"):
+        elif planned or not _blank(row, "submitted_at"):
             charges[target] += 1
         recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
         if recheck_is_console:
@@ -118,6 +119,13 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 charges[charged] += 1
                 if charged != witness or (rechecked and charged != rechecked):
                     violations.append(f"{slot}: charge the actual witness camera")
+
+        if planned and not recheck_is_console:
+            violations.append(f"{slot}: ledger A requires a planned console witness recheck")
+        if planned and decision == "not-run":
+            if witness not in CAMERAS or (witness == target) != (key[1] == "T4"):
+                violations.append(f"{slot}: planned witness placement does not test the stated filter")
+            continue
 
         if decision != "inconclusive" and _blank(row, "declared_at", "declared_witness_ref", "declared_witness_camera"):
             violations.append(f"{slot}: predeclared witness is incomplete")
@@ -138,6 +146,10 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
         if broadened and decision != "inconclusive":
             violations.append(f"{slot}: a threshold broadening is inconclusive")
         if decision in {"pass", "fail"}:
+            if not recheck_is_console or (row.get("witness_similarity_source") or "").strip() != "console":
+                violations.append(f"{slot}: a definitive outcome needs a charged console recheck")
+            if (row.get("effective_threshold") or "").strip() != "30":
+                violations.append(f"{slot}: a definitive outcome needs verified effective threshold 30")
             if not all(_at_threshold(row.get(field)) for field in
                        ("declared_witness_score", "rechecked_witness_score")):
                 violations.append(f"{slot}: both witness scores must meet threshold 30")
@@ -160,6 +172,8 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 violations.append(
                     f"{slot}: a local diagnostic reading cannot carry a passing absence row")
 
+    if planned and seen != {(camera, label) for camera in CAMERAS for label in ABSENCE_ROWS}:
+        violations.append("preflight requires all nine declared matrix slots")
     for camera in CAMERAS:
         total = charges[camera] + baseline_rows + restart_readbacks
         if total > cap:
@@ -220,10 +234,11 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
 
 def validate(rows: list[dict[str, str]], kind: str, cap: int = DEFAULT_CAP,
              restart_readbacks: int = DEFAULT_RESTART_READBACKS,
-             baseline_rows: int = DEFAULT_BASELINE_ROWS) -> list[str]:
+             baseline_rows: int = DEFAULT_BASELINE_ROWS,
+             *, planned: bool = False) -> list[str]:
     if kind == "absence":
         return validate_absence_rows(rows, cap=cap, restart_readbacks=restart_readbacks,
-                                     baseline_rows=baseline_rows)
+                                     baseline_rows=baseline_rows, planned=planned)
     if kind == "baseline":
         return validate_baseline_rows(rows)
     raise ValueError(f"unknown worksheet kind: {kind}")
@@ -244,10 +259,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="post-restart positive readbacks planned per camera (1 in the contract)")
     parser.add_argument("--baseline-rows", type=int, default=DEFAULT_BASELINE_ROWS,
                         help="positive baseline rows planned per camera (R0, 1 in the contract)")
+    parser.add_argument("--planned", action="store_true",
+                        help="count planned absence submissions even without timestamps")
     args = parser.parse_args(argv)
+    if args.planned and args.kind != "absence":
+        parser.error("--planned requires --kind absence")
     violations = validate(load(args.worksheet), args.kind, cap=args.cap,
                           restart_readbacks=args.restart_readbacks,
-                          baseline_rows=args.baseline_rows)
+                          baseline_rows=args.baseline_rows, planned=args.planned)
     for violation in violations:
         print(violation)
     print(f"{len(violations)} violation(s)")

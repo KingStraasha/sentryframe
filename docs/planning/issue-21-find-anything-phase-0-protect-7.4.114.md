@@ -293,8 +293,8 @@ excluded from the cap but are still recorded.
    (`R0` baseline with a required navigation observation, then camera-only `F1`,
    then time-only `F2`), define `top five` against the measured time-ordered
    `order_idx`, record an absence-row threshold broadening as `inconclusive`
-   rather than a pass or a failure, and state the submission ledger that spends
-   the seven-submission cap exactly. They add requirements for the next run; they
+   rather than a pass or a failure, and state the submission ledger. The original seven-per-camera cap was
+   superseded by the ledger A decision below. They add requirements for the next run; they
    do not regrade the 3 December rows.
 6. Ledger decision (2026-12-05): the installation owner adopted **ledger A** —
    console witness rechecks at `30`, per-camera cap raised from `7` to **`8`**,

@@ -14,7 +14,7 @@ BASELINE_PATH = ROOT / "docs" / "planning" / "issue-21-private-baseline-workshee
 
 ABSENCE_ADDED = (
     "row_kind", "recheck_console_get", "charged_camera",
-    "witness_similarity_source", "session_epoch",
+    "witness_similarity_source", "session_epoch", "effective_threshold",
 )
 BASELINE_COLUMNS = (
     "camera", "window_ref", "query_ref", "threshold", "declared_at",
@@ -82,7 +82,7 @@ def _absence_row(camera, row, **overrides):
         "rechecked_witness_score": "30", "recheck_console_get": "yes",
         "charged_camera": witness, "witness_similarity_source": "console", "submitted_at": "t4",
         "native_count": "0", "ui_behavior": "no results", "broadening": "no",
-        "decision": "pass", "session_epoch": "e1",
+        "decision": "pass", "session_epoch": "e1", "effective_threshold": "30",
     }
     filled.update(overrides)
     return filled
@@ -232,3 +232,35 @@ def test_baseline_privacy_threshold_and_rank():
     leaked = "private-camera-identifier"
     result = check.validate([_baseline_row(leaked)], "baseline")
     assert result and all(leaked not in violation for violation in result)
+
+
+def test_planned_unsubmitted_rows_still_charge_actual_queried_camera():
+    check = _checker()
+    rows = [
+        _absence_row(camera, slot, target_camera="C3", charged_camera="C2",
+                     decision="not-run", submitted_at="")
+        for camera, slot in (("C1", "T2"), ("C1", "T3"), ("C2", "T2"))
+    ]
+    assert check.validate(rows, "absence", cap=4) == []
+    failures = check.validate(rows, "absence", cap=4, planned=True)
+    assert any("C3: 5 charged submissions" in failure for failure in failures)
+    assert any("C2: 5 charged submissions" in failure for failure in failures)
+
+
+def test_console_score_without_charged_recheck_cannot_pass():
+    check = _checker()
+    failures = check.validate(
+        [_absence_row("C1", "T2", recheck_console_get="no")], "absence")
+    assert any("needs a charged console recheck" in failure for failure in failures)
+
+def test_planned_mode_rejects_an_incomplete_matrix():
+    assert "preflight requires all nine declared matrix slots" in _checker().validate(
+        [], "absence", planned=True)
+
+
+def test_absence_result_requires_verified_effective_threshold():
+    check = _checker()
+    for threshold in ("", "29"):
+        failures = check.validate(
+            [_absence_row("C1", "T2", effective_threshold=threshold)], "absence")
+        assert any("verified effective threshold 30" in failure for failure in failures)
