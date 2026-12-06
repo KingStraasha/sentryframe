@@ -115,6 +115,63 @@ manifest before startup, including image, user, state bind, network and address.
 Use the [existing-runtime layout input](aiport-nas-compose.md#explicit-existing-nas-runtime-layout)
 only for a separately reviewed model mount or internal health network.
 
+### Offline preparation with an already verified Linux image
+
+You can prepare a plan, provision a slot, and generate its Compose manifest
+without host Python or building the image. Save the [Bash helper](../tools/install/port-tool)
+from the reviewed revision. Set `PORT_ROOT` to the canonical absolute path of
+a dedicated directory owned by your non-root account (mode 0700, not your
+home). Place the verified public control certificate there along with either
+your reviewed plan or your private preflight inventory. **Leave `slot-1` absent for a new identity.**
+Never delete an existing identity to retry. Use native Linux Docker with
+ordinary UID mapping at `/var/run/docker.sock`. Load the verified image into
+that daemon: the helper does not use the selected Docker context or
+`DOCKER_HOST`. Keep both `plan.json` and `control-leaf.pem` owned by the
+invoking account with mode 0600; mode 0700 on the directory alone is not
+sufficient. No checkout or host Python is needed for these steps.
+
+Set `PORT_TOOL` to the absolute path of your saved helper, `PORT_IMAGE` to
+the independently verified, already-local Port registry digest, and the
+controller address, verified pin, host address, subnet, gateway and Ethernet
+interface to the values established in steps 2–3.
+
+**Inventory instead of a plan?** Before provisioning, put the private preflight
+in `$PORT_ROOT/inventory.json` (mode 0600) and set `PORT_IP` and `KEY_IP` to
+the reserved Port and Key addresses. This one-Port example uses no live inventory.
+Use a verified image with planner `--output` support. It publishes only a complete
+plan and refuses to replace an existing file. Review the plan before continuing.
+
+```bash
+(
+  set -eu
+  export PORT_ROOT PORT_IMAGE
+  bash "${PORT_TOOL:?}" local-aiport-plan --inventory "${PORT_ROOT:?}/inventory.json" \
+    --camera-scope legacy-and-g3-g5 --ai-port-ip "${PORT_IP:?}" --ai-key-ip "${KEY_IP:?}" \
+    --output "$PORT_ROOT/plan.json"
+)
+```
+
+With a reviewed plan in place, run in a fresh Bash:
+
+```bash
+set -eu
+: "${PORT_ROOT:?}" "${PORT_TOOL:?}" "${PORT_IMAGE:?}" "${CONTROLLER_IP:?}" "${CONTROL_PIN:?}"
+: "${HOST_IP:?}" "${LAN_CIDR:?}" "${LAN_GATEWAY:?}" "${LAN_INTERFACE:?}"
+export PORT_ROOT PORT_IMAGE
+bash "$PORT_TOOL" local-aiport-provision --plan "$PORT_ROOT/plan.json" --slot 1 \
+  --state-dir "$PORT_ROOT/slot-1" --controller "$CONTROLLER_IP" \
+  --controller-cert-file "$PORT_ROOT/control-leaf.pem" --controller-pin "$CONTROL_PIN"
+bash "$PORT_TOOL" local-aiport-nas-compose --plan "$PORT_ROOT/plan.json" \
+  --slot-state "1=$PORT_ROOT/slot-1" --controller-ip "$CONTROLLER_IP" --controller-pin "$CONTROL_PIN" \
+  --nas-ip "$HOST_IP" --subnet "$LAN_CIDR" --gateway "$LAN_GATEWAY" --parent "$LAN_INTERFACE" \
+  --image "$PORT_IMAGE" --uid "$(id -u)" --gid "$(id -g)" --output "$PORT_ROOT/compose.json"
+```
+
+The helper mounts the private parent at the identical absolute guest path.
+Neither network access nor a Docker socket is provided to the guest. The
+output is a manifest for review, not a deployment; live inventory and host
+reconciliation remain separate steps.
+
 ## 5. Start, adopt and configure one camera
 
 Starting makes real controller connections and can create a pending device:

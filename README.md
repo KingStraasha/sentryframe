@@ -56,6 +56,33 @@ chosen vision-capable model. Linux containers support AMD64 and ARM64 builds.
 Optional detectors, speech, face recognition and search need additional models
 or services. They are not installed or enabled by the base image.
 
+**Controller TLS compatibility:** In a [Protect 7.4.114 field comparison](https://github.com/Olli0103/unifi-protect-local-ai/issues/398#issuecomment-7440634954),
+both runtimes contacted the same control endpoint and matched the imported
+fingerprint. The controller presented an X.509 v1 certificate without Basic
+Constraints. The tests used the same project revision, not the released wheel.
+
+| Runtime | OpenSSL | Result on this controller |
+| --- | --- | --- |
+| CPython 3.12.16 | 3.0.22 | TLS 1.3 succeeded. The controller then returned HTTP 401 for the unadopted test identity. |
+| CPython 3.13.5 | 3.5.6 | Strict verification rejected the handshake before HTTP (`ControllerTLSInvalidCA`). |
+
+For this controller, the first combination also connected with the adopted
+identity. This is not a general Python version limit: both OpenSSL and the
+default verification flags differed. If you see a certificate error (the
+0.1.0a1 wheel reports `ClientConnectorCertificateError`), record the Python
+and OpenSSL versions used by the service and check the certificate for the
+**control** endpoint, not the web UI. Verify any changed fingerprint
+independently. Keep certificate and hostname verification and the pin enabled;
+a matching fingerprint alone does not establish a valid TLS connection.
+
+**Before adoption:** In the [7.4.114 trial](https://github.com/Olli0103/unifi-protect-local-ai/issues/398),
+the new Key repeatedly logged `Control connection failed (ContractError)` before
+adoption. The operator adopted it through the normal Protect interface and then
+confirmed both `adopted: true` and `connected: true`. The message alone does
+not establish that adoption failed or succeeded. If it persists after adoption,
+or the diagnostic names a certificate error, investigate the control connection
+rather than treating it as a normal startup retry.
+
 The service can receive camera media and send it to the configured provider.
 Use a local model server if you want to keep inference within your network;
 verify that it does not forward requests elsewhere. Hosted services may charge

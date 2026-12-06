@@ -473,6 +473,11 @@ async def test_a_stop_ends_the_retries_of_a_deferred_start(tmp_path):
                            ffmpeg_path=decoder, start_timeout=2)
     try:
         await ingress.control(start_payload())
+        watcher = ingress._restart_task
+        with pytest.raises(IngressError, match="stream_stop_required"):
+            await ingress.control(start_payload(uri="DifferentAlias456"), require_ready=True)
+        assert ingress._restart_task is watcher and not watcher.done()
+        assert ingress.reserved_points == 2 and ingress._session is None
         await ingress.control({"streaming": False, "deviceID": CAMERA_MAC})
         assert ingress.reserved_points == 0 and ingress._restart_task is None
     finally:
@@ -608,5 +613,167 @@ async def test_a_plate_camera_decodes_its_twin_at_native_width(tmp_path):
         graph = json.loads(args_file.read_text())
         graph = graph[graph.index("-filter_complex") + 1]
         assert "min(iw,3840)" in graph and "min(iw,1280)" in graph
+    finally:
+        await pool.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pooled", [False, True])
+async def test_onvif_control_reports_actual_decoder_lifecycle(tmp_path, pooled, monkeypatch):
+    from test_aiport_compatibility_fixtures import Sink
+
+    decoder, args = fake_decoder(tmp_path, emit_frame=False)
+    config = fixture_state(tmp_path)
+    policy = {"camera_mac": CAMERA_MAC, "source_ip": SOURCE_IP, "ffmpeg_path": decoder}
+    config.update({"paired_streams": [policy]} if pooled else {"paired_stream": policy})
+    service = CandidateService(config, tmp_path)
+    sink = Sink()
+    ingress = service.ingress._ingresses[CAMERA_MAC] if pooled else service.ingress
+    ingress.start_timeout = 0.4
+
+    async def command(n, payload):
+        sink.messages.clear()
+        await service._handle_diagnostic_frame(sink, json.dumps({
+            "functionName": "OnvifStreamControl", "messageId": n, "payload": payload}).encode())
+        assert "SyntheticAlias123" not in repr(sink.messages)
+        if sink.messages:
+            assert sink.messages[0]["functionName"] == "OnvifStreamControl"
+            assert sink.messages[0]["inResponseTo"] == n
+
+    async def refusal(n, payload, reason):
+        await command(n, payload)
+        assert len(sink.messages) == 1
+        assert sink.messages[0]["statusCode"] != 0
+        assert sink.messages[0]["payload"] == {"description": reason}
+
+    stop = {"streaming": False, "deviceID": CAMERA_MAC}
+    try:
+        await command(1, start_payload())
+        assert not sink.messages
+        service._params_agreed = True
+        await refusal(2, stop, "stream_not_running")
+        await refusal(3, start_payload(deviceID="2A1122334456"), "camera_not_authorized")
+        await refusal(4, start_payload(ip="192.168.10.99"), "stream_source_not_authorized")
+        assert not args.exists()
+        await refusal(5, start_payload(), "stream_start_timeout")
+        assert args.exists() and ingress._restart_task is None and not ingress.reserved_points
+        fake_decoder(tmp_path)
+        await command(6, start_payload())
+        assert sink.messages[0]["statusCode"] == 0
+        assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 2}
+        assert sink.messages[-1]["functionName"] == "EventAIPortStatus"
+        assert ingress.latest_frame() == FRAME
+        session = ingress._session
+        process = session.process
+        watcher = ingress._restart_task
+        changed = start_payload(uri="DifferentAlias456", width=3840, height=2160)
+        args.unlink()
+        await command(61, start_payload())  # identical replay is still idempotent
+        assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 2}
+        await refusal(62, dict(changed, ip="192.168.10.99"), "stream_source_not_authorized")
+
+        # Cancellation while admission is queued must not disturb the owner.
+        async with ingress._lock:
+            queued = asyncio.create_task(service.ingress.control(changed, require_ready=True))
+            await asyncio.sleep(0)
+            assert not queued.done()
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+        await refusal(63, changed, "stream_stop_required")
+        assert not args.exists()  # no second observer/decoder was started
+        assert ingress._session is session and process.returncode is None
+        assert ingress._restart_task is watcher and not watcher.done()
+        assert ingress.latest_frame() == FRAME and ingress.reserved_points == 2
+
+        async def unconfirmed_stop():
+            raise IngressError("decoder_stop_timeout")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ingress._session, "close", unconfirmed_stop)
+            await refusal(7, stop, "decoder_stop_timeout")
+            assert process.returncode is None and ingress.reserved_points == 2
+            await refusal(71, changed, "stream_stop_required")
+            assert not args.exists()
+        await command(8, stop)
+        assert sink.messages[0]["statusCode"] == 0
+        assert sink.messages[0]["payload"] == {"status": "stopped", "usedPoints": 0}
+        assert process.returncode is not None and ingress._restart_task is None
+        assert not ingress.list_streams()
+        await command(9, changed)
+        assert sink.messages[0]["payload"] == {"status": "started", "usedPoints": 5}
+        assert "DifferentAlias456" in args.read_text()
+    finally:
+        await service.ingress.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_reset_keeps_only_unconfirmed_decoder_and_accepts_retry(tmp_path, monkeypatch):
+    from test_aiport_compatibility_fixtures import Sink
+
+    decoder, _ = fake_decoder(tmp_path)
+    other = "2A1122334466"
+    config = fixture_state(tmp_path)
+    config["paired_streams"] = [{"camera_mac": mac, "source_ip": SOURCE_IP,
+                                 "ffmpeg_path": decoder} for mac in (CAMERA_MAC, other)]
+    service = CandidateService(config, tmp_path)
+    pool = service.ingress
+    sink = Sink()
+    service._params_agreed = True
+
+    async def reset(n):
+        sink.messages.clear()
+        await service._handle_diagnostic_frame(sink, json.dumps({
+            "functionName": "ResetAIPortStreams", "messageId": n, "payload": {}}).encode())
+        return next(m for m in sink.messages if m.get("inResponseTo") == n)
+
+    async def fail():
+        raise IngressError("decoder_stop_timeout")
+
+    try:
+        for mac in (CAMERA_MAC, other):
+            await pool.control(start_payload(deviceID=mac))
+        with monkeypatch.context() as patch:
+            patch.setattr(pool._ingresses[CAMERA_MAC]._session, "close", fail)
+            assert (await reset(31))["statusCode"] != 0
+            assert pool._ingresses[other].reserved_points == 0
+            assert pool._ingresses[CAMERA_MAC].reserved_points == 2
+        assert (await reset(32))["statusCode"] == 0
+        assert pool.reserved_points == 0
+    finally:
+        await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_undecodable_added_camera_preserves_existing_decoder(tmp_path):
+    """Shared Mac/NAS ingest boundary; neither fixture contacts a camera."""
+    healthy_dir = tmp_path / "healthy"
+    candidate_dir = tmp_path / "candidate"
+    healthy_dir.mkdir()
+    candidate_dir.mkdir()
+    healthy, _ = fake_decoder(healthy_dir)
+    candidate, attempted = fake_decoder(candidate_dir, emit_frame=False,
+                                        stderr_text="Could not find codec parameters")
+    candidate_mac = "2A1122334466"
+    pool = AiPortIngressPool([
+        {"camera_mac": CAMERA_MAC, "source_ip": SOURCE_IP, "ffmpeg_path": healthy},
+        {"camera_mac": candidate_mac, "source_ip": SOURCE_IP, "ffmpeg_path": candidate},
+    ])
+    try:
+        await pool.control(start_payload(), require_ready=True)
+        session = pool._ingresses[CAMERA_MAC]._session
+        assert session is not None and session.healthy
+        process = session.process
+        assert process is not None and process.returncode is None
+
+        with pytest.raises(IngressError, match="stream_ended"):
+            await pool.control(start_payload(deviceID=candidate_mac), require_ready=True)
+
+        assert attempted.is_file()
+        assert "codec_parameters_missing" in pool._ingresses[candidate_mac].last_decoder_error_markers
+        assert pool._ingresses[CAMERA_MAC]._session is session
+        assert session.process is process and process.returncode is None and session.healthy
+        assert pool.list_streams() == [{"deviceID": CAMERA_MAC, "points": 2}]
+        assert pool.reserved_points == 2
     finally:
         await pool.close()

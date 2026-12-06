@@ -331,3 +331,24 @@ def test_onvif_slots_are_planned_but_marked_not_deployable():
     assert by_kind["onvif"]["blocked_by"] == "onvif_ingest_not_implemented"
     # Separation is unchanged: one slot per source kind, never shared.
     assert all(len({item["source_kind"]}) == 1 for item in plan["instances"])
+
+
+@pytest.mark.parametrize("invalid", [None, "{"])
+def test_output_failure_retry_and_no_overwrite(tmp_path, invalid):
+    inventory, output = tmp_path / "inventory.json", tmp_path / "plan.json"
+    args = ["--inventory", str(inventory), "--output", str(output)]
+    if invalid is not None:
+        inventory.write_text(invalid)
+    with pytest.raises(SystemExit) as failure:
+        aiport_deployment.main(args)
+    assert failure.value.code == 2 and not output.exists()
+    inventory.write_text(json.dumps(report(camera(1))))
+    assert aiport_deployment.main(args) == 0
+    original = output.read_bytes()
+    assert json.loads(original)["selected_camera_count"] == 1
+    assert output.stat().st_mode & 0o777 == 0o600
+    inventory.write_text(json.dumps(report()))
+    with pytest.raises(SystemExit) as conflict:
+        aiport_deployment.main(args)
+    assert conflict.value.code == 2 and output.read_bytes() == original
+    assert not list(tmp_path.glob(".plan-*"))

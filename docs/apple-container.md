@@ -2,6 +2,8 @@
 
 For a new AI Key without a checkout, see [first protected management login on macOS](apple-key-management-first.md). It starts only the admin service, not an adopted device.
 
+For a new AI Port without a checkout, see [isolated first Port startup](apple-port-first.md). It provisions synthetic state and verifies the actual guest HTTPS listener, not native adoption.
+
 ## Try either alpha image without deploying it
 
 Apple's `container` CLI runs the project's **Linux ARM64 OCI images** on Apple

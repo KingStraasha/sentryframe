@@ -388,7 +388,9 @@ async def test_offline_distinct_trust_imports_pin_cooldown_replay_and_config_unc
     tmp_path, certificates
 ):
     site, server, client, directory = await site_for(tmp_path)
-    (control_pem, control_pin), (search_pem, search_pin) = certificates
+    _, (search_pem, search_pin) = certificates
+    control_pem = (Path(__file__).parent / "fixtures/synthetic-control-v1.pem.txt").read_text()
+    control_pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(control_pem)).hexdigest()
     try:
         fields, _ = await form(client, "/create")
         response = await client.post(
@@ -424,6 +426,9 @@ async def test_offline_distinct_trust_imports_pin_cooldown_replay_and_config_unc
                 "/trust", data=second, headers={"Origin": site.origin}, allow_redirects=False
             )
         ).status == 303
+        page = await (await client.get("/")).text()
+        assert "directly trusted X.509 v1" in page and "No connection was tested" in page
+        assert control_pin not in page and "BEGIN CERTIFICATE" not in page
         assert (directory / "state" / "controller-ca.pem").read_text() == control_pem
         assert (directory / "state" / "controller-search-ca.pem").read_text() == search_pem
         assert (directory / "config.json").read_bytes() == before

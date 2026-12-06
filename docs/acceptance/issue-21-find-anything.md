@@ -1,5 +1,7 @@
 # Owner acceptance: 21-find-anything
 
+For Protect 7.4.114 use the [version-specific run guide and witness worksheet](../planning/issue-21-find-anything-phase-4-home-run.md). The summary below is not sufficient to qualify an empty result.
+
 ## Preconditions
 Use WP-A and an enrolled camera. Confirm that single-event retroactive processing is supported; a walk alone may not trigger multipleImages. Keep IDs private.
 

@@ -1,5 +1,5 @@
 include LICENSE README.md CONTRIBUTING.md PLAN.md BUILD-RESULT.md Dockerfile compose.yaml requirements-runtime.lock .dockerignore
-include CHANGELOG.md
+include CHANGELOG.md SECURITY.md MAINTAINERS.md CODE_OF_CONDUCT.md
 include Dockerfile.aiport-candidate requirements-build.lock
 include compose.first-run.yaml
 recursive-include docs *.md
