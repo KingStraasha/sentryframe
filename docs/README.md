@@ -29,6 +29,7 @@
 - [Contributing](../CONTRIBUTING.md), [maintainers](../MAINTAINERS.md), [roadmap](../PLAN.md) and [changelog](../CHANGELOG.md)
 - [Evidence index](evidence/README.md) and [compatibility matrix](evidence/compatibility-matrix.md)
 - [Native acceptance checklist](planning/owner-acceptance-gates.md)
+- [Beta severity and ownership proposal](planning/beta-severity-20261205.md)
 - [Release procedure](releasing.md) and [release readiness](legal/release-readiness.md)
 
 Deployment pages are instructions. Dated evidence pages are limited observations,

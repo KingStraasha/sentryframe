@@ -90,7 +90,7 @@ def test_actual_package_preparation_accepts_pending_image_gate_and_never_reads_r
 
     value = prepare.prepare(root, "v0.1.0rc1", publish=True, profile="package", env=context, run=current)
     assert value["images"] == {} and value["release_profile"] == "package"
-    assert sum(len(row["job_ids"]) for row in value["continuous_integration"]) == 7
+    assert sum(len(row["job_ids"]) for row in value["continuous_integration"]) == 8
     with pytest.raises(prepare.PreparationError, match="non_audit"):
         prepare.prepare(root, "v0.1.0rc1", profile="image", env=context, run=current)
     assert not any("packages/container" in " ".join(call) for call in calls)
