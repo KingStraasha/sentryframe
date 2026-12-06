@@ -99,11 +99,13 @@ class FirstRunSite(ControlSite):
         revision = hashlib.sha256(raw).hexdigest()
         rows = "".join(f"<tr><th scope='row'>{_safe(k.replace('_', ' '))}</th><td>{'Present/valid' if v else 'Missing/not valid'}</td></tr>"
                        for k, v in report["checks"].items())
+        warning = report["warnings"].get("controller_tls")
+        notice = f"<p>{_safe(warning)}</p>" if warning else ""
         body = ("<h1>Fresh profile prepared</h1><p>No device was started or adopted. "
                 "No controller credentials, camera media or provider request were sent by preparation.</p>"
                 f"<p>Vision destination: {_safe(config['inference']['base_url'])}; model: {_safe(config['inference']['model'])}. "
                 "Model availability, modality, native compatibility and quality are not tested.</p>"
-                "<h2>Local file checks, not native acceptance</h2><table>" + rows + "</table>"
+                "<h2>Local file checks, not native acceptance</h2><table>" + rows + "</table>" + notice +
                 "<h2>Import independently verified controller trust</h2><p>Paste one public PEM certificate "
                 "obtained and verified separately. This wizard never contacts its endpoint. "
                 "Forms expire, are single-use and share a 30-second cooldown. Existing trust is never replaced.</p>")

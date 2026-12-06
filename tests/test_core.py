@@ -125,3 +125,37 @@ def test_invalid_deployment_labels_are_rejected(tmp_path, label):
     config["runtime"]["deployment"] = label
     with pytest.raises(ConfigError, match="runtime.deployment"):
         validate_config(config)
+
+
+def test_offline_v1_warning_follows_selected_control_not_legacy_file(tmp_path):
+    import hashlib
+    import ssl
+
+    from aikey.controller_trust import DIRECTORY, install, prepare
+
+    config = ready_config(tmp_path)
+    controller = config["controller"]
+    ca = Path(controller["ca_file"])
+    modern = ca.read_text()
+    legacy = (Path(__file__).parent / "fixtures/synthetic-control-v1.pem.txt").read_text()
+    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(legacy)).hexdigest()
+    controller["expected_fingerprint"] = pin
+    assert readiness(config)["warnings"] == {}  # unrelated CA
+    ca.write_text(modern + legacy)
+    assert readiness(config)["warnings"] == {}  # not a single directly trusted leaf
+    ca.write_text(legacy)
+    report = readiness(config)
+    assert report["ready_for_device_start"]  # existing local-only start policy
+    warning = report["warnings"]["controller_tls"]
+    expected = "on" if ssl.create_default_context().verify_flags & ssl.VERIFY_X509_STRICT else "off"
+    assert f"strict verification is {expected}" in warning
+    assert pin not in warning and "offline-v1.invalid" not in warning
+    root = Path(config["runtime"]["state_dir"]) / DIRECTORY
+    root.mkdir(mode=0o700, exist_ok=True)
+    for pem, is_v1 in ((modern, False), (legacy, True)):
+        fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+        candidate = prepare(host=controller["host"], device_mac=config["device"]["mac"],
+                            purpose="control", certificate_pem=pem, fingerprint=fingerprint)
+        controller.update(trust_ref=install(root, candidate), expected_fingerprint=fingerprint)
+        assert bool(readiness(config)["warnings"]) is is_v1
+        ca.unlink(missing_ok=True)

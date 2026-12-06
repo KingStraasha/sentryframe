@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import platform
 from pathlib import Path
 import re
 import socket
@@ -56,6 +57,36 @@ def server_context(state_dir: Path) -> ssl.SSLContext:
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(state_dir / "device.crt", state_dir / "device.key")
     return context
+
+
+def pinned_v1_control_warning(controller, selected):
+    """Recognize the reported direct-pin case, not a CA bundle or online peer."""
+    pin = controller.get("expected_fingerprint")
+    if not isinstance(pin, str):
+        return None
+    try:
+        if selected is not None:
+            pem = selected.certificate_pem.encode("ascii")
+        else:
+            # Imports contain one PEM. Do not slurp an arbitrary system CA bundle.
+            with Path(controller["ca_file"]).open("rb") as source:
+                pem = source.read(16385)
+        if len(pem) > 16384:
+            return None
+        certs = x509.load_pem_x509_certificates(pem)
+        if (len(certs) != 1 or certs[0].version != x509.Version.v1
+                or certs[0].fingerprint(hashes.SHA256()).hex() != pin.replace(":", "").lower()):
+            return None
+        # Same default verification policy as client_context; adding PARTIAL_CHAIN
+        # there does not change STRICT. Do not infer this setting from Python's version.
+        ctx = ssl.create_default_context(cadata=pem.decode("ascii"))
+    except (OSError, ValueError, x509.InvalidVersion):
+        return None
+    strict = "on" if ctx.verify_flags & ssl.VERIFY_X509_STRICT else "off"
+    return (f"The configured control pin matches a directly trusted X.509 v1 certificate. "
+            f"Python {platform.python_version()}, {ssl.OPENSSL_VERSION}; strict verification is {strict}. Some strict runtimes "
+            "reject this trust before checking the pin. See issue #398 for tested runtime pairs. "
+            "Keep certificate and hostname verification enabled. No connection was tested.")
 
 
 def client_context(config: dict, *, ca_file: str | None = None, channel: str = 'control') -> ssl.SSLContext:
