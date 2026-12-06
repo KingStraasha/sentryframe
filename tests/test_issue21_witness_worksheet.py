@@ -70,10 +70,16 @@ def test_blank_templates_are_not_accepted_as_filled():
 
 
 def _absence_row(camera, row, **overrides):
-    default_witness = {"C1": "C2", "C2": "C3", "C3": "C1"}.get(camera, "C2")
-    witness = camera if row == "T4" else overrides.get("charged_camera") or default_witness
+    next_camera = {"C1": "C2", "C2": "C3", "C3": "C1"}.get(camera, "C2")
+    if row == "T4":
+        target, witness = camera, camera
+    elif row == "T3":
+        target, witness = next_camera, camera
+    else:
+        target, witness = camera, next_camera
+    witness = overrides.get("charged_camera") or witness
     filled = {
-        "camera": camera, "row": row, "target_camera": camera, "row_kind": "class-discrimination",
+        "camera": camera, "row": row, "target_camera": target, "row_kind": "class-discrimination",
         "declared_target_check": "checked", "declared_at": "t0",
         "declared_witness_ref": "w1", "declared_witness_camera": witness,
         "declared_witness_time": "t1", "declared_witness_score": "31",
@@ -264,3 +270,46 @@ def test_absence_result_requires_verified_effective_threshold():
         failures = check.validate(
             [_absence_row("C1", "T2", effective_threshold=threshold)], "absence")
         assert any("verified effective threshold 30" in failure for failure in failures)
+
+
+def test_target_camera_must_match_the_row_kind():
+    check = _checker()
+    assert any("must query the matrix camera" in v for v in
+               check.validate([_absence_row("C1", "T2", target_camera="C2")], "absence"))
+    assert any("must query the matrix camera" in v for v in
+               check.validate([_absence_row("C3", "T4", target_camera="C1")], "absence"))
+    assert any("other than the matrix camera" in v for v in
+               check.validate([_absence_row("C1", "T3", target_camera="C1")], "absence"))
+    assert check.validate([_absence_row("C1", "T3")], "absence") == []
+
+
+def test_definitive_outcome_requires_the_recorded_target_checks():
+    check = _checker()
+    for field in ("declared_target_check", "rechecked_target_check"):
+        failures = check.validate([_absence_row("C1", "T2", **{field: ""})], "absence")
+        assert failures, field
+    # Inconclusive rows stay recordable with incomplete witness observations.
+    assert check.validate(
+        [_absence_row("C1", "T2", decision="inconclusive", declared_target_check="",
+                      rechecked_target_check="", declared_at="", rechecked_at="")],
+        "absence") == []
+
+
+def test_a_t2_pass_needs_a_zero_result_ui_outcome():
+    check = _checker()
+    assert any("zero-result UI outcome" in v for v in
+               check.validate([_absence_row("C1", "T2", ui_behavior="")], "absence"))
+    assert any("zero-result UI outcome" in v for v in
+               check.validate([_absence_row("C1", "T2", ui_behavior="results shown")], "absence"))
+    assert check.validate([_absence_row("C1", "T2", ui_behavior="no results")], "absence") == []
+
+
+def test_a_broadened_positive_row_always_fails():
+    check = _checker()
+    for decision in ("inconclusive", "pass"):
+        failures = check.validate(
+            [_baseline_row("C1", broadening="yes", decision=decision)], "baseline")
+        assert any("broadened positive row fails" in f for f in failures), decision
+    # A row explicitly recorded as a failure is admissible.
+    assert check.validate(
+        [_baseline_row("C1", broadening="yes", decision="fail")], "baseline") == []

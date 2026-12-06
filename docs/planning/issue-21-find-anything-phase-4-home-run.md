@@ -134,8 +134,10 @@ attempt as observed instead of resubmitting it.
 5. At the frozen text threshold, submit the positive text query once with the
    predeclared disjoint half-open date range on the target camera. Record the
    disjoint-date count bucket and any broadening.
-6. At that unchanged scope and threshold, submit the known-absent text query
-   once. Record every request and any automatic broadening.
+6. Restore the declared matrix camera and date window (the scope used in step 3),
+   then, at that unchanged scope and the frozen text threshold, submit the
+   known-absent text query once. Do not carry the disjoint range from step 5
+   into this row. Record every request and any automatic broadening.
 7. Run image search from the controlled event's Protect thumbnail at
    the frozen image threshold. Record the image-rank bucket, original-event-navigation
    result, and the Key's image-query counter with any recorded image failure. Read

@@ -72,6 +72,13 @@ def _at_threshold(value: str | None) -> bool:
     return math.isfinite(score) and score >= 30
 
 
+def _ui_zero_results(value: str | None) -> bool:
+    """A T2 pass needs a structured zero-result outcome, not just a native count."""
+    text = (value or "").strip().lower()
+    return bool(text) and any(marker in text for marker in
+                              ("no results", "zero results", "0 results", "empty"))
+
+
 def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                           restart_readbacks: int = DEFAULT_RESTART_READBACKS,
                           baseline_rows: int = DEFAULT_BASELINE_ROWS,
@@ -107,8 +114,13 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
         rechecked = (row.get("rechecked_witness_camera") or "").strip()
         if target not in CAMERAS:
             violations.append(f"{slot}: submission needs a declared target camera")
-        elif planned or not _blank(row, "submitted_at"):
-            charges[target] += 1
+        else:
+            if key[1] == "T3" and target == key[0]:
+                violations.append(f"{slot}: a T3 row must query a camera other than the matrix camera")
+            if key[1] != "T3" and target != key[0]:
+                violations.append(f"{slot}: a {key[1]} row must query the matrix camera")
+            if planned or not _blank(row, "submitted_at"):
+                charges[target] += 1
         recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
         if recheck_is_console:
             charged = (row.get("charged_camera") or "").strip()
@@ -127,9 +139,13 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 violations.append(f"{slot}: planned witness placement does not test the stated filter")
             continue
 
-        if decision != "inconclusive" and _blank(row, "declared_at", "declared_witness_ref", "declared_witness_camera"):
+        if decision != "inconclusive" and _blank(
+                row, "declared_at", "declared_witness_ref", "declared_witness_camera",
+                "declared_target_check"):
             violations.append(f"{slot}: predeclared witness is incomplete")
-        if decision != "inconclusive" and _blank(row, "rechecked_at", "rechecked_witness_ref", "rechecked_witness_camera"):
+        if decision != "inconclusive" and _blank(
+                row, "rechecked_at", "rechecked_witness_ref", "rechecked_witness_camera",
+                "rechecked_target_check"):
             violations.append(f"{slot}: witness was not rechecked at submission")
         if (row.get("recheck_console_get") or "").strip() not in {"yes", "no"}:
             violations.append(
@@ -166,6 +182,9 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 violations.append(f"{slot}: pass without a submission time")
             if (row.get("native_count") or "").strip() != "0":
                 violations.append(f"{slot}: an absence row passes only with a zero native count")
+            if key[1] == "T2" and not _ui_zero_results(row.get("ui_behavior")):
+                violations.append(
+                    f"{slot}: a T2 pass needs a zero-result UI outcome, not only a zero native count")
             if (row.get("broadening") or "").strip().lower() not in {"no", "none"}:
                 violations.append(f"{slot}: pass requires broadening recorded as no")
             if (row.get("witness_similarity_source") or "").strip() == "local-diagnostic":
@@ -207,6 +226,9 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
         decision = (row.get("decision") or "").strip()
         if decision not in DECISIONS:
             violations.append(f"{slot}: decision must be one of {sorted(DECISIONS)}")
+            continue
+        if (row.get("broadening") or "").strip().lower() in BROADENED and decision != "fail":
+            violations.append(f"{slot}: a broadened positive row fails and stops the camera")
             continue
         if decision != "pass":
             continue
