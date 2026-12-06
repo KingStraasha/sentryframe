@@ -1,0 +1,34 @@
+{
+  "run": 47445755216,
+  "attempt": 1,
+  "revision": "c106fec6b09f5e71b9ab5f97f9c036d268162118",
+  "artifacts": {
+    "amd64": {
+      "id": 15900500263,
+      "bytes": 5353272,
+      "sha256": "e5bdec141d7e1552957fe6f6f200ec910394abf4638bdcbe1aaca2139d6d4132"
+    },
+    "arm64": {
+      "id": 15899114768,
+      "bytes": 5337324,
+      "sha256": "9cf0ae5e735568f5ee9d176c174ef211704f6ce3b02f7afa05c868818d41aab8"
+    }
+  },
+  "source": {
+    "tag": "v0.1.0a1",
+    "revision": "a3da9c21715dade37fbe3a25529fa85fd17dc430",
+    "manifest_sha256": "e97fc8ea5f02166fe9d7280c7b16dc5f3ceed911077ddb191c7e5cea7d38bdb8",
+    "assets": {
+      "source-bundle.json": {
+        "id": 755953366,
+        "bytes": 457,
+        "sha256": "13ac915b518d9cb9a7dcab028a47506f83a32a4e19b21102848e750da8fd7b4f"
+      },
+      "corresponding-source.tar.part001": {
+        "id": 755953292,
+        "bytes": 1343856640,
+        "sha256": "361d6ada4626ecfb6e3cb341c4e1a09e71c3397770a0f47284e47f31e6bfb689"
+      }
+    }
+  }
+}
