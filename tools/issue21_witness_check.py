@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import math
 from collections import Counter
 from pathlib import Path
 
@@ -26,7 +27,7 @@ DEFAULT_RESTART_READBACKS = 1
 DEFAULT_BASELINE_ROWS = 1
 
 ABSENCE_REQUIRED = frozenset({
-    "camera", "row", "row_kind", "declared_target_check", "declared_at",
+    "camera", "row", "target_camera", "row_kind", "declared_target_check", "declared_at",
     "declared_witness_ref", "declared_witness_camera", "declared_witness_time",
     "declared_witness_score", "rechecked_target_check", "rechecked_at",
     "rechecked_witness_ref", "rechecked_witness_camera", "rechecked_witness_time",
@@ -63,6 +64,14 @@ def _slot(index: int, row: dict[str, str]) -> str:
     return f"row {index + 1} (unrecognized slot)"
 
 
+def _at_threshold(value: str | None) -> bool:
+    try:
+        score = float(value or "")
+    except ValueError:
+        return False
+    return math.isfinite(score) and score >= 30
+
+
 def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                           restart_readbacks: int = DEFAULT_RESTART_READBACKS,
                           baseline_rows: int = DEFAULT_BASELINE_ROWS) -> list[str]:
@@ -92,7 +101,13 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
         if decision == "not-run":
             continue
 
-        charges[key[0]] += 1
+        target = (row.get("target_camera") or "").strip()
+        witness = (row.get("declared_witness_camera") or "").strip()
+        rechecked = (row.get("rechecked_witness_camera") or "").strip()
+        if target not in CAMERAS:
+            violations.append(f"{slot}: submission needs a declared target camera")
+        elif not _blank(row, "submitted_at"):
+            charges[target] += 1
         recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
         if recheck_is_console:
             charged = (row.get("charged_camera") or "").strip()
@@ -101,10 +116,12 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                     f"{slot}: a console witness recheck must record which camera is charged")
             else:
                 charges[charged] += 1
+                if charged != witness or (rechecked and charged != rechecked):
+                    violations.append(f"{slot}: charge the actual witness camera")
 
-        if _blank(row, "declared_at", "declared_witness_ref", "declared_witness_camera"):
+        if decision != "inconclusive" and _blank(row, "declared_at", "declared_witness_ref", "declared_witness_camera"):
             violations.append(f"{slot}: predeclared witness is incomplete")
-        if _blank(row, "rechecked_at", "rechecked_witness_ref", "rechecked_witness_camera"):
+        if decision != "inconclusive" and _blank(row, "rechecked_at", "rechecked_witness_ref", "rechecked_witness_camera"):
             violations.append(f"{slot}: witness was not rechecked at submission")
         if (row.get("recheck_console_get") or "").strip() not in {"yes", "no"}:
             violations.append(
@@ -118,10 +135,21 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 violations.append(f"{slot}: scope-isolation row must state the boundaries it covers")
 
         broadened = (row.get("broadening") or "").strip().lower() in BROADENED
+        if broadened and decision != "inconclusive":
+            violations.append(f"{slot}: a threshold broadening is inconclusive")
+        if decision in {"pass", "fail"}:
+            if not all(_at_threshold(row.get(field)) for field in
+                       ("declared_witness_score", "rechecked_witness_score")):
+                violations.append(f"{slot}: both witness scores must meet threshold 30")
+            same_camera = key[1] == "T4"
+            if (witness not in CAMERAS or rechecked != witness
+                    or (witness == target) != same_camera):
+                violations.append(f"{slot}: witness placement does not test the stated filter")
+            if row.get("declared_witness_ref") != row.get("rechecked_witness_ref"):
+                violations.append(f"{slot}: the recheck must identify the same witness")
+            if _blank(row, "submitted_at") or (row.get("broadening") or "").strip().lower() not in {"no", "none"}:
+                violations.append(f"{slot}: a decision needs an unbroadened submission")
         if decision == "pass":
-            if broadened:
-                violations.append(
-                    f"{slot}: a threshold broadening is inconclusive, never a filter pass")
             if _blank(row, "submitted_at"):
                 violations.append(f"{slot}: pass without a submission time")
             if (row.get("native_count") or "").strip() != "0":
@@ -146,8 +174,9 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
     """Return violations for the positive-baseline rows (R0, one per camera)."""
     violations: list[str] = []
     seen: set[str] = set()
-    for row in rows:
-        slot = f"{row.get('camera', '?')} R0"
+    for index, row in enumerate(rows):
+        camera = (row.get("camera") or "").strip()
+        slot = f"{camera} R0" if camera in CAMERAS else f"baseline row {index + 1}"
         missing = BASELINE_REQUIRED - row.keys()
         if missing:
             violations.append(f"{slot}: template is missing columns {sorted(missing)}")
@@ -173,6 +202,10 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
             violations.append(f"{slot}: pass is missing identity, scope or submission time")
         if (row.get("threshold") or "").strip() != "30":
             violations.append(f"{slot}: the frozen text threshold is 30")
+        if (row.get("broadening") or "").strip().lower() not in {"no", "none"}:
+            violations.append(f"{slot}: a pass must not broaden the search")
+        if not _at_threshold(row.get("target_similarity")):
+            violations.append(f"{slot}: the target similarity must meet threshold 30")
         if (row.get("navigation_ok") or "").strip() != "yes":
             violations.append(f"{slot}: a text hit that does not open the recorded event is a failure")
         count = (row.get("returned_count") or "").strip()
@@ -180,10 +213,8 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
         if not count.isdigit() or not position.isdigit():
             violations.append(f"{slot}: returned_count and target_position must be integers")
         else:
-            if int(count) > 5:
-                violations.append(f"{slot}: more than five returned detections -- top five undefined")
-            if not 1 <= int(position) <= int(count):
-                violations.append(f"{slot}: target position is outside the returned set")
+            if not 1 <= int(position) <= min(5, int(count)):
+                violations.append(f"{slot}: target position is outside the first five of the returned set")
     return violations
 
 
@@ -208,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("worksheet", type=Path)
     parser.add_argument("--kind", choices=("absence", "baseline"), default="absence")
     parser.add_argument("--cap", type=int, default=DEFAULT_CAP,
-                        help="per-camera submission cap to enforce (contract default 7)")
+                        help="per-camera submission cap to enforce (contract default 8)")
     parser.add_argument("--restart-readbacks", type=int, default=DEFAULT_RESTART_READBACKS,
                         help="post-restart positive readbacks planned per camera (1 in the contract)")
     parser.add_argument("--baseline-rows", type=int, default=DEFAULT_BASELINE_ROWS,

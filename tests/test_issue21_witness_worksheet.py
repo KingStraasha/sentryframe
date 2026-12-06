@@ -70,15 +70,17 @@ def test_blank_templates_are_not_accepted_as_filled():
 
 
 def _absence_row(camera, row, **overrides):
+    default_witness = {"C1": "C2", "C2": "C3", "C3": "C1"}.get(camera, "C2")
+    witness = camera if row == "T4" else overrides.get("charged_camera") or default_witness
     filled = {
-        "camera": camera, "row": row, "row_kind": "class-discrimination",
+        "camera": camera, "row": row, "target_camera": camera, "row_kind": "class-discrimination",
         "declared_target_check": "checked", "declared_at": "t0",
-        "declared_witness_ref": "w1", "declared_witness_camera": "C9",
+        "declared_witness_ref": "w1", "declared_witness_camera": witness,
         "declared_witness_time": "t1", "declared_witness_score": "31",
         "rechecked_at": "t2", "rechecked_target_check": "checked", "rechecked_witness_ref": "w1",
-        "rechecked_witness_camera": "C9", "rechecked_witness_time": "t3",
+        "rechecked_witness_camera": witness, "rechecked_witness_time": "t3",
         "rechecked_witness_score": "30", "recheck_console_get": "yes",
-        "charged_camera": "C2", "witness_similarity_source": "console", "submitted_at": "t4",
+        "charged_camera": witness, "witness_similarity_source": "console", "submitted_at": "t4",
         "native_count": "0", "ui_behavior": "no results", "broadening": "no",
         "decision": "pass", "session_epoch": "e1",
     }
@@ -119,8 +121,8 @@ def test_charges_over_the_cap_are_rejected():
         _absence_row("C1", "T2", charged_camera="C2"),
         _absence_row("C3", "T2", charged_camera="C2"),
     ]
-    violations = check.validate(rows, "absence")
-    assert any("C2: 10 charged submissions exceed the cap of 8" in v for v in violations)
+    violations = check.validate(rows, "absence", cap=7)
+    assert any("C2: 8 charged submissions exceed the cap of 7" in v for v in violations)
 
 
 def test_balanced_assignment_fits_a_raised_cap():
@@ -196,4 +198,37 @@ def test_baseline_rejects_a_target_outside_the_returned_set():
     check = _checker()
     violations = check.validate(
         [_baseline_row("C3", returned_count="2", target_position="4")], "baseline")
-    assert any("outside the returned set" in v for v in violations)
+    assert any("outside the first five" in v for v in violations)
+
+
+
+def test_absence_decisions_need_threshold_and_placement():
+    check = _checker()
+    assert check.validate([_absence_row("C1", "T2", rechecked_witness_score="29")], "absence")
+    assert check.validate([_absence_row("C1", "T2", rechecked_witness_score="inf")], "absence")
+    assert check.validate([_absence_row("C1", "T2", broadening="yes", decision="fail")], "absence")
+    assert check.validate([_absence_row("C1", "T4", rechecked_witness_camera="C2")], "absence")
+    assert check.validate([_absence_row("C1", "T2", rechecked_witness_ref="", decision="inconclusive")],
+                          "absence") == []
+
+
+def test_actual_camera_receives_both_types_of_charges():
+    check = _checker()
+    row = _absence_row("C1", "T2", target_camera="C3")
+    result = check.validate([row], "absence", cap=2)
+    assert any(v.startswith("C3: 3 ") for v in result)
+    assert any(v.startswith("C2: 3 ") for v in result)
+    assert not any(v.startswith("C1: ") for v in result)
+    row["charged_camera"] = "C1"
+    assert any("actual witness camera" in v for v in check.validate([row], "absence"))
+
+
+def test_baseline_privacy_threshold_and_rank():
+    check = _checker()
+    assert check.validate([_baseline_row("C1", returned_count="7")], "baseline") == []
+    assert check.validate([_baseline_row("C1", returned_count="7", target_position="6")], "baseline")
+    assert check.validate([_baseline_row("C1", target_similarity="0")], "baseline")
+    assert check.validate([_baseline_row("C1", broadening="yes")], "baseline")
+    leaked = "private-camera-identifier"
+    result = check.validate([_baseline_row(leaked)], "baseline")
+    assert result and all(leaked not in violation for violation in result)

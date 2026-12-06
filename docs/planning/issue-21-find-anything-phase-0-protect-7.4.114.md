@@ -92,8 +92,8 @@ not retrieval quality.
 `top five` is defined against the measured ordering. `order_idx` is time-ordered,
 not similarity-ordered, and a window typically returns one to seven detections, so
 each row records the returned count, the target's returned position and its
-`vectorSimilarity`; the target is within the top five when it appears among the at
-most five returned detections.
+`vectorSimilarity`; the target is within the top five when it appears among the first
+five returned detections, even when the response contains more than five.
 
 Text and image evidence are not interchangeable. A text pass does not satisfy the
 image clause, and console-originated by-image rows do not evidence the Key's
@@ -232,7 +232,7 @@ contract:
 
 | Control | Scope | Required result |
 | --- | --- | --- |
-| Positive text | Correct camera and date | Predeclared object appears among the at most five returned detections at `30`, and selecting it plays the recorded passage |
+| Positive text | Correct camera and date | Predeclared object appears among the first five returned detections at `30`, and selecting it plays the recorded passage |
 | Absent text | Same camera and date | Zero results at `30` in both the native request and the UI behavior |
 | Wrong camera | Positive text against a concept-distinct different enrolled camera, or a verified class-free window inside another enrolled camera **holding a threshold-meeting witness, re-verified at submission** (scope-isolation; claim limited to witnessed boundaries; the target holds no crop scoring at or above `30` for the query) | Zero results at `30` |
 | Disjoint date | Positive text, non-overlapping half-open range on the target camera, predeclared after verifying the range holds no eligible matches, with a threshold-meeting witness outside the range still indexed at submission | Zero results at `30` |
