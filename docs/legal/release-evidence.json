@@ -1,11 +1,11 @@
 {
   "schema": "community-release-evidence/2",
-  "reviewed_snapshot_sha256": "fafd48a3979723b6069530fa984454722e88fb3abd4e0ada7cf2fa6571c253d2",
+  "reviewed_snapshot_sha256": "c609d8a38587ae908f0b1e3b68c945305455781de25313bfc806f6c80452e60f",
   "publication": {
     "status": "verified",
     "reviewer": "Olli0103",
-    "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner requested package publication; staging and final publication remain subject to the protected GitHub environments.",
-    "tag": "v0.1.0b1",
+    "evidence_ref": "Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0.",
+    "tag": "v0.1.0b2",
     "package_destination": "github-release",
     "images": {},
     "signing_method": "github_oidc_sigstore",
@@ -16,17 +16,17 @@
     "code_origin": {
       "status": "verified",
       "reviewer": "Olli0103",
-      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of code origin."
+      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of code origin. Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0."
     },
     "contributor_rights": {
       "status": "verified",
       "reviewer": "Olli0103",
-      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of contributor rights."
+      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of contributor rights. Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0."
     },
     "development_statement": {
       "status": "verified",
       "reviewer": "Olli0103",
-      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed private development without employer code."
+      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed private development without employer code. Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0."
     },
     "image_licenses": {
       "status": "needs_evidence",
@@ -36,17 +36,17 @@
     "interoperability_scope": {
       "status": "verified",
       "reviewer": "Olli0103",
-      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of permissible disclosure."
+      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of permissible disclosure. Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0."
     },
     "license_selection": {
       "status": "verified",
       "reviewer": "Olli0103",
-      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed Apache-2.0."
+      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed Apache-2.0. Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0."
     },
     "owner_risk_decision": {
       "status": "verified",
       "reviewer": "Olli0103",
-      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner accepted documented residual risks E1–E11 for wheel and sdist only."
+      "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner accepted documented residual risks E1–E11 for wheel and sdist only. Owner reaffirmed package-only review for beta 0.1.0b2 on 2026-12-06; retained confirmation SHA-256 c6f996af90d9a8ced9e0f3aaabe3c8ef8ceed87fa957b71caf15e5accda6cfa0."
     }
   },
   "research_record": {
@@ -185,6 +185,68 @@
           "status": "verified",
           "reviewer": "Olli0103",
           "evidence_ref": "Retained owner preparation decision 2026-11-13 SHA-256 5734beef9e2919981b60c20593f23e5cd7c9f1691dc4aecfa860c28885c94950. Owner made the exact-candidate preparation risk decision after retained evidence and 19 answers; final signed-candidate publication decision remains reserved. Exact test-only source transition explicitly accepted by owner; retained confirmation SHA-256 268165786a517933cd1893008759c37cc9461e5d3892ab0102644bf3e9bb98ef."
+        }
+      },
+      "research_record": {
+        "status": "needs_evidence",
+        "reviewer": "Olli0103",
+        "evidence_ref": "Bounded retained owner answers: public historical downloads, no additional terms or permission known; not proof of specific historical access rights. Nonblocking record retained; no further firmware analysis authorized."
+      },
+      "source_delivery": {
+        "artifact_run_id": 43394238336,
+        "artifact_name": "approved-upstream-sources-e97fc8ea",
+        "manifest_sha256": "e97fc8ea5f02166fe9d7280c7b16dc5f3ceed911077ddb191c7e5cea7d38bdb8"
+      }
+    },
+    "retained_beta_b1_schema2": {
+      "schema": "community-release-evidence/2",
+      "reviewed_snapshot_sha256": "fafd48a3979723b6069530fa984454722e88fb3abd4e0ada7cf2fa6571c253d2",
+      "publication": {
+        "status": "verified",
+        "reviewer": "Olli0103",
+        "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner requested package publication; staging and final publication remain subject to the protected GitHub environments.",
+        "tag": "v0.1.0b1",
+        "package_destination": "github-release",
+        "images": {},
+        "signing_method": "github_oidc_sigstore",
+        "github_environment": "release",
+        "staging_environment": "release-stage"
+      },
+      "checks": {
+        "code_origin": {
+          "status": "verified",
+          "reviewer": "Olli0103",
+          "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of code origin."
+        },
+        "contributor_rights": {
+          "status": "verified",
+          "reviewer": "Olli0103",
+          "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of contributor rights."
+        },
+        "development_statement": {
+          "status": "verified",
+          "reviewer": "Olli0103",
+          "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed private development without employer code."
+        },
+        "image_licenses": {
+          "status": "needs_evidence",
+          "reviewer": null,
+          "evidence_ref": "Not included in this package-only decision."
+        },
+        "interoperability_scope": {
+          "status": "verified",
+          "reviewer": "Olli0103",
+          "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed review of permissible disclosure."
+        },
+        "license_selection": {
+          "status": "verified",
+          "reviewer": "Olli0103",
+          "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner confirmed Apache-2.0."
+        },
+        "owner_risk_decision": {
+          "status": "verified",
+          "reviewer": "Olli0103",
+          "evidence_ref": "Retained maintainer decision 2026-12-06 for package snapshot 545e26d; SHA-256 1831687f686f35ae0edcf0b33b9648148ae83eff41e2490b73c89b2eaba8c543. Owner accepted documented residual risks E1–E11 for wheel and sdist only."
         }
       },
       "research_record": {
