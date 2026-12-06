@@ -204,7 +204,7 @@ def test_ci_needs_complete_fresh_workflow_jobs_not_a_success_status_context(tmp_
                     len(row["job_ids"])
                     for row in gate.continuous_integration(tmp_path, revision, run)
                 )
-                == 7
+                == 8
             )
         else:
             with pytest.raises(gate.PreparationError):
@@ -347,7 +347,7 @@ def test_real_clean_tagged_fixture_uses_non_audit_gate_and_preserves_all_bytes(t
     assert result["source_revision"] == context["GITHUB_SHA"] and result["prerelease"] is True
     assert result["environment_id"] == 12 and result["publication_requested"] is True
     assert result["uploaded"] is False and result["signed"] is False
-    assert sum(len(row["job_ids"]) for row in result["continuous_integration"]) == 7
+    assert sum(len(row["job_ids"]) for row in result["continuous_integration"]) == 8
     assert len(calls) == 7  # Public tag, four CI and two protected-environment reads, never writes.
     assert all(
         hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
@@ -462,7 +462,7 @@ def test_empty_source_bytes_are_explicit_not_empty_approval_records(tmp_path):
     assert gate.read(path, allow_empty=True) == b""
 
 
-@pytest.mark.parametrize("tagged_source", ["0.1.0a1", "0.1.0rc1", "0.1.0"], indirect=True)
+@pytest.mark.parametrize("tagged_source", ["0.1.0a1", "0.1.0b1", "0.1.0rc1", "0.1.0"], indirect=True)
 def test_release_kinds_preserve_full_source_and_publication_guards(tagged_source):
     import tomllib
 
@@ -472,8 +472,8 @@ def test_release_kinds_preserve_full_source_and_publication_guards(tagged_source
     assert result["prerelease"] is (version != "0.1.0")
     assert result["version"] == version
     assert result["publication_requested"] and not result["uploaded"] and not result["signed"]
-    assert sum(len(row["job_ids"]) for row in result["continuous_integration"]) == 7
-    for suffix in ("a0", "a01", "a-1", "a1rc1", "b1", "a1+local", "a1;echo"):
+    assert sum(len(row["job_ids"]) for row in result["continuous_integration"]) == 8
+    for suffix in ("a0", "a01", "a-1", "a1rc1", "b0", "b01", "b-1", "b1rc1", "a1+local", "a1;echo"):
         assert gate.TAG.fullmatch("v0.1.0" + suffix) is None
 
 
@@ -483,3 +483,18 @@ def test_unversioned_public_namespace_is_not_an_image_staging_destination():
                                         for p in ("aikey", "aiport")}
     with pytest.raises(ValueError, match="destinations_refused"):
         gate.publication(record, "v0.1.0rc1")
+
+
+@pytest.mark.parametrize("workflow", ["security.yml", "container-install.yml"])
+def test_release_job_contract_matches_workflows(workflow):
+    import re
+
+    source = (Path(__file__).resolve().parents[1] / ".github/workflows" / workflow).read_text()
+    jobs = source.split("\njobs:\n", 1)[1]
+    declared = set(re.findall(r"^  ([a-z0-9-]+):$", jobs, re.MULTILINE))
+    if workflow == "container-install.yml":
+        assert declared == {"container-install"}
+        architectures = re.findall(r"^\s+- arch: ([a-z0-9]+)$", jobs, re.MULTILINE)
+        assert sorted(architectures) == ["amd64", "arm64"]
+        declared = {f"container-install ({arch})" for arch in architectures}
+    assert gate.CI_WORKFLOWS[workflow] == declared

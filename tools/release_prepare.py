@@ -22,7 +22,7 @@ OWNER = "Olli0103"
 OWNER_ID = 51629451
 PUBLIC_REPOSITORY = "https://github.com/" + REPOSITORY + ".git"
 WORKFLOW = REPOSITORY + "/.github/workflows/publish-release.yml@refs/heads/main"
-TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:((?:a|rc)[1-9][0-9]*))?\Z")
+TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:((?:a|b|rc)[1-9][0-9]*))?\Z")
 SHA = re.compile("[0-9a-f]{40}\\Z")
 HASH = re.compile("[0-9a-f]{64}\\Z")
 IMAGE = re.compile(r"ghcr\.io/olli0103/[a-z0-9][a-z0-9._-]{0,100}\Z")
@@ -34,6 +34,7 @@ CI_WORKFLOWS = {
         "test-and-build",
         "browser-ui",
         "dependency-and-sbom",
+        "control-tls-python313",
     },
     "container-install.yml": {"container-install (amd64)", "container-install (arm64)"},
 }
@@ -327,7 +328,8 @@ def continuous_integration(root, revision, run=command):
             }
         )
     identities = [identifier for row in verified for identifier in row["job_ids"]]
-    require(len(identities) == len(set(identities)) == 7, "release_ci_jobs_not_distinct")
+    expected_jobs = sum(map(len, CI_WORKFLOWS.values()))
+    require(len(identities) == len(set(identities)) == expected_jobs, "release_ci_jobs_not_distinct")
     return verified
 
 

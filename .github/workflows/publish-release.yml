@@ -151,7 +151,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |
@@ -228,7 +228,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |
@@ -323,7 +323,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |
@@ -446,7 +446,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       env:
         GH_TOKEN: ${{ github.token }}
@@ -678,7 +678,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       env:
         GH_TOKEN: ${{ github.token }}
@@ -887,7 +887,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |

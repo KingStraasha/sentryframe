@@ -83,8 +83,9 @@ the retained fingerprint approves the original alpha tree, not the tree containi
 these corrections. Do not rebind evidence or move an existing tag to absorb them.
 For a new release source, complete the actual review on the final tree, then
 create its matching public tag and wait for the main-push CI runs.
-Seven actual jobs must succeed: five security/quality jobs and two native
-container-install jobs. A bot status is not an eighth workflow job or independent
+Eight actual jobs must succeed: six security/quality jobs (including
+`control-tls-python313`) and two native container-install jobs. A bot status is
+not an additional workflow job or independent
 review. The current main commit and tag must agree: building an older tag while
 attesting a newer workflow commit is refused.
 
@@ -143,7 +144,7 @@ A failed reservation may be reconciled with explicit `recovery_run` and
 `recovery_release_id` inputs on the same owner-only workflow. This is a new,
 reviewed execution, not an attempt-2 rerun or permission to create another draft.
 The original tag and artifact source remain unchanged. Policy and source use
-separate clean checkouts; both require their own exact-head seven-job CI.
+separate clean checkouts; both require their own exact-head eight-job CI.
 Normal mode still requires source and dispatched policy revisions to agree.
 
 Recovery accepts only an owner-dispatched original run that failed in reservation,
@@ -152,6 +153,15 @@ history must exclude an intervening attempt. The exact original ID, source, tag,
 ownership marker and empty asset list are positively checked; reservation adopts
 that draft with **no write**. Unknown history, existing assets or earlier image
 activity require separate reconciliation, not an automatic retry.
+
+For `v0.1.0b3`, the reviewed package-only recovery binds the original
+[run 47662932798](https://github.com/Olli0103/unifi-protect-local-ai/actions/runs/47662932798),
+draft 471305401 and its unchanged tagged source. Qualification succeeded,
+reservation failed, and every downstream job was skipped. The draft's original
+marker and empty assets must be checked again by the staging job before adoption.
+Do not pass a recovery preflight run or select the image profile for this draft.
+Do not dispatch a separate `publish: false` run: it would count as an
+intervening attempt and block this recovery.
 
 The candidate's schema-2 manifest binds the unchanged source to the repaired
 workflow digest, new execution ID and original reservation ID/run. Standard
