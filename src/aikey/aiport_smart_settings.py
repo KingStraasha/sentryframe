@@ -431,6 +431,11 @@ def parse_smart_settings(payload: object, *, camera_mac: str) -> SmartPolicy:
             raise SmartSettingsError(f"unsupported_smart_feature:regions:{name}")
     for name in _OPTIONAL_ADVANCED - {"reVerificationPolicy"}:
         value = payload.get(name)
+        # With no selected classes, the zoom preference cannot trigger PTZ.
+        if (name == "enablePTZAutoTracking" and isinstance(value, dict)
+                and value.keys() == {"objectTypes", "allowZoom"}
+                and value["objectTypes"] == [] and type(value["allowZoom"]) is bool):
+            continue
         if value is not None and value is not False and not (
                 type(value) is dict and not value):
             raise SmartSettingsError("unsupported_smart_feature:advanced")
