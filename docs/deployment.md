@@ -136,14 +136,48 @@ A trust import proves the fingerprint, not that the runtime accepts the
 controller's certificate as an anchor. In the 7.4.114 field comparison, CPython
 3.12.16 / OpenSSL 3.0.22 completed the control handshake, while CPython 3.13.5 /
 OpenSSL 3.5.6 rejected the same X.509 v1 leaf with `invalid CA certificate`
-before any HTTP request. Setup also warns when the configured pin matches a
-directly trusted v1 certificate; treat that as a runtime-verifier warning, not a
-bad pin. Keep certificate verification, hostname checking (or
-`--pin-only-hostname`) and the pin; do not disable checks or use a
-post-handshake-only trust model. Record the exact interpreter and OpenSSL
-versions with any connection failure. See the
-[controller TLS compatibility note](../README.md#install-and-deploy) for the
-field comparison and scope.
+before any HTTP request. After importing trust, `local-aikey check` reports a
+readiness warning under `warnings.controller_tls` if a directly trusted v1
+certificate matches the configured pin. It does not open a TLS connection, and
+`local-aikey trust` imports the certificate by fingerprint without testing
+runtime trust.
+
+On an authorized controller, after trust import and before adoption, run the
+following as the service user. Replace the interpreter and configuration
+paths with the exact ones the service uses. This opens a single TLS connection
+to the configured control endpoint; it sends no HTTP request or adoption
+command.
+
+```bash
+/path/to/venv/bin/python - /path/to/config.json <<'PYTHON'
+import socket
+import ssl
+import sys
+from pathlib import Path
+
+from aikey.config import load_config
+from aikey.device import _parse_pin, verify_peer_pin
+from aikey.tls import client_context
+
+print(sys.version.split()[0], ssl.OPENSSL_VERSION)
+config = load_config(Path(sys.argv[1]))
+controller = config["controller"]
+host = controller["host"]
+context = client_context(config)
+pin = _parse_pin(controller.get("expected_fingerprint"))
+if context.verify_mode != ssl.CERT_REQUIRED or (not context.check_hostname and pin is None):
+    raise SystemExit("Required controller verification is not configured")
+with socket.create_connection((host, controller["control_port"]), timeout=10) as connection:
+    with context.wrap_socket(connection, server_hostname=host) as tls:
+        verify_peer_pin(tls, pin)
+        print(f"Control TLS verified: {tls.version()}")
+PYTHON
+```
+
+Only `Control TLS verified` with a zero exit status confirms the handshake
+and configured pin check; it does not prove adoption. Keep the existing
+certificate and hostname/pin checks on failure. Report the exact runtime pair
+and the stage that failed, without publishing private endpoint details.
 
 ## 4. Start, adopt and verify one camera
 
