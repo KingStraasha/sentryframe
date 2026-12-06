@@ -165,8 +165,10 @@ controller = config["controller"]
 host = controller["host"]
 context = client_context(config)
 pin = _parse_pin(controller.get("expected_fingerprint"))
-if context.verify_mode != ssl.CERT_REQUIRED or (not context.check_hostname and pin is None):
+if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
     raise SystemExit("Required controller verification is not configured")
+if pin is None:
+    raise SystemExit("No controller pin is configured; this test verifies the pin")
 with socket.create_connection((host, controller["control_port"]), timeout=10) as connection:
     with context.wrap_socket(connection, server_hostname=host) as tls:
         verify_peer_pin(tls, pin)
