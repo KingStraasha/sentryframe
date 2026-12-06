@@ -34,6 +34,7 @@ CI_WORKFLOWS = {
         "test-and-build",
         "browser-ui",
         "dependency-and-sbom",
+        "control-tls-python313",
     },
     "container-install.yml": {"container-install (amd64)", "container-install (arm64)"},
 }
@@ -327,7 +328,8 @@ def continuous_integration(root, revision, run=command):
             }
         )
     identities = [identifier for row in verified for identifier in row["job_ids"]]
-    require(len(identities) == len(set(identities)) == 7, "release_ci_jobs_not_distinct")
+    expected_jobs = sum(map(len, CI_WORKFLOWS.values()))
+    require(len(identities) == len(set(identities)) == expected_jobs, "release_ci_jobs_not_distinct")
     return verified
 
 

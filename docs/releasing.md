@@ -83,8 +83,9 @@ the retained fingerprint approves the original alpha tree, not the tree containi
 these corrections. Do not rebind evidence or move an existing tag to absorb them.
 For a new release source, complete the actual review on the final tree, then
 create its matching public tag and wait for the main-push CI runs.
-Seven actual jobs must succeed: five security/quality jobs and two native
-container-install jobs. A bot status is not an eighth workflow job or independent
+Eight actual jobs must succeed: six security/quality jobs (including
+`control-tls-python313`) and two native container-install jobs. A bot status is
+not an additional workflow job or independent
 review. The current main commit and tag must agree: building an older tag while
 attesting a newer workflow commit is refused.
 
