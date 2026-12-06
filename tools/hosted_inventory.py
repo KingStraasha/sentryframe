@@ -3,12 +3,15 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
+import selectors
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 import release_sources as source
@@ -18,6 +21,7 @@ from release_prepare import REPOSITORY, require
 REPO_ID = 1381681843
 ARCHES = ("amd64", "arm64")
 INDEX = "source-bundle.json"
+TRANSPORT_TIMEOUT = 300  # Wall-clock limit, including redirects and large downloads.
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+)?\Z")
 
 
@@ -62,15 +66,25 @@ def get(path, output, maximum, accept="application/vnd.github+json"):
     # Do not log gh stderr, which may contain a private redirect URL.
     cmd = ["gh", "api", "--method", "GET", "--hostname", "github.com", "-H", "Accept: " + accept,
            "repos/" + REPOSITORY + "/" + path]
+    deadline = time.monotonic() + TRANSPORT_TIMEOUT
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         count, digest = 0, hashlib.sha256()
         try:
-            while data := proc.stdout.read(1024**2):
-                count += len(data)
-                require(count <= maximum, "transport_limit")
-                digest.update(data)
-                output.write(data)
-            require(proc.wait() == 0, "transport_failed")
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    require(remaining > 0 and selector.select(remaining), "transport_failed")
+                    data = os.read(proc.stdout.fileno(), min(1024**2, maximum - count + 1))
+                    if not data:
+                        break
+                    count += len(data)
+                    require(count <= maximum, "transport_limit")
+                    digest.update(data)
+                    output.write(data)
+            require(proc.wait(timeout=max(0, deadline - time.monotonic())) == 0, "transport_failed")
+        except subprocess.TimeoutExpired:
+            raise ValueError("transport_failed") from None
         finally:
             if proc.poll() is None:
                 proc.kill()

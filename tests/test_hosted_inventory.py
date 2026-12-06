@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import zipfile
 
@@ -189,3 +190,32 @@ def test_cli_preserves_exit_status(monkeypatch, capsys, tmp_path, unmatched, exi
     monkeypatch.setattr(h, "run", lambda *_: report)
     assert h.main(["--pins", str(PIN_FILE), str(tmp_path)]) == exit_code
     assert json.loads(capsys.readouterr().out) == report
+
+
+@pytest.mark.parametrize(("script", "maximum", "error"), [
+    ("print('ab', end='')", 2, None),
+    ("print('abc', end='')", 2, "transport_limit"),
+    ("import time; print('a', end='', flush=True); time.sleep(20)", 2, "transport_failed"),
+    ("import os, time; os.close(1); time.sleep(20)", 2, "transport_failed"),
+    ("raise SystemExit(1)", 2, "transport_failed"),
+])
+def test_transport_is_bounded(monkeypatch, script, maximum, error):
+    popen = subprocess.Popen
+    children = []
+
+    def fixture_child(command, **kwargs):
+        child = popen([sys.executable, "-c", script], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(h.subprocess, "Popen", fixture_child)
+    monkeypatch.setattr(h, "TRANSPORT_TIMEOUT", 1.0)
+    out = io.BytesIO()
+    if error is None:
+        assert h.get("fixture", out, maximum) == (2, hashlib.sha256(b"ab").hexdigest())
+        assert out.getvalue() == b"ab"
+    else:
+        with pytest.raises(ValueError, match=error):
+            h.get("fixture", out, maximum)
+        assert len(out.getvalue()) <= maximum
+    assert len(children) == 1 and children[0].returncode is not None
