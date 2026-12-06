@@ -63,6 +63,9 @@ def records(tmp_path, monkeypatch):
             return json.dumps({"total_count": state.get("jobs_total", len(state["jobs"])),
                                "jobs": state["jobs"]})
         assert argv[-1].endswith("/workflows/publish-release.yml/runs?event=workflow_dispatch&per_page=100")
+        assert argv[2:4] == ["--jq",
+                             "{total_count, workflow_runs: (.workflow_runs | map({id, head_sha, "
+                             "run_attempt, status, conclusion, created_at, run_started_at, updated_at}))}"]
         return json.dumps({"total_count": state.get("history_total", len(state["history"])),
                            "workflow_runs": state["history"]})
 
@@ -581,3 +584,22 @@ def test_both_reviewed_preflight_runs_remain_exact_and_no_later_effects(followup
     else:
         with pytest.raises((gate.PreparationError, OSError, KeyError)):
             recovery.context(policy.parent / 'source', source, gate, env, run, profile='image')
+
+
+def test_reviewed_package_recovery_is_bound_to_original_run_draft_and_source(records, monkeypatch):
+    policy, source, _, env, state, run = records
+    monkeypatch.setattr(recovery, "BETA_PACKAGE_RESERVATION", ("123", 99, source))
+    assert recovery.context(policy, source, gate, env, run, profile="package")["profile"] == "package"
+    with pytest.raises(gate.PreparationError, match="release_recovery_profile_unsupported"):
+        recovery.context(policy, source, gate, env, run, profile="image")
+    env["RELEASE_RECOVERY_PREFLIGHT_RUN"] = "125"
+    with pytest.raises(gate.PreparationError, match="release_recovery_package_preflight_unsupported"):
+        recovery.context(policy, source, gate, env, run, profile="package")
+    env.pop("RELEASE_RECOVERY_PREFLIGHT_RUN")
+    env["RELEASE_RECOVERY_ID"] = "98"
+    with pytest.raises(gate.PreparationError, match="release_recovery_profile_unsupported"):
+        recovery.context(policy, source, gate, env, run, profile="package")
+    env["RELEASE_RECOVERY_ID"] = "99"
+    state["jobs"][4]["conclusion"] = "success"
+    with pytest.raises(gate.PreparationError, match="release_recovery_prior_effects_not_excluded"):
+        recovery.context(policy, source, gate, env, run, profile="package")
