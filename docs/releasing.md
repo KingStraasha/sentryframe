@@ -273,7 +273,17 @@ approved commit. For the recovered 0.1.0a1 alpha they differ: use policy
 `--signer-digest` below, and independently check artifact source
 `a3da9c21715dade37fbe3a25529fa85fd17dc430` through the signed manifest's recovery
 binding and shipped source. Do not substitute the older artifact-source SHA for
-the executing policy's attestation identity. Set `ACTUAL_FULL_COMMIT` accordingly:
+the executing policy's attestation identity.
+
+For the recovered [0.1.0b3 Python beta](https://github.com/Olli0103/sentryframe/releases/tag/v0.1.0b3),
+use `20587ac0cd80615c5bb34e2e360f6cefe4b7c2ec` for both digest flags.
+The [signing run](https://github.com/Olli0103/unifi-protect-local-ai/actions/runs/47688494269)
+executed from that `main` commit; the tag and artifact source instead point to
+`ca499149d376c5c8381e5eaa45ecf795ba870e39`. Check that source through the
+verified manifest and its recovery binding. This beta has no container images
+or container source bundle to verify.
+
+Set `ACTUAL_FULL_COMMIT` to the applicable signing-policy commit:
 
 ```sh
 gh attestation verify release.json \
@@ -295,6 +305,30 @@ commands are for the owner workflow, **not** an installation command. SHA-256
 asset hashes and OCI configuration IDs are different identities: an image SBOM
 identifies the configuration ID, while provenance subjects use registry manifest
 or index digests. Never substitute one for the other.
+
+### Install the verified Python beta
+
+Download the wheel, source distribution and verification assets from the
+[0.1.0b3 release](https://github.com/Olli0103/sentryframe/releases/tag/v0.1.0b3).
+Complete the checks above for both distribution files and verify their hashes
+against the verified `SHA256SUMS`. Do not substitute files from the default
+branch. Run the following in a fresh directory with the two verified
+distributions, using Python 3.12 or newer:
+
+```sh
+tar -xzf local_aikey-0.1.0b3.tar.gz local_aikey-0.1.0b3/requirements-runtime.lock
+python3 -m venv .venv
+.venv/bin/python -m pip install --no-deps -r local_aikey-0.1.0b3/requirements-runtime.lock
+.venv/bin/python -m pip install --no-deps ./local_aikey-0.1.0b3-py3-none-any.whl
+.venv/bin/python -m pip check
+.venv/bin/python -m pip show local-aikey
+```
+
+The version should be `0.1.0b3`. The source distribution supplies the matching
+runtime lock; the wheel is the installed artifact. Continue with the host
+[deployment requirements](deployment.md#requirements) and
+[step 2: prepare a fresh AI Key](deployment.md#2-prepare-a-fresh-ai-key) in
+the same directory, without repeating the source-checkout installation step.
 
 ## Interrupted attempts and support boundaries
 
