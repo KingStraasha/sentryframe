@@ -45,6 +45,8 @@ Lock the profile fingerprint, encoder revision, preprocessing, and
 tokenizer/text-policy identity. Do not change any of them through the run,
 reload, or restart.
 
+Before the first submission of a session, confirm that specific controlled event is present at `minSimilarity=0` with `tools/intake_window_check.py` (an exact local event-identity match, not a row count), and record the Key's process start time next to it. A row whose controlled event is absent is `not graded — intake absent`, and a row whose controlled event cannot be established is `not graded — intake unverifiable`, distinct from `absent` and not a retrieval failure.
+
 ### Witness worksheet for the nine absence rows (7.4.114)
 
 Copy the [blank CSV](issue-21-private-witness-worksheet.csv) **outside the
