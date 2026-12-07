@@ -45,7 +45,7 @@ jobs:
   qualify:
     outputs:
       source_revision: ${{ steps.source.outputs.source_revision }}
-    if: github.repository == 'Olli0103/unifi-protect-local-ai' && github.ref == 'refs/heads/main' && github.actor == 'Olli0103'
+    if: github.repository_id == '1381681843' && (github.repository == 'Olli0103/unifi-protect-local-ai' || github.repository == 'Olli0103/sentryframe') && github.ref == 'refs/heads/main' && github.actor == 'Olli0103'
       && github.triggering_actor == 'Olli0103' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5

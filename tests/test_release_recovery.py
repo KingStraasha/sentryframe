@@ -26,6 +26,7 @@ def records(tmp_path, monkeypatch):
     policy_sha = "a" * 40
     env = {
         "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": gate.REPOSITORY,
+        "GITHUB_REPOSITORY_ID": gate.REPOSITORY_ID,
         "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_REF": gate.WORKFLOW,
         "GITHUB_ACTOR": gate.OWNER, "GITHUB_TRIGGERING_ACTOR": gate.OWNER,
         "GITHUB_SHA": policy_sha, "RUNNER_ENVIRONMENT": "github-hosted",
