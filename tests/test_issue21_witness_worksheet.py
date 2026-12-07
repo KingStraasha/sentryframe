@@ -247,10 +247,25 @@ def test_planned_unsubmitted_rows_still_charge_actual_queried_camera():
                      decision="not-run", submitted_at="")
         for camera, slot in (("C1", "T2"), ("C1", "T3"), ("C2", "T2"))
     ]
-    assert check.validate(rows, "absence", cap=4) == []
+    actual = check.validate(rows, "absence", cap=4)
+    assert any("C2: 5 charged submissions" in failure for failure in actual)
+    assert not any("C3: " in failure for failure in actual)
     failures = check.validate(rows, "absence", cap=4, planned=True)
     assert any("C3: 5 charged submissions" in failure for failure in failures)
     assert any("C2: 5 charged submissions" in failure for failure in failures)
+
+
+def test_not_run_cannot_hide_a_submission():
+    check = _checker()
+    row = _absence_row("C1", "T2", decision="not-run")
+    for planned in (False, True):
+        failures = check.validate([row], "absence", cap=2, planned=planned)
+        assert any("submitted row cannot be marked not-run" in f for f in failures)
+        assert any("C1: 3 charged submissions" in f for f in failures)
+        assert any("C2: 3 charged submissions" in f for f in failures)
+    assert check.validate([{"camera": "C1", "row": "T2", "decision": "not-run",
+                           **dict.fromkeys(check.ABSENCE_REQUIRED - {"camera", "row", "decision"}, "")}],
+                          "absence") == []
 
 
 def test_console_score_without_charged_recheck_cannot_pass():
@@ -312,3 +327,31 @@ def test_a_broadened_positive_row_always_fails():
     # A row explicitly recorded as a failure is admissible.
     assert check.validate(
         [_baseline_row("C1", broadening="yes", decision="fail")], "baseline") == []
+
+
+def test_definitive_absence_outcome_requires_both_witness_times():
+    check = _checker()
+    for field in ("declared_witness_time", "rechecked_witness_time"):
+        for decision in ("pass", "fail"):
+            assert check.validate(
+                [_absence_row("C1", "T2", decision=decision, **{field: ""})], "absence")
+        assert check.validate(
+            [_absence_row("C1", "T2", decision="inconclusive", **{field: ""})], "absence") == []
+
+
+def test_observed_navigation_failure_is_not_inconclusive():
+    check = _checker()
+    def validate(**fields):
+        return check.validate([_baseline_row("C1", **fields)], "baseline")
+
+    assert any("is a failure" in v for v in validate(navigation_ok="no", decision="inconclusive"))
+    assert validate(navigation_ok="no", decision="fail") == []
+    assert validate(navigation_ok="", decision="inconclusive") == []
+
+
+def test_baseline_rejects_non_decimal_digits_without_echoing_them():
+    check = _checker()
+    for field in ("returned_count", "target_position"):
+        violations = check.validate([_baseline_row("C1", **{field: "²"})], "baseline")
+        assert any("must be integers" in v for v in violations)
+        assert all("²" not in v for v in violations)

@@ -128,9 +128,10 @@ attempt as observed instead of resubmitting it.
    expand the run.
 3. At the correct camera and date scope, submit the predeclared positive text
    query once at the frozen text threshold. Record the submitted scope and threshold,
-   returned-count bucket, positive-rank bucket, whether each result remains
-   in scope, and whether selecting the returned result plays the recorded
-   passage. A returned hit that does not open the expected event is a recorded
+   exact integer returned count and target position (if found) in the private
+   worksheet, whether each result remains in scope, and whether selecting the
+   returned result plays the recorded passage. Use count and rank buckets only
+   in the sanitized Phase-5 record. A returned hit that does not open the expected event is a recorded
    failure, not a partial pass.
 4. At the frozen text threshold, submit the positive text query once with the
    predeclared different enrolled camera. Record the wrong-camera count bucket

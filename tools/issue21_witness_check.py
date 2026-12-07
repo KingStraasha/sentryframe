@@ -99,7 +99,11 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
         if decision not in DECISIONS:
             violations.append(f"{slot}: decision must be one of {sorted(DECISIONS)}")
             continue
-        if decision == "not-run" and not planned:
+        submitted = not _blank(row, "submitted_at")
+        recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
+        if decision == "not-run" and submitted:
+            violations.append(f"{slot}: a submitted row cannot be marked not-run")
+        if decision == "not-run" and not (planned or submitted or recheck_is_console):
             continue
 
         target = (row.get("target_camera") or "").strip()
@@ -112,9 +116,8 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
                 violations.append(f"{slot}: a T3 row must query a camera other than the matrix camera")
             if key[1] != "T3" and target != key[0]:
                 violations.append(f"{slot}: a {key[1]} row must query the matrix camera")
-            if planned or not _blank(row, "submitted_at"):
+            if planned or submitted:
                 charges[target] += 1
-        recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
         if recheck_is_console:
             charged = (row.get("charged_camera") or "").strip()
             if charged not in CAMERAS:
@@ -127,18 +130,18 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
 
         if planned and not recheck_is_console:
             violations.append(f"{slot}: ledger A requires a planned console witness recheck")
-        if planned and decision == "not-run":
-            if witness not in CAMERAS or (witness == target) != (key[1] == "T4"):
+        if decision == "not-run":
+            if planned and (witness not in CAMERAS or (witness == target) != (key[1] == "T4")):
                 violations.append(f"{slot}: planned witness placement does not test the stated filter")
             continue
 
         if decision != "inconclusive" and _blank(
                 row, "declared_at", "declared_witness_ref", "declared_witness_camera",
-                "declared_target_check"):
+                "declared_target_check", "declared_witness_time"):
             violations.append(f"{slot}: predeclared witness is incomplete")
         if decision != "inconclusive" and _blank(
                 row, "rechecked_at", "rechecked_witness_ref", "rechecked_witness_camera",
-                "rechecked_target_check"):
+                "rechecked_target_check", "rechecked_witness_time"):
             violations.append(f"{slot}: witness was not rechecked at submission")
         if (row.get("recheck_console_get") or "").strip() not in {"yes", "no"}:
             violations.append(
@@ -223,6 +226,9 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
         if (row.get("broadening") or "").strip().lower() in BROADENED and decision != "fail":
             violations.append(f"{slot}: a broadened positive row fails and stops the camera")
             continue
+        if ((row.get("navigation_ok") or "").strip() == "no" and decision != "fail"):
+            violations.append(f"{slot}: a text hit that does not open the recorded event is a failure")
+            continue
         if decision != "pass":
             continue
 
@@ -239,10 +245,14 @@ def validate_baseline_rows(rows: list[dict[str, str]]) -> list[str]:
             violations.append(f"{slot}: a text hit that does not open the recorded event is a failure")
         count = (row.get("returned_count") or "").strip()
         position = (row.get("target_position") or "").strip()
-        if not count.isdigit() or not position.isdigit():
+        try:
+            if not count.isdecimal() or not position.isdecimal():
+                raise ValueError
+            returned_count, target_position = int(count), int(position)
+        except ValueError:
             violations.append(f"{slot}: returned_count and target_position must be integers")
         else:
-            if not 1 <= int(position) <= min(5, int(count)):
+            if not 1 <= target_position <= min(5, returned_count):
                 violations.append(f"{slot}: target position is outside the first five of the returned set")
     return violations
 
