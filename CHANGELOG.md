@@ -12,6 +12,13 @@ Use the repository's Releases and its signed manifest for actual availability.
   on-demand captions. Deployment requirements now name the tested runtime and mark 3.13 as exploratory
   instead of only stating a minimum version. Documentation only; no behaviour change.
 
+
+- Added a private-worksheet checker for the Issue #21 native-search acceptance run
+  (`tools/issue21_witness_check.py`). It reads a filled worksheet kept outside the
+  repository and prints only row slots and broken rules — never witness references,
+  ids, queries or timestamps — and writes nothing. A clean run means the private
+  record does not contradict the frozen `7.4.114` contract; it is not acceptance
+  evidence by itself.
 - Added an authenticated fleet overview and per-camera AI Port activity view.
   Missing observations are distinct from zero, and locally counted events do not
   confirm delivery to Protect.
