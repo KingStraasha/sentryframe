@@ -116,7 +116,7 @@ request. Two admissible ledgers:
 
 | Ledger | Rechecks | Charge per camera | Cap consequence |
 | --- | --- | --- | --- |
-| **A — console rechecks (adopted 2026-12-05)** | `detection-nls` GETs at `30`, each charged to the witness camera | 6 base + 2 incoming = **8**, which requires a balanced assignment: each camera's `T2` witness on the next camera and `T3` witness on the one after it | the per-camera cap is **`8`** for this run; there is no headroom at all |
+| **A — console rechecks (adopted 2026-12-05)** | `detection-nls` GETs at `30`, each charged to the witness camera | 5 direct + 3 balanced witness rechecks = **8**; for example, use cyclic `T3` targets, next-camera `T2` witnesses, matrix-camera `T3` witnesses and same-camera `T4` witnesses outside the target window | the per-camera cap is **`8`** for this run; there is no headroom at all |
 | B — local rechecks (fallback only) | local index plus the pinned text encoder, diagnostic only; console confirmations only within the spare budget | 4 rows + 1 restart readback = **5**, leaving 2 spare per camera for console confirmations | the frozen `7` would stand, but only **two of the three** absence rows per camera could carry a console witness; the third would be inconclusive |
 
 A full nine-row acceptance therefore needs ledger A and the raised cap. Ledger B
@@ -128,8 +128,7 @@ The installation owner adopted **ledger A** on 2026-12-05 and the choice is
 recorded verbatim in the private worksheet. Under ledger A, if a camera's control
 camera is forced by the physical layout and the assignment cannot be balanced, the
 run is over budget: record the affected rows as inconclusive rather than exceed
-the cap, and ledger B's reduced claim is the fallback rather than a silent
-substitution.
+the cap. Ledger B would require separate authorization; do not silently substitute it.
 
 Either way the private predeclaration must state the planned charge per camera,
 and `tools/issue21_witness_check.py` enforces it: it sums each camera's own rows,

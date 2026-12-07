@@ -100,6 +100,9 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
             violations.append(f"{slot}: decision must be one of {sorted(DECISIONS)}")
             continue
         submitted = not _blank(row, "submitted_at")
+        broadened = (row.get("broadening") or "").strip().lower() in BROADENED
+        if broadened and not submitted:
+            violations.append(f"{slot}: observed threshold broadening needs a submission time")
         recheck_is_console = (row.get("recheck_console_get") or "").strip() == "yes"
         if decision == "not-run" and submitted:
             violations.append(f"{slot}: a submitted row cannot be marked not-run")
@@ -154,7 +157,6 @@ def validate_absence_rows(rows: list[dict[str, str]], cap: int = DEFAULT_CAP,
             if not (row.get("ui_behavior") or "").strip():
                 violations.append(f"{slot}: scope-isolation row must state the boundaries it covers")
 
-        broadened = (row.get("broadening") or "").strip().lower() in BROADENED
         if broadened and decision != "inconclusive":
             violations.append(f"{slot}: a threshold broadening is inconclusive")
         if decision in {"pass", "fail"}:

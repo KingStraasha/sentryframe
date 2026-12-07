@@ -110,15 +110,18 @@ is being run:
 
 | Mode | Rows + restart readback | Console rechecks | Spare per camera |
 | --- | --- | --- | --- |
-| **A — console rechecks (adopted)** | 5 | 1 own `T4` + 2 incoming = 8 charged | none; the cap is `8` |
-| B — local rechecks (fallback, not authorized for this run) | 5 | none | 2, but a third of the absence rows would be inconclusive |
+| **A — console rechecks (adopted)** | 5 | 3 (including own `T4`) | none; the cap is `8` |
+| B — reduced coverage (fallback, not authorized for this run) | 5 | 2, balanced across cameras | none under a cap of `7`; one absence row per matrix camera remains inconclusive |
 
 Before the first submission, write the planned charge per camera in the private
 record. Mark each planned absence row `not-run`, fill its target, declared
 witness and charged camera, and set `recheck_console_get=yes`. Then check it with
 `python tools/issue21_witness_check.py /path/outside/checkout/absence.csv --planned --cap 8`; the assignment
-must let each camera carry at most 8, which means `T2` witnesses on the next
-camera and `T3` witnesses on the one after. Record a row that would need a second
+must use valid witnesses and balance charges at eight per camera. For example,
+use cyclic `T3` targets, `T2` witnesses on the next camera, `T3` witnesses on
+the matrix camera itself, and `T4` witnesses on that same camera outside the
+target window. For `T2` and `T3`, a witness must differ from the queried camera.
+Record a row that would need a second
 attempt as observed instead of resubmitting it.
 
 1. Create or identify the approved controlled event. Wait for its normal

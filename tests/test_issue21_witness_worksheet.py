@@ -105,6 +105,26 @@ def test_broadening_cannot_be_recorded_as_a_filter_pass():
     assert any("inconclusive" in v for v in violations)
 
 
+def test_broadened_absence_requires_and_charges_a_submission():
+    check = _checker()
+    row = _absence_row("C1", "T2", decision="inconclusive", broadening="yes",
+                       submitted_at="", recheck_console_get="no")
+    failures = check.validate([row], "absence")
+    assert any("broadening needs a submission time" in failure for failure in failures)
+    row["submitted_at"] = "t4"
+    assert check.validate([row], "absence") == []
+    failures = check.validate([row], "absence", cap=2)
+    assert any("C1: 3 charged submissions" in failure for failure in failures)
+    row.update(submitted_at="", broadening="no", rechecked_witness_ref="")
+    assert check.validate([row], "absence") == []
+
+
+def test_preflight_allows_balanced_matrix_camera_t3_witnesses():
+    rows = [_absence_row(camera, label, decision="not-run", submitted_at="")
+            for camera, label in product(("C1", "C2", "C3"), ("T2", "T3", "T4"))]
+    assert _checker().validate(rows, "absence", planned=True) == []
+
+
 def test_local_only_witness_cannot_carry_a_pass():
     check = _checker()
     violations = check.validate(
