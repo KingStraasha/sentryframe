@@ -1257,3 +1257,42 @@ template copy is made. This is local template administration, not proof of nativ
 matching/grouping/search, quality or a currently running worker using this state.
 
 [Source, fictional/browser qualification and remaining limits](evidence/face-enrollment-control-20261103.md).
+
+### Management with the generated Linux Docker project
+
+For a fresh Linux installation with a verified image and no checkout, use the
+[release-directory Key and management recipe](release-directory-install.md).
+
+For a fresh, prepared Key project the release-side Compose generator accepts
+`--management`. This adds an optional service using the same pinned Key image
+and the same state paths; it does not initialize or start either service.
+Use this recipe on a Linux Docker Engine host, not with Apple's container CLI.
+Prepare the Key as usual first. Beside the generated Compose file create a
+**new**, private `first-run-admin` directory (mode 0700, owned by the configured
+container UID/GID). Do not point it at Key state or reinitialize existing
+administrator credentials. From that project directory:
+
+```sh
+docker compose -f compose.key-install.yaml run --rm --no-deps management init --state-dir /admin
+docker compose -f compose.key-install.yaml up -d --no-deps management
+```
+
+Run the first command interactively to set the password. Open
+`http://127.0.0.1:8765/` **on the Docker host**. For a remote Linux host use an
+authenticated SSH local forward, not a public port or an HTTP reverse proxy.
+The management service is independent of the Key: starting it is not evidence
+of a running processor, successful adoption or a result in Protect.
+
+**Which model answered the last caption job?** Open **Processing and budgets →
+AI Key → Processing details → Last finished caption job**. The report comes
+from the accepted provider response for the most recently finished event or
+session caption job in this worker process. It is not the saved model, the
+synthetic model comparison, or independent verification of the backend's
+weights. Callback acceptance is separate. A failed job without an accepted
+response, an omitted model, or a withheld identifier replaces the previous
+report with “No usable provider model report”. Restarting clears it; an older
+worker reports Unknown. Player summaries, tags-only jobs and probes do not
+update it. Only the provider-controlled `model` field is copied, after length and syntax
+checks. A string that looks like a hostname and port can still be a valid
+model tag. No separate endpoint, caption, camera, event or raw response field
+is copied into this report. Reading it triggers no inference.

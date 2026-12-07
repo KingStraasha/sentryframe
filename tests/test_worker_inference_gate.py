@@ -87,7 +87,7 @@ async def test_the_worker_sends_at_most_the_gated_number_of_requests_summary_fir
     worker._inference_session = Session()
     worker.provider.build_request = lambda images, prompt: ("u", {}, {"label": images[0]})
 
-    async def body(response, limit):
+    async def body(response, limit, *, limit_error):
         return b"{}"
     worker._read_response = body
     worker.provider.parse_response = lambda raw: "a description"

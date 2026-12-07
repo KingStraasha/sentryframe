@@ -10,8 +10,8 @@ PLACEHOLDER = "@SOURCE_BUNDLE_URL@"
 def render(template, url):
     if url:
         if not re.fullmatch(
-            r"https://github\.com/Olli0103/unifi-protect-local-ai/releases/download/"
-            r"v[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|rc)[1-9][0-9]*)?/release\.json", url):
+            r"https://github\.com/Olli0103/(?:unifi-protect-local-ai|sentryframe)/releases/download/"
+            r"v[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[1-9][0-9]*)?/release\.json", url):
             raise ValueError("source_notice_url_refused")
     else:
         url = "UNPUBLISHED — no source-delivery URL configured; do not distribute this image."

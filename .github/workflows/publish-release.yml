@@ -45,7 +45,7 @@ jobs:
   qualify:
     outputs:
       source_revision: ${{ steps.source.outputs.source_revision }}
-    if: github.repository == 'Olli0103/unifi-protect-local-ai' && github.ref == 'refs/heads/main' && github.actor == 'Olli0103'
+    if: github.repository_id == '1381681843' && (github.repository == 'Olli0103/unifi-protect-local-ai' || github.repository == 'Olli0103/sentryframe') && github.ref == 'refs/heads/main' && github.actor == 'Olli0103'
       && github.triggering_actor == 'Olli0103' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -151,7 +151,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |
@@ -228,7 +228,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |
@@ -323,7 +323,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |
@@ -446,7 +446,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       env:
         GH_TOKEN: ${{ github.token }}
@@ -678,7 +678,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       env:
         GH_TOKEN: ${{ github.token }}
@@ -845,6 +845,11 @@ jobs:
             f.write("\nCandidate manifest SHA-256: `"+hashlib.sha256(p.read_bytes()).hexdigest()+"`\n")
         PY
   publish:
+    # The package profile intentionally skips transitive image dependencies.
+    # Require both direct prerequisites without the implicit success() check.
+    if: >-
+      ${{ !cancelled() && inputs.publish && needs.reserve.result == 'success'
+      && needs.assemble.result == 'success' }}
     needs:
     - reserve
     - assemble
@@ -887,7 +892,7 @@ jobs:
         set -euo pipefail
         umask 077
         printf 'SOURCE_DELIVERY_DIR=%s/source-delivery\n' "${RUNNER_TEMP}" >> "${GITHUB_ENV}"
-    - name: Fresh non-audit source, tag, seven CI jobs and environment policy
+    - name: Fresh non-audit source, tag, eight CI jobs and environment policy
       id: preparation
       shell: bash
       run: |

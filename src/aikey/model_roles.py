@@ -53,11 +53,14 @@ def key_roles(config: dict, revision: str) -> dict:
     vision = _part(config, "inference")
     embedding = _part(config, "embeddings")
     finding = _part(config, "find_anything")
+    search = _part(config, "search")
+    nl_parser = _part(search, "nl_parser")
     speech = _part(config, "speech_to_text")
     deep = _part(config, "deep_understanding")
     face = _part(config, "face_recognition")
     enhance = _part(config, "face_enhancement")
     provider = vision.get("provider", "openai-compatible")
+    rerank_configured = bool(deep.get("rerank_server")) and deep.get("rerank_enabled", True) is not False
     rows = [
         _row("caption", vision, backend=provider,
              source=vision.get("base_url") or DEFAULT_BASE_URLS.get(provider),
@@ -81,13 +84,19 @@ def key_roles(config: dict, revision: str) -> dict:
              configured=bool(speech), policy="role_model_preview"),
         _row("reidentification", {}, backend="local-reid-http", source=deep.get("reid_server"),
              expected=deep_mode.REID_MODEL, output="person vector", dimensions=deep_mode.REID_DIMENSIONS,
-             source_dimensions=deep_mode.REID_SOURCE_DIMENSIONS, configured=bool(deep)),
+             source_dimensions=deep_mode.REID_SOURCE_DIMENSIONS, configured=bool(deep.get("reid_server"))),
         _row("recognition", {}, backend="local-sface-http", source=face.get("server"),
              expected="SFace-compatible 128-value encoder", output="private face vector",
              dimensions=128, configured=bool(face)),
-        _row("reranking", {}, backend="local-rerank-http", source=deep.get("rerank_server"),
-             expected="server-managed cross encoder", output="one finite score per document",
-             configured=bool(deep.get("rerank_server"))),
+        _row("reranking", {"model": deep["rerank_model"]} if "rerank_model" in deep else {},
+             backend="local-rerank-http", source=deep.get("rerank_server"),
+             expected=deep.get("rerank_model") or "server-managed cross encoder",
+             output="one finite score per document",
+             configured=rerank_configured),
+        _row("nl_parse", nl_parser, backend=nl_parser.get("provider"),
+             source=nl_parser.get("base_url") or DEFAULT_BASE_URLS.get(nl_parser.get("provider")),
+             expected="explicit NL query parser model", output="bounded search filters",
+             configured=bool(nl_parser.get("model")), policy="role_model_preview"),
         _row("enhancement", {}, backend="local-enhancement-http", source=enhance.get("server"),
              expected="server-managed image enhancer", output="bounded JPEG derivative",
              configured=bool(enhance)),

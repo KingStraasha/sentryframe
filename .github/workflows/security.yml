@@ -14,6 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  control-tls-python313:
+    # The full suite below covers 3.12; exercise the changed stdlib defaults on 3.13.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.13"
+      - name: Install runtime and test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-runtime.lock '.[dev]'
+      - name: Verify the synthetic loopback chain with real runtime defaults
+        run: |
+          python -c "import ssl, sys; print(sys.version, ssl.OPENSSL_VERSION, flush=True)"
+          python -m pytest -v tests/test_control_tls_runtime.py
+
   test-and-build:
     runs-on: ubuntu-latest
     timeout-minutes: 20

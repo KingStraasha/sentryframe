@@ -56,7 +56,8 @@ async def test_one_normal_adapter_request_and_only_boolean_timing_results(monkey
     monkeypatch.setattr(probe, "_challenge", lambda: (raw, ANSWER))
     async def endpoint(request):
         requests.append((request.path, dict(request.headers), await request.json()))
-        return web.json_response(reply_for(provider))
+        return web.json_response({**reply_for(provider), "model": (
+            "synthetic-model" if provider == "ollama" else KEY)})
     app = web.Application()
     app.router.add_route('*', '/{path:.*}', endpoint)
     async with TestServer(app) as server:
@@ -64,6 +65,7 @@ async def test_one_normal_adapter_request_and_only_boolean_timing_results(monkey
         selected = VisionProvider({'provider': provider, 'model': 'synthetic-model',
                                    'base_url': base, 'api_key': KEY}, lab=True)
         report = await probe.probe_vision(selected)
+    assert report['reported_model_matches_request'] is (provider == 'ollama')
     assert report['synthetic_image_matched'] is True and report['elapsed_ms'] >= 0
     assert report['model_identity_verified'] is False and report['quality_verified'] is False
     assert KEY not in json.dumps(report) and ANSWER not in json.dumps(report)

@@ -38,7 +38,7 @@ def created(value, gate):
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
 
 
-def original_run(root, origin, gate, run):
+def original_run(root, origin, gate, run, *, conclusion="failure"):
     value = gate.load(run(["gh", "api",
                           f"repos/{gate.REPOSITORY}/actions/runs/{origin}"], cwd=root))
     gate.require(
@@ -47,7 +47,7 @@ def original_run(root, origin, gate, run):
         and value.get("path") == ".github/workflows/publish-release.yml"
         and value.get("head_branch") == "main"
         and isinstance(value.get("head_sha"), str) and gate.SHA.fullmatch(value["head_sha"])
-        and value.get("status") == "completed" and value.get("conclusion") == "failure"
+        and value.get("status") == "completed" and value.get("conclusion") == conclusion
         and type(value.get("run_attempt")) is int and value["run_attempt"] == 1,
         "release_recovery_original_run_refused")
     for field in ("actor", "triggering_actor"):
@@ -254,13 +254,69 @@ def reconciled_preflight(policy, revision, origin, release_id, current, gate, en
     result["preceding_preflights"] = [previous]
     return result
 
+# The owner-dispatched b3 package attempt reserved exactly one empty draft.
+# Authorize no other package recovery without separately reviewed evidence.
+BETA_PACKAGE_RESERVATION = (
+    "47662932798", 471305401, "ca499149d376c5c8381e5eaa45ecf795ba870e39",
+)
+
+
+# This exact b3 staging run signed a candidate, but never entered publish.
+# Re-stage through the protected workflow; do not adopt its signed output.
+BETA_SKIPPED_PUBLISH = (
+    "47672597832", "b37433e6fd458d233975862f922ca3ee3ec56d1f",
+    "2026-12-06T16:22:06Z", "2026-12-06T18:37:57Z",
+)
+BETA_SKIPPED_JOBS = {
+    "qualify": (146154947160, "success"), "reserve": (146155045319, "success"),
+    "packages": (146198224671, "success"), "sources": (146198225562, "skipped"),
+    "images": (146198226864, "skipped"), "assemble": (146198505891, "success"),
+    "publish": (146198960749, "skipped"),
+}
+
+
+def verify_skipped_beta_publish(policy, gate, run, prior, origin, active):
+    run_id, revision, start, end = BETA_SKIPPED_PUBLISH
+    checked = original_run(policy, run_id, gate, run, conclusion="success")
+    pinned = {"id": int(run_id), "head_sha": revision, "run_attempt": 1,
+              "status": "completed", "conclusion": "success",
+              "created_at": start, "updated_at": end}
+    gate.require(all(checked.get(key) == prior.get(key) == value
+                     for key, value in pinned.items())
+                 and created(origin.get("created_at"), gate) < created(start, gate)
+                 <= created(end, gate) < created(active.get("created_at"), gate),
+                 "release_recovery_beta_staging_history_refused")
+    response = gate.load(run([
+        "gh", "api", "--jq",
+        "{total_count, jobs: (.jobs | map({id, name, status, conclusion, steps}))}",
+        f"repos/{gate.REPOSITORY}/actions/runs/{run_id}/jobs?per_page=100",
+    ], cwd=policy))
+    jobs = response.get("jobs")
+    gate.require(isinstance(jobs, list)
+                 and type(response.get("total_count")) is int
+                 and response["total_count"] == len(jobs) == len(BETA_SKIPPED_JOBS)
+                 and all(isinstance(job, dict) and isinstance(job.get("name"), str)
+                         and type(job.get("id")) is int and job.get("status") == "completed"
+                         and (job["name"] != "publish" or job.get("steps") == [])
+                         for job in jobs)
+                 and {job["name"]: (job["id"], job.get("conclusion")) for job in jobs}
+                 == BETA_SKIPPED_JOBS,
+                 "release_recovery_beta_staging_jobs_refused")
+
+
 def context(root, revision, gate, env, run, *, profile):
     request = requested(env, gate)
     if request is None:
         gate.workflow_context(env, revision)
         return None
     origin, release_id = request
-    gate.require(profile == "image", "release_recovery_profile_unsupported")
+    beta_package = (origin, release_id, revision) == BETA_PACKAGE_RESERVATION
+    gate.require(profile == ("package" if beta_package else "image"),
+                 "release_recovery_profile_unsupported")
+    gate.require(
+        profile != "package" or not env.get("RELEASE_RECOVERY_PREFLIGHT_RUN"),
+        "release_recovery_package_preflight_unsupported",
+    )
     policy, policy_revision, current = policy_context(gate, env, run)
     gate.require(origin != current, "release_recovery_same_run_refused")
     original = original_run(root, origin, gate, run)
@@ -291,7 +347,10 @@ def context(root, revision, gate, env, run, *, profile):
     # The first controlled recovery is not permission to repeat a failed recovery.
     # Complete dispatch history must exclude every intervening attempt, including
     # unknown/read-only dispatches whose inputs are not available in this API.
-    listing = gate.load(run(["gh", "api",
+    # Project metadata before the bounded parser; never select or truncate rows.
+    listing = gate.load(run(["gh", "api", "--jq",
+                            "{total_count, workflow_runs: (.workflow_runs | map({id, head_sha, "
+                            "run_attempt, status, conclusion, created_at, run_started_at, updated_at}))}",
                             f"repos/{gate.REPOSITORY}/actions/workflows/publish-release.yml/runs"
                             "?event=workflow_dispatch&per_page=100"], cwd=root))
     runs = listing.get("workflow_runs")
@@ -306,6 +365,13 @@ def context(root, revision, gate, env, run, *, profile):
                  "release_recovery_history_incomplete")
     preflight = reconciled_preflight(policy, revision, origin, release_id, current, gate, env, run)
     allowed = {int(origin), int(current)}
+    if beta_package:
+        by_id = {item["id"]: item for item in runs}
+        staged = int(BETA_SKIPPED_PUBLISH[0])
+        if staged in by_id:
+            verify_skipped_beta_publish(policy, gate, run, by_id[staged], original,
+                                        by_id[int(current)])
+            allowed.add(staged)
     if preflight is not None:
         listing_by_id = {item["id"]: item for item in runs}
         active = listing_by_id[int(current)]
@@ -339,7 +405,7 @@ def context(root, revision, gate, env, run, *, profile):
                      or older_attempt_is_closed(item) for item in runs),
                  "release_recovery_intervening_dispatch_requires_reconciliation")
     # Both the unchanged artifact source and repaired execution policy need
-    # their own exact-head seven-job qualification; neither substitutes for the other.
+    # their own exact-head CI qualification; neither substitutes for the other.
     gate.continuous_integration(policy, policy_revision, run)
     result = {
         "schema": "aikey-release-recovery/1",

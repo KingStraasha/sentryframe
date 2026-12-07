@@ -1,57 +1,93 @@
-# Local AI Processor for UniFi Protect
+# SentryFrame
 
-[![Security and quality](https://github.com/Olli0103/unifi-protect-local-ai/actions/workflows/security.yml/badge.svg)](https://github.com/Olli0103/unifi-protect-local-ai/actions/workflows/security.yml)
-[![Container installation](https://github.com/Olli0103/unifi-protect-local-ai/actions/workflows/container-install.yml/badge.svg)](https://github.com/Olli0103/unifi-protect-local-ai/actions/workflows/container-install.yml)
+[![Security and quality](https://github.com/Olli0103/sentryframe/actions/workflows/security.yml/badge.svg)](https://github.com/Olli0103/sentryframe/actions/workflows/security.yml)
+[![Container installation](https://github.com/Olli0103/sentryframe/actions/workflows/container-install.yml/badge.svg)](https://github.com/Olli0103/sentryframe/actions/workflows/container-install.yml)
 
-Run an independent AI processor alongside UniFi Protect, with your choice of
-local or hosted inference providers. The project implements experimental AI Key
-and AI Port compatibility profiles. It is unofficial and is not affiliated with
-or endorsed by Ubiquiti. No vendor firmware or model weights are included.
+**Independent AI for UniFi Protect.** Run it with a model you choose.
+Use the experimental AI Key profile for event descriptions, or AI Port for
+paired-camera streams and configured detectors. Manage both from a local web
+interface. The project is unofficial and includes no vendor firmware or model weights.
 
-## Status and compatibility
+[**Download the beta**](https://github.com/Olli0103/sentryframe/releases/tag/v0.1.0b3)
+· [Install and deploy](#install-and-deploy)
+· [Management screenshots](#management-in-the-browser)
+· [Compatibility](docs/compatibility.md)
 
-The first signed experimental alpha, [**0.1.0a1**](https://github.com/Olli0103/unifi-protect-local-ai/releases/tag/v0.1.0a1),
-was published on **16 November 2026**. Its 25 release assets include the wheel,
-source distribution, corresponding-source archive, notices, inventories,
-checksums and Sigstore bundles. Read the [alpha delivery and verification record](docs/alpha-release.md)
-for the exact source, manifest hash and image references.
+## Management in the browser
 
-**There is no stable release or supported release line.** The native AMD64/ARM64
-AI Key and AI Port images are built and signed, but remain **private**: this is
-not an anonymously pullable container release. Use the source-build deployment
-paths below unless you have authorized registry access. No PyPI publication is
-provided; do not assume a similarly named package belongs to this project.
+![Management fleet overview showing one configured AI Key and its observed runtime status](https://raw.githubusercontent.com/Olli0103/sentryframe/42cd1083f88b45fb1bd0b85dfb0f9ae435d8cd59/fleet-overview.png)
 
-Native observations cover selected Protect 7.3.x versions, including 7.3.74,
-with different results per feature and profile. They do not establish support
-for every controller, camera, firmware or network layout. Full feature parity,
-recognition quality, independent first-install acceptance and sustained-operation
-qualification remain open. Read the [compatibility matrix](docs/evidence/compatibility-matrix.md)
-and [known limitations](docs/compatibility.md) before connecting a device.
+*Fleet overview: see configured profiles and distinguish saved settings from
+observed runtime state. Screenshots are from the actual interface with fictional
+data; no Protect controller or inference provider was contacted.*
 
-| Profile | What it does | Deployment path |
-| --- | --- | --- |
-| AI Key | Processes controller-requested descriptions and optional search/recognition tasks | [Linux / Docker Compose](docs/nas-deployment.md), [Apple container](docs/apple-container.md) |
-| AI Port | Presents a separate processor identity for paired camera streams and explicitly configured detectors | [AI Port Linux installation](docs/aiport-install.md), [networking reference](docs/aiport-nas-compose.md) |
-| Control site | Authenticated local setup, provider/model settings, camera scope and reviewed configuration changes | [Operator workflows](docs/device-workflows.md), [control-site reference](docs/control-site.md) |
+<details>
+<summary>First-run AI Key setup and caption model screens</summary>
 
-AI Key and AI Port are separate identities and configurations, not interchangeable
-startup modes. ONVIF metadata planning exists; working ONVIF ingest, PTZ and
-recording control are not implemented.
+### First-run AI Key setup
+
+The [authenticated setup wizard](docs/first-run.md#authenticated-browser-preparation)
+prepares a fresh private configuration. It does not start or adopt the Key.
+
+![First-run AI Key setup form with example controller and model configuration](https://raw.githubusercontent.com/Olli0103/sentryframe/42cd1083f88b45fb1bd0b85dfb0f9ae435d8cd59/first-run-ai-key.png)
+
+### Caption model
+
+The [control site](docs/control-site.md) separates previewing a model change
+from saving it and from running a synthetic test.
+
+![Caption model workspace showing the saved model and separate preview and catalog actions](https://raw.githubusercontent.com/Olli0103/sentryframe/42cd1083f88b45fb1bd0b85dfb0f9ae435d8cd59/caption-model.png)
+
+</details>
 
 ## Install and deploy
 
-Start with the [deployment guide](docs/deployment.md). Verify downloaded alpha
-assets using the [release procedure](docs/releasing.md#verify-before-installation).
-The deployment guide covers source selection,
-requirements, a non-container AI Key installation, trust, adoption, verification,
-updates and rollback. It also links the Docker, AI Port and Apple-specific paths.
+| I want to… | Start here |
+| --- | --- |
+| Install the public Python beta | [Verify and install the released beta wheel](docs/releasing.md#install-the-verified-python-beta), then [prepare a fresh AI Key](docs/deployment.md#2-prepare-a-fresh-ai-key). |
+| Set up an AI Key with containers | [Linux / NAS Docker Compose](docs/nas-first-run.md) or [Apple Container](docs/apple-container.md). |
+| Set up an AI Port | [Linux Docker](docs/aiport-install.md) or [Apple Container](docs/apple-port-first.md). AI Key and AI Port use separate identities and state. |
+| Try the interface without connecting Protect | [Read-only synthetic demo](docs/synthetic-demo.md). It needs no credentials and cannot adopt devices or run inference. |
 
-You need Python 3.12+ for a host install, a trusted private network, persistent
-private storage, independently verified controller TLS trust and an explicitly
-chosen vision-capable model. Linux containers support AMD64 and ARM64 builds.
-Optional detectors, speech, face recognition and search need additional models
-or services. They are not installed or enabled by the base image.
+**The public beta is a Python prerelease, not a container release.** There is no
+stable release or official PyPI package. Build containers from reviewed source
+unless you already have access to a verified image. The
+[checkout-free Linux management recipe](docs/release-directory-install.md)
+requires such an image. The earlier signed alpha and its private image
+references are documented in the [alpha verification record](docs/alpha-release.md).
+
+For a host install you need Python 3.12+ (3.12.x is tested; 3.13 is exploratory),
+a trusted private network, persistent private storage, independently verified
+controller TLS trust and a vision-capable model you explicitly select. Optional
+detectors, speech, face recognition and search need additional models or
+services; the base image does not enable them.
+
+**Controller TLS compatibility:** In a [Protect 7.4.114 field comparison](https://github.com/Olli0103/sentryframe/issues/398#issuecomment-7440634954),
+both runtimes contacted the same control endpoint and matched the imported
+fingerprint. The controller presented an X.509 v1 certificate without Basic
+Constraints. The tests used the same project revision, not the released wheel.
+
+| Runtime | OpenSSL | Result on this controller |
+| --- | --- | --- |
+| CPython 3.12.16 | 3.0.22 | TLS 1.3 succeeded. The controller then returned HTTP 401 for the unadopted test identity. |
+| CPython 3.13.5 | 3.5.6 | Strict verification rejected the handshake before HTTP (`ControllerTLSInvalidCA`). |
+
+For this controller, the first combination also connected with the adopted
+identity. This is not a general Python version limit: both OpenSSL and the
+default verification flags differed. If you see a certificate error (the
+0.1.0a1 wheel reports `ClientConnectorCertificateError`), record the Python
+and OpenSSL versions used by the service and check the certificate for the
+**control** endpoint, not the web UI. Verify any changed fingerprint
+independently. Keep certificate and hostname verification and the pin enabled;
+a matching fingerprint alone does not establish a valid TLS connection.
+
+**Before adoption:** In the [7.4.114 trial](https://github.com/Olli0103/sentryframe/issues/398),
+the new Key repeatedly logged `Control connection failed (ContractError)` before
+adoption. The operator adopted it through the normal Protect interface and then
+confirmed both `adopted: true` and `connected: true`. The message alone does
+not establish that adoption failed or succeeded. If it persists after adoption,
+or the diagnostic names a certificate error, investigate the control connection
+rather than treating it as a normal startup retry.
 
 The service can receive camera media and send it to the configured provider.
 Use a local model server if you want to keep inference within your network;
@@ -59,9 +95,15 @@ verify that it does not forward requests elsewhere. Hosted services may charge
 for requests and retain data under their own policies. No provider fallback is
 enabled automatically. See [provider configuration](docs/providers.md).
 
-Try the credentials-free [synthetic control-site demo](docs/synthetic-demo.md)
-if you want to inspect the interface before configuring a controller. Its data
-is fictional and it cannot adopt devices or run real inference.
+## Status and compatibility
+
+Selected Protect 7.3.x and 7.4.x builds have feature-specific observations in the
+[AI Key matrix](docs/evidence/compatibility-matrix.md) and
+[AI Port matrix](docs/evidence/aiport-compatibility-matrix.md). They do not prove
+full parity, recognition quality or compatibility with every camera, controller
+or network. AI Port has a scoped ONVIF relay path; general native ONVIF pairing
+compatibility, PTZ tracking and recording control are not established. See the
+[known limitations](docs/compatibility.md) before connecting a device.
 
 ## Run the local lab
 
@@ -69,8 +111,8 @@ The lab uses synthetic loopback controller, media, model and embedding services.
 It does not contact Protect or send images to an external model.
 
 ```sh
-git clone https://github.com/Olli0103/unifi-protect-local-ai.git
-cd unifi-protect-local-ai
+git clone https://github.com/Olli0103/sentryframe.git
+cd sentryframe
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[dev,database]'
 .venv/bin/local-aikey lab --output lab-results.json
@@ -104,7 +146,7 @@ results, search, restart recovery and quality are separate acceptance steps.
 - [Control site](docs/control-site.md) and [operator workflows](docs/device-workflows.md)
 - [Updates, pause, uninstall and restore](docs/uninstall-restore.md)
 - [Compatibility and dated evidence](docs/evidence/README.md)
-- [Roadmap](PLAN.md), [changelog](CHANGELOG.md) and [open issues](https://github.com/Olli0103/unifi-protect-local-ai/issues)
+- [Roadmap](PLAN.md), [changelog](CHANGELOG.md) and [open issues](https://github.com/Olli0103/sentryframe/issues)
 - [Contributing](CONTRIBUTING.md), [maintenance](MAINTAINERS.md) and [security policy](SECURITY.md)
 
 Project-authored code is licensed under [Apache-2.0](LICENSE). Third-party code,
@@ -114,8 +156,8 @@ this README does not approve a release or firmware/model redistribution.
 
 ## Community contributors
 
-- [@KingStraasha](https://github.com/KingStraasha) contributed the [original opt-in for unverified Protect versions](https://github.com/Olli0103/unifi-protect-local-ai/pull/348) and shared a [field report on captions and speech-to-text with Protect 7.4.112](https://github.com/Olli0103/unifi-protect-local-ai/issues/347).
-- [@carlosduque-incoxe](https://github.com/carlosduque-incoxe) submitted [four patches through issue comments](https://github.com/Olli0103/unifi-protect-local-ai/pull/337): recovery journaling, camera lifecycle handling, Spanish search filters, and compatibility reporting.
+- [@KingStraasha](https://github.com/KingStraasha) contributed the [original opt-in for unverified Protect versions](https://github.com/Olli0103/sentryframe/pull/348) and shared a [field report on captions and speech-to-text with Protect 7.4.112](https://github.com/Olli0103/sentryframe/issues/347).
+- [@carlosduque-incoxe](https://github.com/carlosduque-incoxe) submitted [four patches through issue comments](https://github.com/Olli0103/sentryframe/pull/337): recovery journaling, camera lifecycle handling, Spanish search filters, and compatibility reporting.
 
 ## Support the project
 
@@ -124,4 +166,4 @@ its development via [GitHub Sponsors](https://github.com/sponsors/Olli0103).
 
 ## Star history
 
-[![Star history for unifi-protect-local-ai](https://api.star-history.com/svg?repos=Olli0103/unifi-protect-local-ai&type=Date)](https://star-history.com/#Olli0103/unifi-protect-local-ai&Date)
+[![Star history for SentryFrame](https://api.star-history.com/svg?repos=Olli0103/sentryframe&type=Date)](https://star-history.com/#Olli0103/sentryframe&Date)

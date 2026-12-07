@@ -99,11 +99,13 @@ class FirstRunSite(ControlSite):
         revision = hashlib.sha256(raw).hexdigest()
         rows = "".join(f"<tr><th scope='row'>{_safe(k.replace('_', ' '))}</th><td>{'Present/valid' if v else 'Missing/not valid'}</td></tr>"
                        for k, v in report["checks"].items())
+        warning = report["warnings"].get("controller_tls")
+        notice = f"<p>{_safe(warning)}</p>" if warning else ""
         body = ("<h1>Fresh profile prepared</h1><p>No device was started or adopted. "
                 "No controller credentials, camera media or provider request were sent by preparation.</p>"
                 f"<p>Vision destination: {_safe(config['inference']['base_url'])}; model: {_safe(config['inference']['model'])}. "
                 "Model availability, modality, native compatibility and quality are not tested.</p>"
-                "<h2>Local file checks, not native acceptance</h2><table>" + rows + "</table>"
+                "<h2>Local file checks, not native acceptance</h2><table>" + rows + "</table>" + notice +
                 "<h2>Import independently verified controller trust</h2><p>Paste one public PEM certificate "
                 "obtained and verified separately. This wizard never contacts its endpoint. "
                 "Forms expire, are single-use and share a 30-second cooldown. Existing trust is never replaced.</p>")
@@ -170,7 +172,7 @@ class FirstRunSite(ControlSite):
                 "<label><input type='checkbox' name='allow_remote' value='yes'> Allow this non-loopback API</label>"
                 "<label><input type='checkbox' name='allow_insecure_http' value='yes'> Allow unencrypted remote HTTP</label>"
                 "<label>FFmpeg absolute path in eventual runtime (optional)<input name='ffmpeg_path' maxlength='1024'></label>"
-                "<label><input type='checkbox' name='request_mp4_exports' value='yes'> Request supported MP4 exports</label>"
+                "<label><input type='checkbox' name='request_mp4_exports' value='yes' checked> Request supported MP4 exports</label>"
                 "<label><input type='checkbox' name='acknowledge_destination' value='yes' required> "
                 "I reviewed this model/destination and its future media-sharing, retention and cost. "
                 "Create local files only; do not contact a controller or model.</label>"

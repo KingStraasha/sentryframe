@@ -67,7 +67,7 @@ def test_complete_multipart_bundle_reruns_real_checker_and_binds_index_and_archi
     record = sources.bundle_record(value, plan)
     assert record["sha256"] == sources.file_info(target / "source-bundle.json")["sha256"]
     assert record["archive_sha256"] == value["sha256"]
-    assert all(p["url"].startswith("https://github.com/Olli0103/unifi-protect-local-ai/releases/download/v0.1.0rc1/")
+    assert all(p["url"].startswith(f"https://github.com/{sources.gate.REPOSITORY}/releases/download/v0.1.0rc1/")
                for p in record["parts"])
     assert publication.source_assets(target, plan) == {"source-bundle.json"} | {p["name"] for p in value["parts"]}
 

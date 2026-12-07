@@ -18,13 +18,43 @@ Record exact build, identity, settings digest, indexed row count plus sample key
 9. Run the 72-hour qualification window.
 10. Run the seven-day pilot with one log entry each day.
 
+### Stale-backup negative control (disposable system only)
+
+1. Save a snapshot before submitting the fixture job.
+2. Submit the job to a local counting model service, with no paid credentials.
+3. Stop the worker after the service records the attempt.
+4. Restore the earlier snapshot in isolation with the worker stopped.
+5. Apply the [restore gate](../uninstall-restore.md#restore-into-isolation-first)
+   using the independent service ledger.
+6. Record whether the worker reconnected and the independent service’s attempt count for the fixture job. Score both against the table below.
+
+A refusal to reconnect is a safe stop, not successful recovery. Record full
+recovery separately, using a consistent state set that includes the attempt.
+
 ## Readings after
 Daily log: date/time and offset | host/revision | uptime/restarts | identity/settings | index count/sample | attempts per job | billing ledger | playback | failures/recovery | operator.
+
+For each observation window, take a storage baseline before the workload and
+one reading per day for each persistent volume. Name each volume and record
+its backing identity, measurement method and scope so the samples are comparable.
+Measure allocated bytes (not index rows or apparent file length).
+
+| Timestamp with offset | Volume ID / scope | Method | Allocated bytes | Change since previous sample (bytes/day) |
+|---|---|---|---:|---:|
+| Start of window | | | | N/A (baseline) |
+| Daily reading | | | | |
+
+For comparable consecutive readings, report the signed byte difference divided
+by elapsed seconds and multiplied by 86,400. Mark missing readings or intervals
+with monitoring gaps as `needs_evidence`, not zero growth. Start a new baseline
+if the volume, scope or measurement method changes; do not compare across the
+change. Report the two windows separately.
 
 ## Pass/fail table
 | Observation | Decision |
 |---|---|
 | Recovery | Same identity/settings; expected rows and sample content retained; playback succeeds. |
+| Stale-backup negative control | Pass only if the worker stayed disconnected and the service recorded exactly one attempt. A reconnect fails even if the count stayed at one. |
 | Job execution | No unexplained repeated execution or duplicate billing entry; counts alone insufficient. |
 | Duration | 72 hours and seven days logged separately; gaps explicitly unresolved. |
 
@@ -53,3 +83,7 @@ abandoned. With writers, restores and retention stopped, inventory every
 manifest's exact dump reference before removing confirmed abandoned files;
 never bulk-delete dotfiles. Unknown orphan legacy files still stop pruning
 for manual review. No existing backup needs conversion.
+
+For isolated AI Key image rollback with a settings change under the newer
+version, use the [digest-pinned qualification](key-image-rollback.md).
+A single-version fixture run does not satisfy this gate.

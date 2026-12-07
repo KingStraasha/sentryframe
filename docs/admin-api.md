@@ -589,3 +589,32 @@ uncertain logout blocks another session in the process; its acknowledgement
 does not attest server-side token revocation. No real account/credential-based
 native activation follows merely from the source/interface tests. See the
 [transport, credential, caching and observation contract](native-camera-status.md).
+
+### Fleet overview and caption workspace
+
+Select **Open fleet overview** from Settings, or visit `/management` after
+sign-in. Refresh requests fresh observations (the health reader can cache for
+two seconds). Missing observations are not outages. Camera assignments are
+saved port configuration, not proof of native pairing. Startup comparison is
+about the configuration file, not the identity of loaded model weights.
+
+**Manage caption model** opens the Key's revision-checked model preview,
+catalog and optional synthetic probe. The probe tests the saved selection,
+not unsaved edits. A provider-reported model match is a self-report, not
+independent verification; arbitrary provider-returned model text is not
+displayed. No model request is made just by opening either page.
+
+**Compare caption models** is separate from the saved-model probe. Enter two
+distinct IDs at the saved caption API and acknowledge possible charges. Each
+receives the same generated shapes and prompt once; no camera data is read.
+Results display the requested and provider-reported IDs, bounded plain-text
+response and elapsed request time. An API may forward either request, even
+if its URL is local. No settings are saved and no camera permissions change.
+
+Each AI Port fleet card links to an authenticated, read-only camera activity
+snapshot. This uses the same pinned runtime observations and verified name
+mapping as Processing and budgets. It does not retrieve images or event
+history. The timestamp is the processor health **sample time**, not the time of
+the most recent detection. Staleness is evaluated at page load (30 seconds);
+refresh manually. Missing counters are not zero, and local event entries are
+not Protect acknowledgements. AI Key health has no per-camera breakdown.

@@ -106,17 +106,9 @@ class Controller:
 
 
 @pytest_asyncio.fixture
-async def controller(tmp_path):
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        pytest.skip("Real ffmpeg executable unavailable")
+async def image_controller():
     service = Controller()
-    video = tmp_path / "synthetic.mp4"
-    process = await asyncio.create_subprocess_exec(
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-        "color=c=gray:s=320x240:r=5:d=4", "-c:v", "mpeg4", "-y", str(video))
-    assert await process.wait() == 0
-    service.video, service.ffmpeg = video.read_bytes(), ffmpeg
+    service.ffmpeg = "/unused-for-images"
     app = web.Application()
     app.router.add_get("/internal/aiprocessors/video/export", service.export)
     app.router.add_post("/v1/image", service.image)
@@ -135,6 +127,21 @@ async def controller(tmp_path):
         yield service
     finally:
         await runner.cleanup()
+
+
+@pytest_asyncio.fixture
+async def controller(image_controller, tmp_path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("Real ffmpeg executable unavailable")
+    service = image_controller
+    video = tmp_path / "synthetic.mp4"
+    process = await asyncio.create_subprocess_exec(
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+        "color=c=gray:s=320x240:r=5:d=4", "-c:v", "mpeg4", "-y", str(video))
+    assert await process.wait() == 0
+    service.video, service.ffmpeg = video.read_bytes(), ffmpeg
+    return service
 
 
 def config(service, **extra):
@@ -1314,14 +1321,15 @@ def test_the_tag_server_must_be_local(controller):
             clip.validate_find_anything_config({**options, "tag_server": bad})
 
 
-async def test_a_continuous_unmetered_key_also_describes_the_audio_thumbnail(controller, tmp_path):
+async def test_tags_only_audio_thumbnail_preserves_last_caption_model(image_controller, tmp_path):
     class Registry:
         allowed_ids = frozenset({"audio-camera-fixture"})
 
         def allows(self, camera_id):
             return camera_id in self.allowed_ids
 
-    controller.vision_reply = {"choices": [{"finish_reason": "stop",
+    controller = image_controller
+    controller.vision_reply = {"model": "thumbnail-captioner", "choices": [{"finish_reason": "stop",
                                             "message": {"content": "A synthetic scene."}}]}
     options = tagged_config(controller)
     options["worker"]["continuous"] = {"enabled": True, "camera_models": ["Fixture"],
@@ -1329,12 +1337,17 @@ async def test_a_continuous_unmetered_key_also_describes_the_audio_thumbnail(con
     worker = JobProcessor(options, tmp_path, camera_registry=Registry())
     try:
         result = await worker.handle(audio_image())
+        observed = {"observation": "reported", "model": "thumbnail-captioner"}
+        assert worker.status()["last_caption_model"] == observed
         other = await worker.handle(audio_image(camera="unlisted-camera", event="other-event"))
+        assert worker.status()["last_caption_model"] == observed
     finally:
         await worker.stop()
     assert result["result"] == {"tags": 3, "described": True}
     assert other["result"] == {"tags": 3, "described": False}        # not a registry camera
     assert controller.callbacks[0]["ram"]["description"] == "A synthetic scene."
+    assert controller.callbacks[1]["ram"]["description"] == ""
+    assert controller.tag_requests == 2
     assert len(controller.vision_requests) == 1
     assert not (tmp_path / "caption-budget.json").exists()
 

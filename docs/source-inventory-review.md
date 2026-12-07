@@ -301,3 +301,60 @@ This remains **source-candidate mapping**, not complete corresponding source,
 reproducible binary builds, optional/database-profile coverage, legal origin/
 redistribution attestation, a signature or release approval. Issues #4/#16
 retain those original requirements. No production image or model was changed.
+
+## Read-only hosted review of an explicitly selected main build
+
+The retired automatic PR replay qualified a fixed historical build, not the
+PR checkout, and could never pick up fresh inputs. Normal project CI runs the
+verifier's offline fixture tests. To compare a real subject, use Python 3.12+
+and an authenticated GitHub CLI on a permitted network, with only read access
+to Actions and release contents:
+
+```sh
+python3 tools/hosted_inventory.py --pins /path/to/reviewed-pins.json /path/to/exact-commit-checkout
+```
+
+[The historical pin file](hosted-inventory-2026-12-06.json) shows the format.
+For a fresh review, independently select a successful same-repository push to
+main and record its full revision, run/attempt, and IDs, sizes and GitHub
+SHA-256 digests of both architecture artifacts. Separately select the source
+release and record its source revision, manifest digest, and asset IDs, sizes
+and SHA-256 digests for the index and every part. Never repin based on bytes
+that failed verification. There are no default pins or “latest” fallbacks.
+Artifact expiry, a mismatched checkout or digest, and missing assets are
+errors, not successful comparisons.
+
+The verifier uses GETs only, bounds downloads and extraction, verifies the
+index and archive against the reviewed pins, and passes the independently
+selected installation inventories and project revision to the offline
+checker. It does not substitute the source bundle's inventories or project
+tar. A completed comparison reports counts for every row and up to eight
+redacted package coordinates per image; it exits 1 for any unmatched rows
+and 0 only for zero unmatched rows. Verification or transport errors exit
+nonzero without a comparison receipt. There are no package writes, uploads,
+approvals, or workflow dispatches. For pre-publication qualification, use
+the strict offline check on the final candidate and its actual source
+bundle. Even zero unmatched rows attest only to source-candidate mapping,
+not redistribution rights, reproducibility or complete corresponding source.
+
+### Historical failure (6 December 2026 UTC)
+
+The [original failed PR check](https://github.com/Olli0103/unifi-protect-local-ai/actions/runs/47651735123/job/146089099781)
+on PR head `6c02585816553575f05dca218e89950dfb1b5459` compared main
+`c106fec6b09f5e71b9ab5f97f9c036d268162118`, install run 47445755216
+attempt 1, with the older v0.1.0a1 source bundle. Exit status was **1**:
+764 source files verified, but two unmatched rows in **each** profile:
+
+| Image | Archive candidates | Unmatched |
+| --- | ---: | ---: |
+| amd64/aikey | 343 | 2 |
+| amd64/aiport | 343 | 2 |
+| arm64/aikey | 339 | 2 |
+| arm64/aiport | 339 | 2 |
+
+The old bundle did not contain Debian source revisions
+`librsvg 2.54.7+dfsg-1~deb12u2` and `tiff 4.5.0-6+deb12u5`.
+The original pins remain recorded above; the historical installation
+artifacts expire on 18 December 2026 UTC. The [separate zero-gap comparison
+for main 135e6186](https://github.com/Olli0103/unifi-protect-local-ai/issues/29#issuecomment-7437710524)
+used different inputs. It does not alter this failure or authorize release.

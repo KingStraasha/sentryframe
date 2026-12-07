@@ -122,8 +122,12 @@ def _normalize(kind, value):
         captions = _object(worker, "captions") if "captions" in worker else None
         result["captions"] = ({name: _count(captions, name) for name in (
             "admitted", "exhausted", "deferred_fair_share")} if captions is not None else None)
+        from .caption_model_report import project
+        result["last_caption_model"] = project(worker.get("last_caption_model"))
         result["caption_policy"] = _caption_policy(worker)
         result["speech"] = _counters(worker, "speech", ("refused_long", "clipped"))
+        result["media_window"] = _counters(worker, "media_window",
+            ("narrowed", "exhausted", "skipped_moments"))
         result["reverification"] = _counters(worker, "reverification",
             ("narrowed", "confirmed", "retyped", "unchanged"))
         result["deep"] = _counters(worker, "deep", ("embed_tasks", "crops_embedded",

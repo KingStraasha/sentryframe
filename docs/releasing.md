@@ -83,8 +83,9 @@ the retained fingerprint approves the original alpha tree, not the tree containi
 these corrections. Do not rebind evidence or move an existing tag to absorb them.
 For a new release source, complete the actual review on the final tree, then
 create its matching public tag and wait for the main-push CI runs.
-Seven actual jobs must succeed: five security/quality jobs and two native
-container-install jobs. A bot status is not an eighth workflow job or independent
+Eight actual jobs must succeed: six security/quality jobs (including
+`control-tls-python313`) and two native container-install jobs. A bot status is
+not an additional workflow job or independent
 review. The current main commit and tag must agree: building an older tag while
 attesting a newer workflow commit is refused.
 
@@ -143,7 +144,7 @@ A failed reservation may be reconciled with explicit `recovery_run` and
 `recovery_release_id` inputs on the same owner-only workflow. This is a new,
 reviewed execution, not an attempt-2 rerun or permission to create another draft.
 The original tag and artifact source remain unchanged. Policy and source use
-separate clean checkouts; both require their own exact-head seven-job CI.
+separate clean checkouts; both require their own exact-head eight-job CI.
 Normal mode still requires source and dispatched policy revisions to agree.
 
 Recovery accepts only an owner-dispatched original run that failed in reservation,
@@ -152,6 +153,15 @@ history must exclude an intervening attempt. The exact original ID, source, tag,
 ownership marker and empty asset list are positively checked; reservation adopts
 that draft with **no write**. Unknown history, existing assets or earlier image
 activity require separate reconciliation, not an automatic retry.
+
+For `v0.1.0b3`, the reviewed package-only recovery binds the original
+[run 47662932798](https://github.com/Olli0103/unifi-protect-local-ai/actions/runs/47662932798),
+draft 471305401 and its unchanged tagged source. Qualification succeeded,
+reservation failed, and every downstream job was skipped. The draft's original
+marker and empty assets must be checked again by the staging job before adoption.
+Do not pass a recovery preflight run or select the image profile for this draft.
+Do not dispatch a separate `publish: false` run: it would count as an
+intervening attempt and block this recovery.
 
 The candidate's schema-2 manifest binds the unchanged source to the repaired
 workflow digest, new execution ID and original reservation ID/run. Standard
@@ -263,7 +273,17 @@ approved commit. For the recovered 0.1.0a1 alpha they differ: use policy
 `--signer-digest` below, and independently check artifact source
 `a3da9c21715dade37fbe3a25529fa85fd17dc430` through the signed manifest's recovery
 binding and shipped source. Do not substitute the older artifact-source SHA for
-the executing policy's attestation identity. Set `ACTUAL_FULL_COMMIT` accordingly:
+the executing policy's attestation identity.
+
+For the recovered [0.1.0b3 Python beta](https://github.com/Olli0103/sentryframe/releases/tag/v0.1.0b3),
+use `20587ac0cd80615c5bb34e2e360f6cefe4b7c2ec` for both digest flags.
+The [signing run](https://github.com/Olli0103/unifi-protect-local-ai/actions/runs/47688494269)
+executed from that `main` commit; the tag and artifact source instead point to
+`ca499149d376c5c8381e5eaa45ecf795ba870e39`. Check that source through the
+verified manifest and its recovery binding. This beta has no container images
+or container source bundle to verify.
+
+Set `ACTUAL_FULL_COMMIT` to the applicable signing-policy commit:
 
 ```sh
 gh attestation verify release.json \
@@ -285,6 +305,30 @@ commands are for the owner workflow, **not** an installation command. SHA-256
 asset hashes and OCI configuration IDs are different identities: an image SBOM
 identifies the configuration ID, while provenance subjects use registry manifest
 or index digests. Never substitute one for the other.
+
+### Install the verified Python beta
+
+Download the wheel, source distribution and verification assets from the
+[0.1.0b3 release](https://github.com/Olli0103/sentryframe/releases/tag/v0.1.0b3).
+Complete the checks above for both distribution files and verify their hashes
+against the verified `SHA256SUMS`. Do not substitute files from the default
+branch. Run the following in a fresh directory with the two verified
+distributions, using Python 3.12 or newer:
+
+```sh
+tar -xzf local_aikey-0.1.0b3.tar.gz local_aikey-0.1.0b3/requirements-runtime.lock
+python3 -m venv .venv
+.venv/bin/python -m pip install --no-deps -r local_aikey-0.1.0b3/requirements-runtime.lock
+.venv/bin/python -m pip install --no-deps ./local_aikey-0.1.0b3-py3-none-any.whl
+.venv/bin/python -m pip check
+.venv/bin/python -m pip show local-aikey
+```
+
+The version should be `0.1.0b3`. The source distribution supplies the matching
+runtime lock; the wheel is the installed artifact. Continue with the host
+[deployment requirements](deployment.md#requirements) and
+[step 2: prepare a fresh AI Key](deployment.md#2-prepare-a-fresh-ai-key) in
+the same directory, without repeating the source-checkout installation step.
 
 ## Interrupted attempts and support boundaries
 

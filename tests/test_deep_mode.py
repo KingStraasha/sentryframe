@@ -122,7 +122,7 @@ def test_deep_config_needs_a_local_reid_server():
     assert deep_mode.validate_config(None) is None
     for bad in ({"reid_server": "https://reid.example.com"}, {"reid_server": "http://8.8.8.8"},
                 {"reid_server": "http://10.0.0.1:1/x"}, {}, {"reid_server": "http://10.0.0.1", "x": 1},
-                {"rerank_server": "http://10.0.0.1"},
+                {"rerank_enabled": True},
                 {"reid_server": "http://10.0.0.1", "rerank_server": "https://rerank.example.com"}):
         with pytest.raises(deep_mode.DeepModeError):
             deep_mode.validate_config(bad)
@@ -276,7 +276,7 @@ class Controller:
 
     async def chat(self, request):
         self.chat_requests.append(await request.json())
-        return web.json_response({"choices": [{"finish_reason": self.finish, "message": {
+        return web.json_response({"model": "session-serving-model", "choices": [{"finish_reason": self.finish, "message": {
             "role": "assistant", "content": self.chat_content}}],
             "usage": {"prompt_tokens": 900, "completion_tokens": 120}})
 
@@ -420,6 +420,7 @@ async def test_an_open_pass_is_described_with_protects_prompt_and_schema(control
     worker = JobProcessor(worker_config(controller), tmp_path, camera_registry=Registry())
     try:
         result = await worker.handle(describe_request())
+        assert worker.status()["last_caption_model"] == {"observation": "reported", "model": "session-serving-model"}
     finally:
         await worker.stop()
     [request] = controller.chat_requests

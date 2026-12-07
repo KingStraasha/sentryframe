@@ -35,7 +35,7 @@ This record preserves sanitized observations from an owner-authorized compatibil
 
 ## Probe deviations, blockers, and limitations
 
-- **Not Phase-4 acceptance**: `7.4.114` is outside the frozen [Phase-0 contract](../planning/issue-21-find-anything-phase-0.md) (`Protect 7.3.74 only`), `protocol.py` was locally modified mid-probe (`f11b640`), and approximately `12` console searches were run (exceeding the 2-query probe cap).
+- **Not Phase-4 acceptance**: `7.4.114` is outside the frozen [7.4.114 contract](../planning/issue-21-find-anything-phase-0-protect-7.4.114.md) (`Protect 7.3.74 only`), `protocol.py` was locally modified mid-probe (`f11b640`), and approximately `12` console searches were run (exceeding the 2-query probe cap).
 - **No `7.3.74` baseline on this hardware**: Integer-percent `minSimilarity` and `searchMode: "hybrid"` cannot be attributed exclusively to `7.4.114` without a `7.3.74` comparison on the same hardware.
 - **Missing evidence before a `7.4.114` Phase-0 freeze**:
   1. Pre-agreed `7.4.114` integer `minSimilarity` threshold for text search (calibrated *before* Phase 4, paired with absent/wrong-camera/disjoint-date negative controls).

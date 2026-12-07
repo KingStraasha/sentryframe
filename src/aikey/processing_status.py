@@ -14,15 +14,15 @@ from .camera_inventory import InventoryError
 
 SCHEMA = "aikey-processing-status/1"
 _KEY = ("adopted", "connected", "search_connected", "search_queries", "queued", "active", "pending",
-        "capacity", "ledger", "captions", "speech", "reverification", "deep",
-        "inference_gate", "failure_notes", "caption_policy")
+        "capacity", "ledger", "captions", "speech", "media_window", "reverification", "deep",
+        "inference_gate", "failure_notes", "caption_policy", "last_caption_model")
 _PORT = ("adopted", "control_connected", "active_streams", "streams_with_decoded_frames",
          "detector_frames_attempted", "detector_frames_succeeded", "snapshot_uploads", "inference")
 _CAMERA = ("ordinal", "stream_active", "policy_received", "enabled_types", "disabled", "pending",
            "attempts", "successes", "api_failures", "api_requests_remaining", "api_request_budget_healthy",
            "policy_smart_zones", "policy_exclude_zones", "policy_secondary_lens_zones",
            "stream_geometry", "stream_points", "stream_restart_attempts", "stream_restart_successes",
-           "stream_deferred_starts", "stream_full_frames")
+           "stream_deferred_starts", "stream_full_frames", "active_tracks", "events_entered")
 
 
 def _value(value):
@@ -48,6 +48,7 @@ class ProcessingStatus:
 
     def register(self, app):
         app.router.add_get("/processing", self.page)
+        app.router.add_get("/management/ports/{profile}/activity", self.activity)
         app.router.add_get("/api/admin/v1/processing", self.json)
 
     @staticmethod
@@ -68,8 +69,10 @@ class ProcessingStatus:
                 names[row["mac"]] = (name, "runtime_order_and_inventory")
         return names
 
-    async def view(self):
+    async def view(self, *, only_profile=None):
         profiles = self.site._backup_profiles()
+        if only_profile is not None:
+            profiles = {only_profile: profiles[only_profile]}
         observations = await asyncio.gather(*(
             self.api.runtime_view(profile) if kind == "aiport" else self.site.runtime_observer.read(profile)
             for profile, (kind, _) in profiles.items()))
@@ -112,6 +115,22 @@ class ProcessingStatus:
                 "camera_name_scope": "runtime_declared_saved_order_and_inventory_not_native_pairing_proof",
                 "camera_inventory_fetched_at": fetched_at,
                 "runtime_cache_seconds": 2, "profiles": rows}
+
+    async def activity(self, request):
+        from .control_site import _page
+        from .management import STYLE
+        from .port_activity import activity_body
+        if not self.api.authenticated(request):
+            raise web.HTTPSeeOther("/login")
+        if request.query:
+            raise web.HTTPBadRequest(text="This read-only page accepts no options.")
+        profile = request.match_info["profile"]
+        if profile not in self.site.aiports:
+            raise web.HTTPNotFound()
+        result = await self.view(only_profile=profile)
+        if not self.api.authenticated(request):
+            raise web.HTTPSeeOther("/login")
+        return _page("Camera activity", activity_body(result["profiles"][0]), extra_style=STYLE)
 
     async def json(self, request):
         from .admin_api import error, reply
@@ -231,6 +250,14 @@ class ProcessingStatus:
             ("Inference capacity", "capacity"), ("Active inference", "active"),
             ("Waiting inference", "waiting"), ("Waiting on-demand summaries", "on_demand_waiting"),
             ("Active caption jobs", "captions_active"), ("Waiting caption jobs", "captions_waiting"))])
+        report = r.get("last_caption_model") or {}
+        label = {"not_observed": "No caption job finished in this process",
+                 "unavailable": "No usable provider model report for this job",
+                 "reported": report.get("model")}.get(report.get("observation"))
+        body += _table("Last finished caption job", [("Provider-reported model", label)])
+        body += ("<p>This is the local Key worker’s observation, not verified model identity or "
+                 "callback success. The <a href='/management/models'>saved model and synthetic "
+                 "comparison</a> are separate. Player summaries do not update this value.</p>")
         captions = r.get("captions") or {}
         body += ("<h3>Caption admission</h3><p>When enabled, the metered continuous-caption policy "
                  "allows 12 new attempts per rolling hour globally, not per camera. An explicit "
@@ -274,9 +301,13 @@ class ProcessingStatus:
             ("Notes written", "written"), ("Already recorded", "already_recorded"),
             ("Storage busy", "busy"), ("Storage full", "capacity"), ("Storage unavailable", "unavailable"))])
         speech, deep, verify = (r.get(k) or {} for k in ("speech", "deep", "reverification"))
+        media_window = r.get("media_window") or {}
         return body + _table("Additional Key processing counters", [
             ("Speech clips refused as too long", speech.get("refused_long")),
             ("Speech clips shortened", speech.get("clipped")),
+            ("Video exports narrowed", media_window.get("narrowed")),
+            ("Video export narrowing exhausted", media_window.get("exhausted")),
+            ("Key moments skipped after narrowing", media_window.get("skipped_moments")),
             ("Deep description tasks", deep.get("describe_tasks")),
             ("Deep descriptions produced", deep.get("described")),
             ("Deep crops failed", deep.get("crops_failed")),

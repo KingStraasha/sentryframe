@@ -84,6 +84,96 @@ metadata, then an isolated component restore. Preserve failure receipts and
 original backups instead of overwriting them with a later successful copy.
 Do not use the sole working state as a disposable restore target.
 
+## Linux Docker Key: recover access to the private management site
+
+Use this procedure only if the saved project actually defines a separate
+`management` service with `first-run-admin:/admin` and
+`first-run-state:/state` bind mounts (the sources can be relative paths).
+Not every release/project includes this service. Restore the verified project,
+its pinned image and any TLS overrides; do not generate a different project
+from today's defaults. The Key's device `management-password` does **not**
+authenticate an administrator to this site.
+
+**Before loss:** after the drain and stop steps above, check that no process
+or container is writing either tree. Back up *both entire directories together*
+to encrypted off-host storage, preserving numeric ownership, modes and any
+required ACLs. Include the deployment definitions, UID/GID settings, external
+TLS chain/key, trusted client CA and other referenced mounts in the recovery
+set. Keep the administrator's actual password in an independent password
+manager. The password record is a verifier, not a way to retrieve a password.
+A device/profile snapshot or database dump does not capture its sibling
+administrator directory. Protect the audit trail and any remaining bootstrap
+password file as secrets. Never put this set in Git, a container build context
+or a support bundle.
+
+For ordinary Linux bind directories on a POSIX filesystem, one example for
+the two trees only is below. Run in the recorded project directory with a
+trusted backup account that can read all members; use a **new, empty** private
+directory on the encrypted backup destination. Do not copy through symlinks,
+omit nested mounts or assume this example covers external dependencies.
+
+```sh
+(
+  set -eu
+  umask 077
+  : "${BACKUP_NEW:?set to a new absolute directory on encrypted backup storage}"
+  case "$BACKUP_NEW" in /*) ;; *) exit 1 ;; esac
+  mkdir -m 700 -- "$BACKUP_NEW"
+  tar --numeric-owner --acls --xattrs -cpf "$BACKUP_NEW/management-set.tar" first-run-admin first-run-state
+  cd "$BACKUP_NEW"
+  sha256sum management-set.tar > SHA256SUMS
+)
+```
+
+Record the digest independently in a trusted inventory. A checksum stored
+alongside a substituted archive does not authenticate it. On a replacement
+host, isolate it from Protect, providers and production databases; fence the
+original and its restart owners. Verify provenance and digest **before**
+extracting this trusted private archive. Use GNU tar with the same metadata
+options into a newly created **empty** private project directory on a compatible
+filesystem, never over live files. For example, from the backup directory:
+
+```sh
+(
+  set -eu
+  : "${RESTORE_NEW:?set to a new absolute project path on private storage}"
+  case "$RESTORE_NEW" in /*) ;; *) exit 1 ;; esac
+  : "${TRUSTED_SHA256:?set the archive digest from your independent trusted inventory}"
+  case "$TRUSTED_SHA256" in *[!0-9a-f]*|'') exit 1 ;; esac
+  [ "${#TRUSTED_SHA256}" -eq 64 ]
+  printf '%s  management-set.tar\n' "$TRUSTED_SHA256" | sha256sum -c -
+  mkdir -m 700 -- "$RESTORE_NEW"
+  tar --numeric-owner --same-owner --acls --xattrs -xpf management-set.tar -C "$RESTORE_NEW"
+)
+```
+
+Use a restore account authorized to preserve ownership. Verify member bytes
+and metadata against the backup inventory, including directory mode 0700,
+private administrator files and access by the configured container UID. Put
+the verified definitions/overrides and external files back at their recorded
+paths. Keep the emulator stopped. From the restored project, with **all** the
+original Compose file options (including TLS overrides), start **only**
+`docker compose -f compose.key-install.yaml up -d --no-deps management`.
+Sign in anew at the recorded trusted origin with the saved administrator
+password and open /management. Prior sessions do not survive restart.
+Do not bypass certificate checks, publish loopback HTTP or start the processor
+to test a login.
+
+**If admin state or the password is lost:** the old authentication cannot be
+reconstructed from Key state. Preserve any surviving admin directory intact
+and separately retain its audit trail. A host owner may authorize a **new**
+administrator: while stopped, bind a different empty private directory at
+/admin (0700, correct UID/GID); leave /state on its restored Key directory.
+Run `docker compose -f compose.key-install.yaml run --rm --no-deps management init --state-dir /admin`
+interactively with the same deployment overrides, then start management only.
+Restore the intended TLS configuration and client trust separately before
+login. Do not initialize the Key, overwrite an existing admin directory, or
+confuse this replacement with restoration of the previous signing key, audit
+history or authority. If only admin state survives, it cannot recreate the
+Key. A successful management login establishes neither recovery of PostgreSQL
+or replay state nor readiness to reconnect an adopted processor; follow the
+isolated restore and post-backup reconciliation gates below.
+
 ## Remove only the selected application
 
 After the recovery set is verified, remove only the selected **stopped**
@@ -137,12 +227,22 @@ copy/expiry limitations. This guide makes no secure-erasure claim.
    original failures and stop on inconsistency; do not reset approval flags,
    drop an index, erase a journal or retry a potentially charged operation to
    make the check pass.
-5. After isolated checks, plan one native cutover with a rollback artifact and
+5. Before reconnecting, account for the interval **after the recovery point**.
+   A clean journal in an older backup cannot identify work accepted after that
+   backup. Compare the last consistent snapshot with independently retained
+   worker/permit and provider attempt records through the time the original
+   stopped. Check individual jobs, not totals. If the interval is missing,
+   an attempt is uncertain, or newer replay markers cannot be recovered, keep
+   the worker stopped and its restart owner held. Do not reconnect to see what
+   Protect resends. Disabling callbacks is not a guard against model calls.
+   Recover a consistent newer state set and repeat the isolated check before
+   resuming; never synthesize success markers from billing totals.
+6. After isolated checks, plan one native cutover with a rollback artifact and
    observed health/pairing baseline. Only one copy of the identity may connect.
    Resume its intended restart owner only after readiness; check adopted IDs,
    MACs, camera pairings, control/search, streams and actual persisted native
    functions. Do not treat component construction or HTTP 200 as that proof.
-6. Reauthenticate to the control site after restart; old sessions must remain
+7. Reauthenticate to the control site after restart; old sessions must remain
    invalid. Restoring persistent administrator credentials does not authorize
    replaying an old session or automatically re-running a provider test.
 

@@ -26,6 +26,7 @@ def records(tmp_path, monkeypatch):
     policy_sha = "a" * 40
     env = {
         "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REPOSITORY": gate.REPOSITORY,
+        "GITHUB_REPOSITORY_ID": gate.REPOSITORY_ID,
         "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_REF": gate.WORKFLOW,
         "GITHUB_ACTOR": gate.OWNER, "GITHUB_TRIGGERING_ACTOR": gate.OWNER,
         "GITHUB_SHA": policy_sha, "RUNNER_ENVIRONMENT": "github-hosted",
@@ -63,6 +64,9 @@ def records(tmp_path, monkeypatch):
             return json.dumps({"total_count": state.get("jobs_total", len(state["jobs"])),
                                "jobs": state["jobs"]})
         assert argv[-1].endswith("/workflows/publish-release.yml/runs?event=workflow_dispatch&per_page=100")
+        assert argv[2:4] == ["--jq",
+                             "{total_count, workflow_runs: (.workflow_runs | map({id, head_sha, "
+                             "run_attempt, status, conclusion, created_at, run_started_at, updated_at}))}"]
         return json.dumps({"total_count": state.get("history_total", len(state["history"])),
                            "workflow_runs": state["history"]})
 
@@ -581,3 +585,65 @@ def test_both_reviewed_preflight_runs_remain_exact_and_no_later_effects(followup
     else:
         with pytest.raises((gate.PreparationError, OSError, KeyError)):
             recovery.context(policy.parent / 'source', source, gate, env, run, profile='image')
+
+
+def test_reviewed_package_recovery_is_bound_to_original_run_draft_and_source(records, monkeypatch):
+    policy, source, _, env, state, run = records
+    monkeypatch.setattr(recovery, "BETA_PACKAGE_RESERVATION", ("123", 99, source))
+    assert recovery.context(policy, source, gate, env, run, profile="package")["profile"] == "package"
+    with pytest.raises(gate.PreparationError, match="release_recovery_profile_unsupported"):
+        recovery.context(policy, source, gate, env, run, profile="image")
+    env["RELEASE_RECOVERY_PREFLIGHT_RUN"] = "125"
+    with pytest.raises(gate.PreparationError, match="release_recovery_package_preflight_unsupported"):
+        recovery.context(policy, source, gate, env, run, profile="package")
+    env.pop("RELEASE_RECOVERY_PREFLIGHT_RUN")
+    env["RELEASE_RECOVERY_ID"] = "98"
+    with pytest.raises(gate.PreparationError, match="release_recovery_profile_unsupported"):
+        recovery.context(policy, source, gate, env, run, profile="package")
+    env["RELEASE_RECOVERY_ID"] = "99"
+    state["jobs"][4]["conclusion"] = "success"
+    with pytest.raises(gate.PreparationError, match="release_recovery_prior_effects_not_excluded"):
+        recovery.context(policy, source, gate, env, run, profile="package")
+
+
+@pytest.mark.parametrize("fault", [None, "other_run", "rerun", "wrong_workflow",
+                                  "publish_steps", "publish_ran", "partial_jobs"])
+def test_beta_recovery_after_exact_staging_run_with_skipped_publish(records, monkeypatch, fault):
+    policy, source, _, env, state, run = records
+    monkeypatch.setattr(recovery, "BETA_PACKAGE_RESERVATION", ("123", 99, source))
+    run_id, revision = "150", "e" * 40
+    start, end = "2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z"
+    monkeypatch.setattr(recovery, "BETA_SKIPPED_PUBLISH", (run_id, revision, start, end))
+    prior = dict(state["original"], id=150, head_sha=revision, conclusion="success",
+                 created_at=start, updated_at=end)
+    state["history"].insert(1, dict(prior))
+    state["history"][-1]["created_at"] = "2026-01-01T04:00:00Z"
+    jobs = [{"name": name, "id": job_id, "status": "completed", "conclusion": conclusion,
+             "steps": []}
+            for name, (job_id, conclusion) in recovery.BETA_SKIPPED_JOBS.items()]
+    if fault == "other_run":
+        state["history"].append(dict(prior, id=175))
+    elif fault == "rerun":
+        prior["run_attempt"] = 2
+    elif fault == "wrong_workflow":
+        prior["path"] = ".github/workflows/other.yml"
+    elif fault == "publish_steps":
+        next(job for job in jobs if job["name"] == "publish")["steps"] = [{"name": "FICTIONAL"}]
+    elif fault == "publish_ran":
+        next(job for job in jobs if job["name"] == "publish")["conclusion"] = "success"
+    elif fault == "partial_jobs":
+        jobs.pop()
+
+    def staged_run(argv, *, cwd):
+        if argv[-1].endswith("/runs/150"):
+            return json.dumps(prior)
+        if argv[-1].endswith("/runs/150/jobs?per_page=100"):
+            return json.dumps({"total_count": len(recovery.BETA_SKIPPED_JOBS), "jobs": jobs})
+        return run(argv, cwd=cwd)
+
+    if fault is None:
+        assert recovery.context(policy, source, gate, env, staged_run,
+                                profile="package")["reservation_id"] == 99
+    else:
+        with pytest.raises(gate.PreparationError, match="release_recovery_"):
+            recovery.context(policy, source, gate, env, staged_run, profile="package")

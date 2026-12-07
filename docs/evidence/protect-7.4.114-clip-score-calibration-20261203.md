@@ -56,7 +56,7 @@ UI upload dialog's crop step, not on encoder quality.
 
 ## Consequences frozen into the contract
 
-1. Text threshold `30`; a value of `50` cannot pass on this hardware.
+1. Text threshold `30`; none of the tested text queries reached `50`.
 2. Wrong-camera controls must be **concept-level** and verified against the label
    inventory before the run; attribute-level controls are inadmissible at `30`.
 3. Positive image rows must use the UI crop step; an uncropped thumbnail

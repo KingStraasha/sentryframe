@@ -5,6 +5,34 @@ Use the repository's Releases and its signed manifest for actual availability.
 
 ## Unreleased
 
+- Added a [community installation trial card](docs/acceptance/tester-trial-card.md) for outside
+  testers, linked from the [27-community acceptance record](docs/acceptance/issue-27-community.md).
+  It collects the four conditions most often mistaken for trial failures: the tested controller runtime
+  pairs and the `v0.1.0a1` MP4 export opt-in, pre-adoption control retries, and version-gated versus
+  on-demand captions. Deployment requirements now name the tested runtime and mark 3.13 as exploratory
+  instead of only stating a minimum version. Documentation only; no behaviour change.
+
+
+- Added a private-worksheet checker for the Issue #21 native-search acceptance run
+  (`tools/issue21_witness_check.py`). It reads a filled worksheet kept outside the
+  repository and prints only row slots and broken rules — never witness references,
+  ids, queries or timestamps — and writes nothing. A clean run means the private
+  record does not contradict the frozen `7.4.114` contract; it is not acceptance
+  evidence by itself.
+- Added an authenticated fleet overview and per-camera AI Port activity view.
+  Missing observations are distinct from zero, and locally counted events do not
+  confirm delivery to Protect.
+- Added caption-model selection and side-by-side comparison at the configured
+  provider. Comparison uses the same generated image for both requests and
+  does not send camera frames or change the saved model. Processing details separately show
+  the model ID reported by the provider for the last finished caption job;
+  when no ID was reported, the saved model is not substituted.
+- Added a digest-pinned Docker Compose project with optional management service,
+  an Apple Container setup guide for ARM64, and recovery instructions for the
+  separate administrator state. The Compose login was exercised on Linux AMD64;
+  the Apple Container browser login used a local build. Neither test establishes
+  anonymous availability of a new signed image.
+
 - Support OpenAI `gpt-*` transcription models, which reject `verbose_json`, and confine the
   synthesised transcript row to the requested event so it is not dropped for falling outside it.
   Whisper-family requests are byte-identical to previous releases.

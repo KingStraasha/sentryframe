@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, parse_qsl, urljoin, urlsplit, urlunsplit
 
 import aiohttp
 
+from .caption_model_report import model_id
 from .worker_archive import valid_tombstone
 from .worker_failure_notes import (FailureNotes, OUTCOMES as FAILURE_NOTE_OUTCOMES,
                                    CAPACITY as FAILURE_NOTE_CAPACITY)
@@ -133,7 +134,7 @@ class WorkerError(RuntimeError):
 
 
 class _IncompleteVisionResponse(WorkerError):
-    """The provider may have processed the request before the connection was lost."""
+    """The provider may have processed the request without yielding a usable result."""
 
 
 class _VisionHTTPError(WorkerError):
@@ -483,6 +484,10 @@ _DESCRIBE_EXPORT_SPAN_MS = 30_000
 _DESCRIBE_WINDOW_MS = 1000           # before the first and after the last time of a window
 _DESCRIBE_GAP_MS = 5000              # object times closer than this share a window
 _DESCRIBE_MAX_WINDOWS = 16
+# Adaptive fetch narrowing when an MP4 video export exceeds max_video_bytes.
+_MEDIA_BYTE_LIMIT_ERROR = "HTTP response exceeds configured byte limit"
+_MEDIA_WINDOW_MAX_ATTEMPTS = 3
+_MEDIA_WINDOW_MIN_MS = 5000
 # Continuous basic captions may refer to a long event, but still fetch only
 # one clip inside the existing configured video byte/duration/time budgets.
 _BASIC_CAPTION_SOURCE_SPAN_MS = 3_600_000
@@ -501,6 +506,45 @@ def _with_interval(url, start, end):
     query = "&".join(f"start={start}" if p.startswith("start=") else f"end={end}" if p.startswith("end=")
                      else p for p in parts)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
+
+
+def _mp4_export_interval(url):
+    """Return ``(start, end)`` when *url* is an MP4 export with unique start/end."""
+    parsed = urlsplit(url)
+    if parsed.path != "/internal/aiprocessors/video/export":
+        return None
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    # Check uniqueness on the decoded pairs before dict(pairs) discards duplicates.
+    start_count = sum(k == "start" for k, _ in pairs)
+    end_count = sum(k == "end" for k, _ in pairs)
+    format_count = sum(k == "format" for k, _ in pairs)
+    if start_count != 1 or end_count != 1 or format_count != 1:
+        return None
+    values = dict(pairs)
+    if values.get("format") != "mp4":
+        return None
+    try:
+        start, end = int(values["start"]), int(values["end"])
+    except (KeyError, ValueError):
+        return None
+    if not 0 <= start < end:
+        return None
+    return start, end
+
+
+def _effective_media_window(headers, window):
+    """Clamp a narrowed window start by x-start-timestamp if the export began later."""
+    start, end = window
+    lowered = {key.lower(): value for key, value in headers.items()}
+    raw = lowered.get("x-start-timestamp")
+    if raw is not None:
+        try:
+            header_start = int(raw)
+        except (ValueError, TypeError):
+            header_start = None
+        if header_start is not None and header_start > start:
+            start = header_start
+    return start, end
 
 
 def _describe_windows(url, times):
@@ -574,6 +618,7 @@ class _Job:
     future: asyncio.Future
     admitted: float = 0.0
     stage: str = "queued"
+    reported_caption_model: str | None = None
 
 
 class JobProcessor:
@@ -586,6 +631,7 @@ class JobProcessor:
 
     def __init__(self, config: dict, state_dir: Path, ssl_context: ssl.SSLContext | None = None,
                  camera_registry=None):
+        self._last_caption_model = {"observation": "not_observed", "model": None}
         self.config = config
         self.options = config.get("worker", {})
         self.lab = config.get("runtime", {}).get("mode") == "lab"
@@ -679,6 +725,8 @@ class JobProcessor:
         self.speech_counts = {"refused_long": 0, "clipped": 0}
         # Second-stage verdicts (counts only) and exports narrowed to the video bound.
         self.reverify_counts = {"narrowed": 0, "confirmed": 0, "retyped": 0, "unchanged": 0}
+        # Video exports narrowed at fetch time when a response exceeds max_video_bytes.
+        self.media_window_counts = {"narrowed": 0, "exhausted": 0, "skipped_moments": 0}
         self._stopping = False
         self._start_lock = asyncio.Lock()
         self._load_history()
@@ -2093,6 +2141,8 @@ class JobProcessor:
                                   "current_process": dict(self._failure_note_counts)},
                 "model_work_fence": self._model_work_fence.status(),
                 "speech": dict(self.speech_counts),
+                "media_window": dict(self.media_window_counts),
+                "last_caption_model": dict(self._last_caption_model),
                 "caption_policy": {"mode": self._caption_policy_mode,
                     "scope": "continuous_captions_not_speech_port_or_all_paid_calls",
                     "budget": (self._caption_budget_health.status()
@@ -2220,6 +2270,13 @@ class JobProcessor:
             if not job.future.done():
                 job.future.set_exception(WorkerError(message))
         finally:
+            if (job.operation in _CAPTION_LANE_OPERATIONS
+                    and (job.operation != "describeImage" or job.payload.get("_describe"))):
+                # Publish in job finish order, even after failure. Never carry a
+                # previous job's model forward when this job has no report.
+                model = job.reported_caption_model
+                self._last_caption_model = {"observation": "reported" if model else "unavailable",
+                                            "model": model}
             _FAILURE_JOB.reset(diagnostic_token)
             diagnostic.exception = None  # Do not retain a recovered exception's traceback/payload.
             if not job.future.done():
@@ -2244,14 +2301,14 @@ class JobProcessor:
             pass  # No raw exception text in notes/health; preserve the original job failure.
         self._failure_note_counts[outcome] += 1
 
-    async def _read_response(self, response, limit):
+    async def _read_response(self, response, limit, *, limit_error=WorkerError):
         if response.content_length is not None and response.content_length > limit:
-            raise WorkerError("HTTP response exceeds configured byte limit")
+            raise limit_error(_MEDIA_BYTE_LIMIT_ERROR)
         data = bytearray()
         async for chunk in response.content.iter_chunked(65536):
             data.extend(chunk)
             if len(data) > limit:
-                raise WorkerError("HTTP response exceeds configured byte limit")
+                raise limit_error(_MEDIA_BYTE_LIMIT_ERROR)
         return bytes(data)
 
     # Protect answers 503 while a just-ended event's recording is not yet
@@ -2273,6 +2330,54 @@ class JobProcessor:
                     return data, dict(response.headers)
             await asyncio.sleep(delay)
         raise AssertionError("unreachable")
+
+    async def _fetch_adaptive(self, url, kind, *, anchors=None):
+        """Fetch media, narrowing over-size MP4 video exports around anchored timestamps."""
+        try:
+            data, headers = await self._fetch(url, kind)
+            return data, headers, url, None
+        except WorkerError as exc:
+            if str(exc) != _MEDIA_BYTE_LIMIT_ERROR or kind != "video":
+                raise
+            interval = _mp4_export_interval(url)
+            if interval is None or not anchors:
+                raise
+            orig_start, orig_end = interval
+            valid = [ts for ts in anchors if type(ts) is int and orig_start <= ts <= orig_end]
+            if not valid:
+                raise
+            anchor = min(valid)
+            prev_span = orig_end - orig_start
+            last_error = exc
+            attempted = False
+            for _ in range(_MEDIA_WINDOW_MAX_ATTEMPTS):
+                if prev_span <= _MEDIA_WINDOW_MIN_MS:
+                    break
+                target_span = min(self.max_video_duration_ms,
+                                  max(_MEDIA_WINDOW_MIN_MS, prev_span // 2))
+                if target_span < _MEDIA_WINDOW_MIN_MS or target_span >= prev_span:
+                    break
+                new_end = min(orig_end, anchor + target_span)
+                new_start = max(orig_start, new_end - target_span)
+                new_span = new_end - new_start
+                if not (orig_start <= new_start < new_end <= orig_end
+                        and new_span >= _MEDIA_WINDOW_MIN_MS and new_span < prev_span):
+                    break
+                narrowed_url = _with_interval(url, new_start, new_end)
+                attempted = True
+                try:
+                    data, headers = await self._fetch(narrowed_url, kind)
+                except WorkerError as retry_exc:
+                    if str(retry_exc) != _MEDIA_BYTE_LIMIT_ERROR:
+                        raise
+                    last_error = retry_exc
+                    prev_span = new_span
+                    continue
+                self.media_window_counts["narrowed"] += 1
+                return data, headers, narrowed_url, (new_start, new_end)
+            if attempted:
+                self.media_window_counts["exhausted"] += 1
+            raise last_error
 
     @staticmethod
     def _image_type(data):
@@ -2349,7 +2454,7 @@ class JobProcessor:
             self._image_type(result)
             return result
 
-    async def _infer(self, images, *, priority: int = 1):
+    async def _infer(self, images, *, priority: int = 1, caption_job=None):
         try:
             url, headers, request = self.provider.build_request(images, _PROMPT)
         except ProviderError as exc:
@@ -2365,7 +2470,7 @@ class JobProcessor:
                     if response.status != 200:
                         raise _VisionHTTPError(f"Inference returned HTTP {response.status}")
                     try:
-                        raw = await self._read_response(response, 1024 * 1024)
+                        raw = await self._read_response(response, 1024 * 1024, limit_error=_IncompleteVisionResponse)
                     except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, TimeoutError) as exc:
                         raise _IncompleteVisionResponse("Inference response interrupted; outcome uncertain") from exc
         except asyncio.CancelledError as exc:
@@ -2381,12 +2486,15 @@ class JobProcessor:
                 gate.release()
         with _failure_boundary(self, "inference_response"):
             try:
-                description = self.provider.parse_response(json.loads(raw))
+                reply = json.loads(raw)
+                description = self.provider.parse_response(reply)
                 if len(description) > self.max_description:
                     raise ValueError
+                if caption_job is not None:
+                    caption_job.reported_caption_model = model_id(reply.get("model"), headers)
                 return description
             except (ValueError, ProviderError) as exc:
-                raise WorkerError("Inference did not return a complete, nonempty text description") from exc
+                raise _IncompleteVisionResponse("Inference did not return a complete, nonempty text description") from exc
 
     @_failure_observed("media_decode")
     async def _audio(self, data):
@@ -2494,13 +2602,32 @@ class JobProcessor:
         from PIL import Image
         started = time.monotonic()
         attrs, snapshots, images, matched = {}, [], [], 0
-        if job.payload["_faces"] or job.payload.get("_index"):
+        decode_job = job
+        faces_list = job.payload["_faces"]
+        index_list = job.payload.get("_index") or []
+        if faces_list or index_list:
             (_, url), = job.media
-            data, headers = await self._fetch(url, "video")
-        if job.payload["_faces"]:
+            anchors = [face[1] for face in faces_list] + [target[1] for target in index_list]
+            data, headers, url, narrowed = await JobProcessor._fetch_adaptive(
+                self, url, "video", anchors=anchors)
+            if narrowed is not None:
+                eff_start, eff_end = _effective_media_window(headers, narrowed)
+                kept_faces = [face for face in faces_list if eff_start <= face[1] <= eff_end]
+                kept_index = [target for target in index_list if eff_start <= target[1] <= eff_end]
+                skipped = (len(faces_list) - len(kept_faces)) + (len(index_list) - len(kept_index))
+                if skipped:
+                    self.media_window_counts["skipped_moments"] += skipped
+                if not kept_faces and not kept_index:
+                    raise WorkerError("No key moments remain inside narrowed media window")
+                payload = {**job.payload, "start": narrowed[0],
+                           "_faces": kept_faces}
+                if "_index" in payload:
+                    payload["_index"] = kept_index
+                decode_job = replace(job, payload=payload)
+        if decode_job.payload["_faces"]:
             self.faces["counts"]["processed"] += 1
-        for tracker, ts, coord, person in job.payload["_faces"]:
-            frame = await self._video_frame(data, headers, url, job, timestamp=ts)
+        for tracker, ts, coord, person in decode_job.payload["_faces"]:
+            frame = await self._video_frame(data, headers, url, decode_job, timestamp=ts)
             x, y, w, h = (v / 1000 for v in coord)
             pad_x, pad_y = w * 0.25, h * 0.25
             region = [round(v, 4) for v in (max(0.0, x - pad_x), max(0.0, y - pad_y),
@@ -2543,9 +2670,9 @@ class JobProcessor:
                 "timeElapsedMs": elapsed}
         summary = {"faces": len(snapshots), "matched": matched}
         ram = None
-        if job.payload.get("_index"):
+        if decode_job.payload.get("_index"):
             prepared = time.monotonic()
-            tags, moments, crops = await self._index_objects(job, data, headers, url)
+            tags, moments, crops = await self._index_objects(decode_job, data, headers, url)
             taken = {name for name, _ in images}
             kept = {name for name, _ in crops if name not in taken}
             # Scene tags (no search snapshot) stay; object moments whose crop
@@ -2674,14 +2801,27 @@ class JobProcessor:
         self._clip_client()
         prompts = await self._verify_vectors()
         (_, url), = job.media
-        data, headers = await self._fetch(url, "video")
+        objects = job.payload["_objects"]
+        data, headers, url, narrowed = await JobProcessor._fetch_adaptive(
+            self, url, "video", anchors=[obj[1] for obj in objects])
+        decode_job = job
+        if narrowed is not None:
+            eff_start, eff_end = _effective_media_window(headers, narrowed)
+            kept = [obj for obj in objects if eff_start <= obj[1] <= eff_end]
+            skipped = len(objects) - len(kept)
+            if skipped:
+                self.media_window_counts["skipped_moments"] += skipped
+            if not kept:
+                raise WorkerError("No key moments remain inside narrowed media window")
+            decode_job = replace(job, payload={**job.payload, "_start": narrowed[0],
+                                               "_objects": kept})
         prepared = time.monotonic()
         by_time = {}
-        for tracker, ts, region, kind in job.payload["_objects"]:
+        for tracker, ts, region, kind in decode_job.payload["_objects"]:
             by_time.setdefault(ts, []).append((tracker, region, kind))
         results, counts = [], {"confirmed": 0, "retyped": 0, "unchanged": 0}
         for ts, objects in sorted(by_time.items()):
-            frame = await self._video_frame(data, headers, url, job, timestamp=ts)
+            frame = await self._video_frame(data, headers, url, decode_job, timestamp=ts)
             vectors = []
             # A task may name up to 32 trackers in one thumbnail; the CLIP
             # server embeds at most 16 regions per frame (#14).
@@ -2806,11 +2946,11 @@ class JobProcessor:
         return result
 
     async def _reid_vector(self, jpeg):
+        url = _reid_url(self.deep)
         form = aiohttp.FormData()
         form.add_field("image", jpeg, filename="person.jpg", content_type="image/jpeg")
         async with self._inference_session.post(
-                self.deep["reid_server"] + "/v1/reid", data=form, allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
+                url, data=form, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
             if response.status != 200:
                 raise WorkerError(f"Re-ID server returned HTTP {response.status}")
             raw = await self._read_response(response, 131072)
@@ -2951,6 +3091,7 @@ class JobProcessor:
         try:
             text = self.provider.parse_response(reply)
             description, labels = deep_mode.parse_description(text)
+            job.reported_caption_model = model_id(reply.get("model"), headers)
         except (ValueError, ProviderError, deep_mode.DeepModeError) as exc:
             reason = ("truncated" if finish == "length" else "provider" if isinstance(exc, ProviderError)
                       else "not_json" if "JSON" in str(exc) and "lacks" not in str(exc) else "no_description")
@@ -2996,7 +3137,7 @@ class JobProcessor:
         tagged = time.monotonic()
         description = ""
         if job.payload.get("_describe"):
-            description = await self._infer([self._vision_image(data)], priority=1)
+            description = await self._infer([self._vision_image(data)], priority=1, caption_job=job)
             self.retroactive["images_described"] += 1
         inferred = time.monotonic()
         if not tags and not description:
@@ -3019,9 +3160,22 @@ class JobProcessor:
     async def _execute_index(self, job):
         started = time.monotonic()
         (_, url), = job.media
-        data, headers = await self._fetch(url, "video")
+        targets = job.payload.get("_index") or []
+        data, headers, url, narrowed = await JobProcessor._fetch_adaptive(
+            self, url, "video", anchors=[target[1] for target in targets])
+        decode_job = job
+        if narrowed is not None:
+            eff_start, eff_end = _effective_media_window(headers, narrowed)
+            kept = [target for target in targets if eff_start <= target[1] <= eff_end]
+            skipped = len(targets) - len(kept)
+            if skipped:
+                self.media_window_counts["skipped_moments"] += skipped
+            if not kept:
+                raise WorkerError("No key moments remain inside narrowed media window")
+            decode_job = replace(job, payload={**job.payload, "start": narrowed[0],
+                                               "_index": kept})
         prepared = time.monotonic()
-        tags, moments, images = await self._index_objects(job, data, headers, url)
+        tags, moments, images = await self._index_objects(decode_job, data, headers, url)
         inferred = time.monotonic()
         payload = {"cameraId": job.payload["camera"], "eventId": job.payload["event"],
                    "description": "", "status": "success", "keyMomentsTags": moments,
@@ -3063,13 +3217,28 @@ class JobProcessor:
         if window is not None:
             decode_job = replace(job, payload={**job.payload, 'start': window[0], 'end': window[1]})
         for kind, url in job.media:
-            data, headers = await self._fetch(url, kind)
             if job.operation == "recognizeKeyFrames":
-                thumbnail_tags, key_moment_tags, snapshot_images = await self._index_objects(
-                    decode_job, data, headers, url)
                 moments = sorted(set(job.payload["keyMoments"]))
                 if window is not None:
                     moments = [ts for ts in moments if window[0] <= ts <= window[1]]
+                data, headers, url, narrowed = await JobProcessor._fetch_adaptive(
+                    self, url, kind, anchors=moments)
+                if narrowed is not None:
+                    eff_start, eff_end = _effective_media_window(headers, narrowed)
+                    payload = {**decode_job.payload, "start": narrowed[0]}
+                    if "_index" in payload:
+                        payload["_index"] = [target for target in payload["_index"]
+                                             if eff_start <= target[1] <= eff_end]
+                    decode_job = replace(decode_job, payload=payload)
+                    before = len(moments)
+                    moments = [ts for ts in moments if eff_start <= ts <= eff_end]
+                    skipped = before - len(moments)
+                    if skipped:
+                        self.media_window_counts["skipped_moments"] += skipped
+                    if not moments:
+                        raise WorkerError("No key moments remain inside narrowed media window")
+                thumbnail_tags, key_moment_tags, snapshot_images = await self._index_objects(
+                    decode_job, data, headers, url)
                 if len(moments) > self.max_images:
                     if self.max_images == 1:
                         moments = [moments[len(moments) // 2]]
@@ -3086,13 +3255,19 @@ class JobProcessor:
                     if scene:
                         key_moment_tags = [{"keyMomentMs": moments[0], "tags": scene}, *key_moment_tags]
                 continue
+            anchors = ([job.payload["timestamp"]]
+                       if job.operation == "on_demand" and kind == "video" else None)
+            data, headers, url, _ = await JobProcessor._fetch_adaptive(
+                self, url, kind, anchors=anchors)
             if kind == "video":
                 data = await self._video_frame(data, headers, url, job)
             self._image_type(data)
             images.append(self._vision_image(data) if kind == "image" else data)
         prepared = time.monotonic()
         # A player summary (on demand) is served before automatic captions.
-        description = await self._infer(images, priority=0 if job.operation == "on_demand" else 1)
+        is_caption = job.operation != "on_demand"
+        description = await self._infer(images, priority=1 if is_caption else 0,
+                                        caption_job=job if is_caption else None)
         inferred = time.monotonic()
         if job.callback_kind == "on_demand":
             payload = {"description": description}
@@ -3246,3 +3421,10 @@ def _wav_duration_ms(wav: bytes) -> int:
             return min(size, len(wav) - (offset + 8)) // 32
         offset += 8 + size + (size & 1)
     return max(0, len(wav) - 44) // 32
+
+
+def _reid_url(deep: dict | None) -> str:
+    server = deep.get("reid_server") if isinstance(deep, dict) else None
+    if not server:
+        raise WorkerError("reid_not_configured")
+    return server + "/v1/reid"
