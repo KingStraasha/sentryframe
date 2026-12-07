@@ -17,7 +17,22 @@ import subprocess
 import tempfile
 import tomllib
 
-REPOSITORY = "Olli0103/unifi-protect-local-ai"
+# Bind dispatches to the same GitHub repository before and after the rename.
+LEGACY_REPOSITORY = "Olli0103/unifi-protect-local-ai"
+RENAMED_REPOSITORY = "Olli0103/sentryframe"
+REPOSITORY_ID = "1381681843"
+ALLOWED_REPOSITORIES = frozenset({LEGACY_REPOSITORY, RENAMED_REPOSITORY})
+
+
+def policy_repository(env):
+    name = env.get("GITHUB_REPOSITORY")
+    if name in ALLOWED_REPOSITORIES and env.get("GITHUB_REPOSITORY_ID") == REPOSITORY_ID:
+        return name
+    # Keep the existing default for offline callers, with no authority to publish.
+    return LEGACY_REPOSITORY
+
+
+REPOSITORY = policy_repository(os.environ)
 OWNER = "Olli0103"
 OWNER_ID = 51629451
 PUBLIC_REPOSITORY = "https://github.com/" + REPOSITORY + ".git"
@@ -211,6 +226,7 @@ def workflow_context(env, revision):
     require(
         env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
         and env.get("GITHUB_REPOSITORY") == REPOSITORY
+        and env.get("GITHUB_REPOSITORY_ID") == REPOSITORY_ID
         and env.get("GITHUB_REF") == "refs/heads/main"
         and env.get("GITHUB_WORKFLOW_REF") == WORKFLOW
         and env.get("GITHUB_ACTOR") == OWNER

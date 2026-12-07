@@ -13,7 +13,7 @@ concurrency:
 jobs:
   trial:
     if: >-
-      github.repository == 'Olli0103/unifi-protect-local-ai' &&
+      github.repository_id == '1381681843' && (github.repository == 'Olli0103/unifi-protect-local-ai' || github.repository == 'Olli0103/sentryframe') &&
       toJSON(github.event.repository.private) == 'false' &&
       github.ref == 'refs/heads/main' && github.actor == 'Olli0103' &&
       github.triggering_actor == 'Olli0103' && github.run_attempt == 1

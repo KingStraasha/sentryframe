@@ -52,7 +52,7 @@ fi
 results="${RUNNER_TEMP}/container-results"
 # The publisher and qualification build use the same exact versioned source record.
 # No real-looking URL is a Dockerfile default; direct builds remain unpublished.
-image_sources_url="$(python -c 'import tomllib; from pathlib import Path; v=tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]; print("https://github.com/Olli0103/unifi-protect-local-ai/releases/download/v"+v+"/release.json")')"
+image_sources_url="$(python -c 'import sys, tomllib; from pathlib import Path; v=tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]; print("https://github.com/"+sys.argv[1]+"/releases/download/v"+v+"/release.json")' "${SOURCE_REPOSITORY}")"
 for role in aikey aiport; do
   image="local-aikey-install:${INSTALL_NONCE}-${role}"
   volume="aikey-ci-${INSTALL_NONCE}-${role}"

@@ -11,6 +11,8 @@ OWNER = "Olli0103"
 OWNER_ID = 51629451
 PACKAGE = "local-aikey-0.1.0a1"
 REPOSITORY = OWNER + "/unifi-protect-local-ai"
+REPOSITORY_ID = 1381681843
+RENAMED_REPOSITORY = OWNER + "/sentryframe"
 ROUTES = {
     "owner": "/user",
     "owner_default": "/user/packages?package_type=container&per_page=100",
@@ -88,7 +90,11 @@ def package_flags(value):
         "container_type_matches": value.get("package_type") == "container",
         "visibility": visibility if isinstance(visibility, str) and visibility in {
             "private", "public", "internal"} else "unknown",
-        "repository_matches": isinstance(repo, dict) and repo.get("full_name") == REPOSITORY,
+        "repository_matches": isinstance(repo, dict) and (
+            repo.get("full_name") == REPOSITORY or (
+                repo.get("full_name") == RENAMED_REPOSITORY and repo.get("id") == REPOSITORY_ID
+            )
+        ),
     }
 
 

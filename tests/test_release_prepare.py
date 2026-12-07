@@ -320,6 +320,7 @@ def tagged_source(tmp_path, request):
     context = {
         "GITHUB_EVENT_NAME": "workflow_dispatch",
         "GITHUB_REPOSITORY": gate.REPOSITORY,
+        "GITHUB_REPOSITORY_ID": gate.REPOSITORY_ID,
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_WORKFLOW_REF": gate.WORKFLOW,
         "GITHUB_ACTOR": gate.OWNER,
@@ -412,6 +413,7 @@ def test_real_source_refusals_precede_any_remote_metadata_or_publisher(tagged_so
     [
         "GITHUB_EVENT_NAME",
         "GITHUB_REPOSITORY",
+        "GITHUB_REPOSITORY_ID",
         "GITHUB_REF",
         "GITHUB_WORKFLOW_REF",
         "GITHUB_ACTOR",
@@ -498,3 +500,17 @@ def test_release_job_contract_matches_workflows(workflow):
         assert sorted(architectures) == ["amd64", "arm64"]
         declared = {f"container-install ({arch})" for arch in architectures}
     assert gate.CI_WORKFLOWS[workflow] == declared
+
+
+@pytest.mark.parametrize("repository", ["Olli0103/unifi-protect-local-ai", "Olli0103/sentryframe"])
+def test_repository_rename_preserves_exact_owner_dispatch(tagged_source, monkeypatch, repository):
+    _, _, context, _, _ = tagged_source
+    env = dict(context, GITHUB_REPOSITORY=repository,
+               GITHUB_WORKFLOW_REF=repository + "/.github/workflows/publish-release.yml@refs/heads/main")
+    assert gate.policy_repository(env) == repository
+    monkeypatch.setattr(gate, "REPOSITORY", repository)
+    monkeypatch.setattr(gate, "WORKFLOW", env["GITHUB_WORKFLOW_REF"])
+    assert gate.workflow_context(env, env["GITHUB_SHA"]) == "123"
+    with pytest.raises(gate.PreparationError, match="maintainer_main_dispatch"):
+        gate.workflow_context(dict(env, GITHUB_REPOSITORY_ID="999"), env["GITHUB_SHA"])
+    assert gate.policy_repository(dict(env, GITHUB_REPOSITORY="other/sentryframe")) == gate.LEGACY_REPOSITORY
