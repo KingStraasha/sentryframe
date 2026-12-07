@@ -29,11 +29,14 @@ adopted identity at the same time.
 
 - A trusted host and private network reachable by the Protect console. Do not
   expose management, discovery, search or the control site to the public internet.
-- Python 3.12 or newer and a virtual environment for host tools. Before
-  adoption, verify the control TLS handshake on the exact interpreter and
-  OpenSSL build; a 3.13/OpenSSL 3.5 runtime may reject a controller's X.509 v1
-  trust anchor even when the pin matches. See the
+- Python 3.12 or newer and a virtual environment for host tools.
+  `pyproject.toml` declares `>=3.12`; 3.12.x is the tested runtime and
+  **3.13 is exploratory**. Before adoption, verify control TLS on the exact
+  interpreter and OpenSSL build: a 3.13/OpenSSL 3.5 runtime may reject a
+  controller's X.509 v1 trust anchor even when the pin matches. See the
   [controller TLS compatibility note](../README.md#install-and-deploy).
+  Record your own runtime pair and outcome; keep certificate and hostname
+  verification and the pin enabled.
 - A compatible FFmpeg executable if processing MP4 exports or camera streams.
 - Private persistent storage owned by the service account. Device keys,
   credentials, controller trust and job journals are not disposable cache.

@@ -56,10 +56,11 @@ unless you already have access to a verified image. The
 requires such an image. The earlier signed alpha and its private image
 references are documented in the [alpha verification record](docs/alpha-release.md).
 
-For a host install you need Python 3.12+, a trusted private network, persistent
-private storage, independently verified controller TLS trust and a vision-capable
-model you explicitly select. Optional detectors, speech, face recognition and
-search need additional models or services; the base image does not enable them.
+For a host install you need Python 3.12+ (3.12.x is tested; 3.13 is exploratory),
+a trusted private network, persistent private storage, independently verified
+controller TLS trust and a vision-capable model you explicitly select. Optional
+detectors, speech, face recognition and search need additional models or
+services; the base image does not enable them.
 
 **Controller TLS compatibility:** In a [Protect 7.4.114 field comparison](https://github.com/Olli0103/sentryframe/issues/398#issuecomment-7440634954),
 both runtimes contacted the same control endpoint and matched the imported
