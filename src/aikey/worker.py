@@ -17,6 +17,7 @@ from io import BytesIO
 import ipaddress
 import itertools
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -35,6 +36,7 @@ from .worker_failure_notes import (FailureNotes, OUTCOMES as FAILURE_NOTE_OUTCOM
                                    CAPACITY as FAILURE_NOTE_CAPACITY)
 from .model_work_fence import (ModelWorkFence, ModelWorkFenceError,
                                _read as read_model_work_fence)
+from .intake_watermark import IntakeWatermark
 from .caption_budget import (CaptionBudget, CaptionBudgetDeferred, CaptionBudgetError,
                              CaptionBudgetExhausted)
 from .providers import ProviderError, validate_inference_config
@@ -656,6 +658,7 @@ class JobProcessor:
             raise WorkerError("Controller media origin must be one of controller_origins")
         self.state_dir = Path(state_dir) / "worker-jobs"
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.intake = IntakeWatermark(self.state_dir.parent)
         self._failure_notes = FailureNotes(Path(state_dir))
         self._failure_note_counts = dict.fromkeys(sorted(FAILURE_NOTE_OUTCOMES), 0)
         self.test_scopes = configured_test_scopes(self.options)
@@ -1037,6 +1040,13 @@ class JobProcessor:
             self._inference_session = aiohttp.ClientSession(
                 connector=ProviderConnector(), timeout=timeout, trust_env=False,
                 cookie_jar=aiohttp.DummyCookieJar())
+            intake = self.intake.begin()
+            if intake["observed"]:
+                logging.getLogger("aikey").info(
+                    "worker intake resumed: %.0fs since last accepted task (max %.0fs)",
+                    intake["last_gap_seconds"],
+                    intake["max_gap_seconds"],
+                )
             self._tasks = [asyncio.create_task(self._consume()) for _ in range(self.concurrency)]
 
     def _url(self, value, purpose):
@@ -2105,6 +2115,7 @@ class JobProcessor:
             if not duplicate:
                 self._admission_leases[job.job_id] = lease
                 lease = None  # Accepted job owns it through terminal cleanup.
+                self.intake.observe()
             return job, duplicate
         finally:
             if lease is not None:
@@ -2140,6 +2151,7 @@ class JobProcessor:
                                   "capacity": FAILURE_NOTE_CAPACITY,
                                   "current_process": dict(self._failure_note_counts)},
                 "model_work_fence": self._model_work_fence.status(),
+                "intake": self.intake.status(),
                 "speech": dict(self.speech_counts),
                 "media_window": dict(self.media_window_counts),
                 "last_caption_model": dict(self._last_caption_model),
@@ -3410,6 +3422,10 @@ class JobProcessor:
             lease.close()
         self._admission_leases.clear()
         self._model_work_fence.close()
+        try:
+            self.intake.finish()
+        except Exception:
+            pass
 
 
 def _wav_duration_ms(wav: bytes) -> int:
