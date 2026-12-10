@@ -212,7 +212,7 @@ class IntakeWatermark:
             unreadable = False
             try:
                 previous = self._read(dir_fd, max(now_ts, time.time()))
-            except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+            except (OSError, ValueError, TypeError, OverflowError, UnicodeError, RecursionError):
                 unreadable = True
 
             if unreadable:

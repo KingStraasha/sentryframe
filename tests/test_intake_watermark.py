@@ -17,6 +17,17 @@ from aikey.intake_watermark import (
 )
 
 
+def test_read_conversion_error_does_not_prevent_start(tmp_path, monkeypatch):
+    def invalid_number(*_args):
+        raise OverflowError("number outside conversion range")
+
+    monkeypatch.setattr(IntakeWatermark, "_read", invalid_number)
+    status = IntakeWatermark(tmp_path).begin()
+    assert status["observed"] is False
+    assert status["reason"] == UNREADABLE_REASON
+    assert status["reset"] is True
+
+
 def test_first_ever_begin_reports_unobserved_and_no_last_gap(tmp_path):
     wm = IntakeWatermark(tmp_path)
     status = wm.begin(now=1000.0)
