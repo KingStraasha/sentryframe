@@ -22,6 +22,11 @@ class NativeIndexError(RuntimeError):
     """Fixed error categories; never credentials, private queries or payloads."""
 
 
+def _valid_query_text(text):
+    return (isinstance(text, str) and bool(text.strip()) and len(text) <= 1024
+            and not any(ord(c) < 32 for c in text))
+
+
 def _host(host):
     try:
         address = ipaddress.ip_address(host)
@@ -190,8 +195,7 @@ class NativeIndexSession:
                     'limit': str(limit), 'ignoreTimeFilterFromText': 'true'})
 
     async def search(self, text, *, min_similarity, camera_id=None, start_ms=None, end_ms=None):
-        if (not isinstance(text, str) or not text.strip() or len(text) > 1024
-                or any(ord(c) < 32 for c in text)
+        if (not _valid_query_text(text)
                 or type(min_similarity) is not int or not 1 <= min_similarity <= 100):
             raise NativeIndexError('The fixed-threshold native search admission is invalid')
         if ((camera_id is not None and (not isinstance(camera_id, str) or not _ID.fullmatch(camera_id)))
@@ -218,10 +222,59 @@ class NativeIndexSession:
             response.pop('_aikey_request_scope', None)
         return response
 
+    async def presence(self, text, *, camera_id, start_ms, end_ms, event_id) -> dict:
+        """Check whether ``event_id`` is present in the bounded window at minSimilarity=0.
+
+        ``returned`` is a lower bound if the console caps the response; a cap can
+        therefore only make the check conservative (``absent`` requires zero
+        returned rows, which a cap cannot hide), and ``present`` is only ever
+        reported from a positive local event-identity match.
+        """
+        if not _valid_query_text(text):
+            raise NativeIndexError('The native presence admission is invalid')
+        if (not isinstance(camera_id, str) or not _ID.fullmatch(camera_id)
+                or not isinstance(event_id, str) or not _ID.fullmatch(event_id)
+                or type(start_ms) is not int or type(end_ms) is not int
+                or not 0 <= start_ms <= end_ms <= 2**53-1):
+            raise NativeIndexError('The native presence scope is invalid')
+        params = {
+            'searchText': text,
+            'minSimilarity': '0',
+            'cameras': camera_id,
+            'start': str(start_ms),
+            'end': str(end_ms),
+            'ignoreTimeFilterFromText': 'true',
+        }
+        response = await self._json('/proxy/protect/api/detection-nls', 2*1024*1024, params=params)
+        if not isinstance(response, dict) or not isinstance(response.get('detections'), list):
+            raise NativeIndexError('The native presence response is invalid')
+        rows = response['detections']
+        conditions = response.get('searchCondition')
+        if (not isinstance(conditions, dict)
+                or type(conditions.get('startTime')) is not int
+                or type(conditions.get('endTime')) is not int
+                or conditions['startTime'] != start_ms
+                or conditions['endTime'] != end_ms):
+            return {'verdict': 'unverifiable', 'reason': 'window_echo_mismatch',
+                    'matched': 0, 'returned': len(rows)}
+        if any(not isinstance(row, dict) or not isinstance(row.get('cameraId'), str)
+               or row['cameraId'] != camera_id for row in rows):
+            return {'verdict': 'unverifiable', 'reason': 'camera_scope_mismatch',
+                    'matched': 0, 'returned': len(rows)}
+        if any(not isinstance(row.get('eventId'), str) or not row['eventId'] for row in rows):
+            return {'verdict': 'unverifiable', 'reason': 'event_identity_unavailable',
+                    'matched': 0, 'returned': len(rows)}
+        matched = sum(1 for row in rows if row['eventId'] == event_id)
+        if matched >= 1:
+            verdict, reason = 'present', 'ok'
+        elif not rows:
+            verdict, reason = 'absent', 'ok'
+        else:
+            verdict, reason = 'unverifiable', 'other_events_only'
+        return {'verdict': verdict, 'reason': reason, 'matched': matched, 'returned': len(rows)}
 
     async def search_sessions(self, text):
-        if (not isinstance(text, str) or not text.strip() or len(text) > 1024
-                or any(ord(c) < 32 for c in text)):
+        if not _valid_query_text(text):
             raise NativeIndexError('The native session-search admission is invalid')
         return await self._json('/proxy/protect/api/detection-sessions/search', 2*1024*1024,
                                params={'query': text})
