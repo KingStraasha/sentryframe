@@ -1,0 +1,89 @@
+{
+  "schema": "installed-protect-backend-interface-use/1",
+  "reviewed_date": "2026-12-09",
+  "protect_version": "7.4.114",
+  "backend_path": "/usr/share/unifi-protect/app/service.js",
+  "backend_bytes": 12189372,
+  "backend_sha256": "f2e5d3adc9e3dcb5e432992674ebd0fdd0de3b44b684c7738d9d6cc701d06fd1",
+  "parser": "Node 26.12.1 static offset review (original observation code only)",
+  "method": "Owner-authorized read-only inspection of the installed controller bundle and its installed tag catalogue, plus one owner-run original observation script on the review host. The vendor program was parsed, never executed. Only protocol names, schema member names, enumeration members, catalogue names and structural booleans were exported.",
+  "rights_approval": false,
+  "question": "Does a natural-language parse have a wire atom for vehicle colour or vehicle type that the installed controller consumes?",
+  "answer": "No dedicated atom. Colour and vehicle-class words are reachable only as ram tag names carried in keyTags, resolved by exact match against the installed catalogue and applied as a ram-tag id overlap test in the NL filter builder. The separate object-attribute vocabulary that carries vehicleType and color belongs to the named/grouped object search path, not to NL_PARSE.",
+  "findings": [
+    {
+      "inventory_key": "wire_atom:NL_PARSE",
+      "observation": "The reply schema for a natural-language parse carries keyTags, startTime, endTime, timeTag, objectTypes, txtEmbed, model, dim and exact_match. No colour member, no vehicle-type member, no free-form attribute container.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_field:keyTags",
+      "observation": "The only tag-bearing filter input. Each tags entry is resolved by exact name against the installed tag catalogue into an integer ram-tag id; unresolved or duplicated names are warned and dropped, never approximated.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_field:objectTypes",
+      "observation": "A closed enum of six members only: person, vehicle, package, licensePlate, face, animal. Mapped to smartDetectType label ids. No colour or vehicle-class member.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_field:timeTag",
+      "observation": "Temporal filter input consumed with startTime and endTime; not a text-attribute channel.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_field:exact_match",
+      "observation": "Boolean comparison-mode flag, default false; not an attribute selector.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_field:txtEmbed",
+      "observation": "Vector half of the query, compared against the detection embedding column through a similarity-to-distance conversion; carries no categorical attributes.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_field:ramTagIds",
+      "observation": "Per-detection ram-tag id column tested by array overlap. This is the only mechanism by which a word-shaped filter, including a colour or vehicle-class word, reaches the query, and it is reachable only through keyTags.",
+      "source_class": "protect_own_installation"
+    },
+    {
+      "inventory_key": "wire_atom:buildVectorSearchFilters",
+      "observation": "The NL search filter builder composes camera set, start/end bounds, ram-tag id overlap, smartDetectType label overlap, an embedding distance bound derived from requested minimum/maximum similarity, an ordering choice and a candidate-list bound. No colour, name or vehicle-class column is selected.",
+      "source_class": "protect_own_installation"
+    }
+  ],
+  "catalogue": {
+    "path": "/usr/share/unifi-protect/app/fixtures/ram_tags.csv",
+    "sha256": "8ed35fa0fc0fecdf977f114b8c8557e850f97cefaffc4da04cf415399cf7d7ea",
+    "rows": 7341,
+    "unique_names": 7341,
+    "flag_values": {"true": 5375, "false": 1966},
+    "flag_semantics_established": false,
+    "colour_names_present": ["red", "blue", "silver", "white", "black", "yellow", "orange", "brown", "tan", "beige", "gold", "navy", "purple", "teal"],
+    "vehicle_class_names_present": ["car", "truck", "van", "sedan", "suv", "coupe", "minivan", "convertible", "wagon", "bus", "motorcycle", "trailer", "tractor", "garbage truck", "police car", "fire truck"]
+  },
+  "separate_attribute_vocabulary": {
+    "members": ["vehicleType", "color", "matchedName", "matchedId", "faceMask", "ppeViolation", "zone", "line", "loiter"],
+    "consumed_by": "named/grouped object search over grouped smart-detection objects",
+    "reachable_from_nl_parse": false
+  },
+  "limitations": [
+    "The input was the installed Protect 7.4.114 backend on this console, not an AI Key or AI Port firmware package, an old research tree or a downloaded vendor bundle.",
+    "Static use proves schema members, enumerations and construction only; it is not an execution, a native acceptance result, or a claim that every optional field is required or honoured.",
+    "The tag catalogue is the console's installed fixture. Names absent from it cannot be filtered on this version; names present do not establish that a model emits them reliably.",
+    "Colour and vehicle-class filtering carries scene-tag semantics: a match asserts tag evidence on the row, not an attribute of the recognised vehicle.",
+    "No colour/type parse, search request, image request, adoption, pairing, inference, restart or setting write was performed; no quality, ranking or relevance measurement is claimed.",
+    "Manufacturer expressions, functions and source excerpts are not reproduced; byte offsets from the working record identify independently projected context only."
+  ],
+  "prior_baseline_superseded": {
+    "record": "docs/evidence/interface-installed-backend-20261112.md",
+    "protect_version": "7.4.96",
+    "backend_bytes": 11893109,
+    "reason": "The installed backend changed; the recorded digest no longer matches."
+  },
+  "public_sources": [],
+  "repo_artifacts": {
+    "removed": [],
+    "published_manufacturer_source": false
+  }
+}

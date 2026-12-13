@@ -3414,9 +3414,9 @@
         "src/aikey/protocol.py:238"
       ],
       "source_class": "protect_own_installation",
-      "reference": "docs/evidence/interface-installed-backend-20261112.md#findings",
-      "reference_sha256": "1eb9a52afb00aafe2e0aaf4f3e87efdb38a56b52b4a5d6c06c7ad00c331a79ed",
-      "source_scope": "The installed query-result schema accepts an optional string timeTag, and its query handling consumes that result property.",
+      "reference": "docs/evidence/nl-parse-vehicle-attributes-20261209.md#findings",
+      "reference_sha256": "c2724f1430b339fd15eeea83a0ef1d3d1d841304e319b650168b7712a24b94cc",
+      "source_scope": "Temporal filter member of the NL parse reply schema, observed in the installed Protect 7.4.114 backend; consumed with startTime/endTime and not as a text-attribute channel.",
       "source_limitations": [
         "Static AST use proves only the stated interface spelling, schema or construction. It is not a native execution, rights approval, or proof that every emulator default/optional field is required.",
         "Manufacturer expressions, functions and source snippets are not included. Offsets identify the independently projected source context and are not copied algorithm descriptions.",
