@@ -107,9 +107,14 @@ async def test_execution_marker_directory_sync_failure_prevents_model_io(service
     worker = JobProcessor(configuration(services), tmp_path)
     real_sync = os.fsync
     failed = []
+    jobs_stat = worker.state_dir.stat()
 
     def fail_first_directory_sync(fd):
-        if not failed and stat.S_ISDIR(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not failed and stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) == (
+            jobs_stat.st_dev,
+            jobs_stat.st_ino,
+        ):
             failed.append(True)
             raise OSError('synthetic directory sync refusal')
         return real_sync(fd)

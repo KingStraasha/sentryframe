@@ -248,6 +248,14 @@ volume, use `docker compose down -v` or blindly replay an uncertain operation.
 A failed upgrade may have changed credentials or index state; starting an old
 image against an old snapshot is not automatically safe rollback.
 
+A planned restart does not backfill intake. At startup the Key reports the
+interval since the last accepted task as `intake.last_gap_seconds` in `/healthz`
+(and emits one startup log line when a prior task was observed). That interval
+is an upper bound on possible loss, not proof of loss: a completed retroactive
+run is terminal, so there is no in-place recovery, and an acceptance row whose
+controlled event falls inside the interval must be excluded rather than graded
+as a retrieval failure.
+
 Use [pause, uninstall and restore](uninstall-restore.md), [Apple upgrade recovery](apple-upgrade-recovery.md)
 and [index migration](index-migration.md) for their distinct state contracts.
 Redact addresses, identities, credentials and all media-derived content before
