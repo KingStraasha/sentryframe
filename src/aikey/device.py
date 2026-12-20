@@ -217,6 +217,7 @@ _REQUEST_AI_TARGET_CLASSES = {
     ":7968/on_demand_inference": "on_demand", ":7968/describe": "describe",
     ":7788/v1/models/second_verifier_mlabel/inference": "reverification",
     ":7445/generate-embeddings": "generate_embeddings",
+    ":7445/segment-video": "segment_video",
 }
 
 
@@ -644,11 +645,19 @@ class DeviceService:
             "supportLicensePlateRecognition": False,
             # Opt-in local enhancer; Protect stores its output separately (#23).
             "supportFaceEnhancement": self._face_enhancement_configured(),
-            # The local person re-ID model (deep understanding). Protect 7.3.70
-            # aggregates it into nvr aiFeatureFlag, and its settings page only
-            # shows Person second-stage verification while it is enabled.
-            "supportPersonReId": self._deep_mode_capable(),
+            # The local person re-ID model (deep understanding or basic-mode
+            # person_reid service). Protect aggregates it into nvr aiFeatureFlag.
+            "supportPersonReId": self._deep_mode_capable() or self._person_reid_configured(),
         }
+
+    def _person_reid_configured(self) -> bool:
+        """Basic/legacy person ReID service configured on a local HTTP server."""
+        from .person_reid import PersonReIDError, validate_config
+        try:
+            reid = validate_config(self.config.get("person_reid"))
+        except PersonReIDError:
+            return False
+        return bool(reid and isinstance(reid.get("server"), str) and reid["server"])
 
     def _deep_mode_capable(self) -> bool:
         """Local re-ID, E5 embeddings and an OpenAI-compatible local describer."""

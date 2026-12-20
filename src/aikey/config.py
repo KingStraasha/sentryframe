@@ -418,6 +418,7 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
             and backend == "disabled"):
         raise ConfigError("Enabled e5-session-v1 search requires a real embedding backend")
     from .deep_mode import DeepModeError, validate_config as validate_deep_config
+    from .person_reid import PersonReIDError, validate_config as validate_person_reid_config
     from .faces import checked_match_policy, policy_options
     checked_match_policy(**policy_options(config))
     from .face_policy import FacePolicyError, recognition_policy, enhancement_policy
@@ -427,7 +428,9 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         recognition_policy(config.get("face_recognition"))
         enhancement_policy(config.get("face_enhancement"))
         validate_deep_config(config.get("deep_understanding"))
-    except (FacePolicyError, DeepModeError) as exc:
+        if config.get("person_reid") is not None:
+            config["person_reid"] = validate_person_reid_config(config.get("person_reid"))
+    except (FacePolicyError, DeepModeError, PersonReIDError) as exc:
         raise ConfigError(str(exc)) from None
     config["controller_origins"] = []
     if host:
