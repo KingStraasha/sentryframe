@@ -16,8 +16,8 @@ import pytest
 
 from aikey.protocol import decode_message, encode_message
 from aikey.search import (
-    EmbeddingError, EmbeddingService, SearchService, normalize_embedding, parse_query_filters,
-    resolve_nl_time_window,
+    EmbeddingError, EmbeddingService, NLQueryParser, SearchService, normalize_embedding,
+    parse_query_filters, resolve_nl_time_window,
 )
 from aikey.tls import ensure_identity_certificate, server_context
 
@@ -559,6 +559,17 @@ async def test_nl_parser_failures_degrade_to_phrase_tables(tmp_path, monkeypatch
     finally:
         await service.stop()
         await runner.cleanup()
+
+
+def test_nl_parser_openai_gpt6_luna_disables_reasoning():
+    parser = NLQueryParser({"provider": "openai", "model": "gpt-6-luna",
+                            "api_key": "synthetic-fixture-secret", "allow_remote": True})
+    url, _, payload = parser._build_request("person on the driveway", 1766000000000,
+                                            "America/New_York")
+    assert url == "https://api.openai.com/v1/responses"
+    assert payload["model"] == "gpt-6-luna"
+    assert payload["max_output_tokens"] == 256
+    assert payload["reasoning"] == {"effort": "none"}
 
 
 def test_nl_parser_config_rejects_inline_key_and_bad_timeout(tmp_path):

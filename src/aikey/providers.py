@@ -131,6 +131,10 @@ class VisionProvider:
                            for mime, data in encoded)
             payload = {"model": self.model, "input": [{"role": "user", "content": content}],
                        "store": False, "stream": False, "max_output_tokens": self.max_output_tokens}
+            if self.model.startswith("gpt-6-luna"):
+                # Luna reasons by default; its reasoning tokens would consume the
+                # caption budget and leave no description to publish.
+                payload["reasoning"] = {"effort": "none"}
             if self.temperature is not None:
                 payload["temperature"] = self.temperature
         elif self.provider == "anthropic":
