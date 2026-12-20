@@ -8,7 +8,12 @@ from aikey import camera_registry
 from aikey.camera_registry import CameraRegistry
 from aikey.config import ConfigError, defaults, validate_config
 from aikey.device import DeviceService
-from aikey.protocol import CONTINUOUS_CAPTION_VERSIONS, UNVERIFIED_OVERRIDE_VERSIONS, decode_message
+from aikey.protocol import (
+    CONTINUOUS_CAPTION_VERSIONS,
+    CONTROLLER_VERSION_EVIDENCE,
+    UNVERIFIED_OVERRIDE_VERSIONS,
+    decode_message,
+)
 from test_basic_descriptions import command, device_config, wire
 from test_continuous_admission import MutableRegistry, policy
 
@@ -154,7 +159,7 @@ async def test_a_reported_upgrade_revokes_caption_admission_despite_the_old_conf
 
 def test_unverified_override_config_gate_and_boolean_validation(tmp_path):
     assert CONTINUOUS_CAPTION_VERSIONS == {"7.3.60", "7.3.68", "7.3.70", "7.3.74"}
-    assert UNVERIFIED_OVERRIDE_VERSIONS == frozenset({"7.4.110", "7.4.114"})
+    assert UNVERIFIED_OVERRIDE_VERSIONS == frozenset({"7.4.110", "7.4.114", "7.4.119"})
 
     defaulted = validate_config(_config(tmp_path))
     assert defaulted["worker"]["continuous"]["allow_unverified_controller_version"] is False
@@ -191,6 +196,37 @@ def test_protect_7_4_114_is_an_explicit_unverified_override(tmp_path):
     refused["controller"]["protect_version"] = "7.4.114"
     with pytest.raises(ConfigError, match="caption evidence"):
         validate_config(refused)
+
+
+def test_protect_7_4_119_is_an_explicit_unverified_override(tmp_path):
+    assert "7.4.119" in UNVERIFIED_OVERRIDE_VERSIONS
+    assert "7.4.119" not in CONTINUOUS_CAPTION_VERSIONS
+    assert "7.4.119" not in CONTROLLER_VERSION_EVIDENCE
+
+    allowed = _config(tmp_path, allow_unverified_controller_version=True)
+    allowed["controller"]["protect_version"] = "7.4.119"
+    validated = validate_config(allowed)
+    assert validated["controller"]["protect_version"] == "7.4.119"
+    assert validated["worker"]["continuous"]["allow_unverified_controller_version"] is True
+
+    refused = _config(tmp_path)
+    refused["controller"]["protect_version"] = "7.4.119"
+    with pytest.raises(ConfigError, match="caption evidence"):
+        validate_config(refused)
+
+
+async def test_protect_7_4_119_device_admission_requires_override_flag(tmp_path):
+    code, admitted, device = await _device(tmp_path / "no-flag", "7.4.119", allow_unverified=False, configured="7.4.119")
+    assert code == 95 and admitted == []
+    assert device.status["recognize_key_frames"]["phase_counts"]["controller_version_unverified"] == 1
+    assert device.status["compatibility"]["controller_version_evidence"] == "unknown"
+    assert "unverified_controller_version_override" not in device.status["compatibility"]
+
+    code, admitted, device = await _device(tmp_path / "override", "7.4.119", allow_unverified=True, configured="7.4.119")
+    assert code == 0 and admitted == ["camera-fixture"]
+    assert device.status["compatibility"]["controller_version"] is None
+    assert device.status["compatibility"]["controller_version_evidence"] == "unknown_evidence"
+    assert device.status["compatibility"]["unverified_controller_version_override"] is True
 
 
 async def test_unverified_override_device_admission_and_compatibility_status(tmp_path):
