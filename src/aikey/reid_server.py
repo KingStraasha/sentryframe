@@ -3,7 +3,8 @@
 Runs outside the AI Key container on a host with OpenVINO installed:
 
 - ``POST /v1/reid``: JPEG person crop -> 1024-d L2-normalized embedding
-  (zero-padded from ``person-reidentification-retail-0288``'s 256 values).
+  (zero-padded from ``person-reidentification-retail-0288``'s 256 values or,
+  with ``--reid-encoder clip-reid``, ``clip-reid-vit-b16-market1501``'s 512 values).
 - ``POST /v1/segment``: JPEG video frame -> up to 8 person boxes and contours
   in 0..1000 per-mille coordinates of the original frame using
   ``instance-segmentation-person-0007``.
@@ -23,6 +24,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 REID_MODEL = "person-reidentification-retail-0288"
+CLIP_REID_MODEL = "clip-reid-vit-b16-market1501"
+CLIP_REID_FILE = "person_vit_clip_reid.onnx"
+CLIP_REID_INPUT_H = 256
+CLIP_REID_INPUT_W = 128
 SEGMENT_MODEL = "instance-segmentation-person-0007"
 REID_DIMENSIONS = 1024
 SEGMENT_INPUT_W = 544
@@ -33,6 +38,8 @@ MAX_CONTOUR_POINTS = 128
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _LETTERBOX_FILL = 114
 _PERSON_CLASS = 0
+_IMAGENET_MEAN = (0.485, 0.456, 0.406)
+_IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
 class InputError(ValueError):
@@ -278,6 +285,22 @@ def reid_pixels(picture: Any, width: int = 128, height: int = 256):
     return pixels[:, :, ::-1].transpose(2, 0, 1)[None].copy()
 
 
+def clip_reid_pixels(
+    picture: Any,
+    width: int = CLIP_REID_INPUT_W,
+    height: int = CLIP_REID_INPUT_H,
+):
+    """Resize RGB image to (W,H) bilinear, scale to 0..1, normalize with ImageNet mean/std, float32 NCHW."""
+    import numpy as np
+    from PIL import Image
+
+    pixels = np.asarray(picture.resize((width, height), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    mean = np.asarray(_IMAGENET_MEAN, dtype=np.float32)
+    std = np.asarray(_IMAGENET_STD, dtype=np.float32)
+    normalized = (pixels - mean) / std
+    return np.ascontiguousarray(normalized.transpose(2, 0, 1)[None], dtype=np.float32)
+
+
 def letterbox_pixels(
     picture: Any,
     target_w: int = SEGMENT_INPUT_W,
@@ -305,26 +328,51 @@ class Models:
         *,
         device: str = "CPU",
         cache_dir: str | None = None,
+        reid_encoder: str = "retail-0288",
     ) -> None:
+        if reid_encoder not in ("retail-0288", "clip-reid"):
+            raise ValueError(f"Unsupported ReID encoder: {reid_encoder!r}")
         import openvino as ov
 
         root = Path(models_dir)
-        reid_xml = root / f"{REID_MODEL}.xml"
         seg_xml = root / f"{SEGMENT_MODEL}.xml"
-        if not reid_xml.is_file() or not seg_xml.is_file():
-            raise FileNotFoundError(
-                f"Expected {REID_MODEL}.xml and {SEGMENT_MODEL}.xml in {root}"
-            )
+        if reid_encoder == "retail-0288":
+            reid_path = root / f"{REID_MODEL}.xml"
+            if not reid_path.is_file() or not seg_xml.is_file():
+                raise FileNotFoundError(
+                    f"Expected {REID_MODEL}.xml and {SEGMENT_MODEL}.xml in {root}"
+                )
+        else:
+            reid_path = root / "clip_reid" / CLIP_REID_FILE
+            if not reid_path.is_file():
+                raise FileNotFoundError(
+                    f"Expected CLIP-ReID model {CLIP_REID_FILE} at {reid_path}"
+                )
+            if not seg_xml.is_file():
+                raise FileNotFoundError(
+                    f"Expected {SEGMENT_MODEL}.xml in {root}"
+                )
         core = ov.Core()
         if cache_dir:
             Path(cache_dir).mkdir(parents=True, exist_ok=True)
             core.set_property({"CACHE_DIR": str(cache_dir)})
         self.device = device
-        self.reid = core.compile_model(str(reid_xml), device)
-        self.reid_input = self.reid.input(0)
-        shape = list(self.reid_input.shape)
-        self.reid_h = int(shape[2]) if len(shape) == 4 and shape[2] > 0 else 256
-        self.reid_w = int(shape[3]) if len(shape) == 4 and shape[3] > 0 else 128
+        self.reid_encoder = reid_encoder
+        if reid_encoder == "retail-0288":
+            self.reid_model = REID_MODEL
+            self.reid = core.compile_model(str(reid_path), device)
+            self.reid_input = self.reid.input(0)
+            shape = list(self.reid_input.shape)
+            self.reid_h = int(shape[2]) if len(shape) == 4 and shape[2] > 0 else 256
+            self.reid_w = int(shape[3]) if len(shape) == 4 and shape[3] > 0 else 128
+        else:
+            reid_ir = core.read_model(str(reid_path))
+            reid_ir.reshape({reid_ir.input(0): [1, 3, CLIP_REID_INPUT_H, CLIP_REID_INPUT_W]})
+            self.reid_model = CLIP_REID_MODEL
+            self.reid_h = CLIP_REID_INPUT_H
+            self.reid_w = CLIP_REID_INPUT_W
+            self.reid = core.compile_model(reid_ir, device)
+            self.reid_input = self.reid.input(0)
 
         self.segmenter = core.compile_model(str(seg_xml), device)
         self.segmenter_input = self.segmenter.input(0)
@@ -337,7 +385,10 @@ class Models:
 
         with Image.open(BytesIO(jpeg)) as picture:
             rgb = picture.convert("RGB")
-            pixels = reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
+            if getattr(self, "reid_encoder", "retail-0288") == "clip-reid":
+                pixels = clip_reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
+            else:
+                pixels = reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
         outputs = self.reid({self.reid_input: pixels})
         raw_vector = next(iter(outputs.values())).reshape(-1)
         return pad_embedding(raw_vector, dim=REID_DIMENSIONS)
@@ -428,7 +479,11 @@ def build_app(models: Any):
             counters["reid_failed"] += 1
             return web.json_response({"error": "inference_failed"}, status=500)
         counters["reid_succeeded"] += 1
-        return web.json_response({"embedding": vector, "dim": len(vector), "model": REID_MODEL})
+        return web.json_response({
+            "embedding": vector,
+            "dim": len(vector),
+            "model": getattr(models, "reid_model", REID_MODEL),
+        })
 
     async def segment(request: web.Request) -> web.Response:
         counters["segment_requests"] += 1
@@ -452,7 +507,11 @@ def build_app(models: Any):
         return web.json_response({
             "status": "ok",
             "models": {
-                "reid": REID_MODEL if getattr(models, "reid", None) is not None else None,
+                "reid": (
+                    getattr(models, "reid_model", REID_MODEL)
+                    if getattr(models, "reid", None) is not None
+                    else None
+                ),
                 "segmenter": SEGMENT_MODEL if getattr(models, "segmenter", None) is not None else None,
             },
             **counters,
@@ -469,14 +528,31 @@ def main(argv: list[str] | None = None) -> int:
     from aiohttp import web
 
     parser = argparse.ArgumentParser(prog="local-reid-server")
-    parser.add_argument("--models", required=True,
-                        help=f"directory with {REID_MODEL}.xml and {SEGMENT_MODEL}.xml")
+    parser.add_argument(
+        "--models",
+        required=True,
+        help=(
+            f"directory with {SEGMENT_MODEL}.xml and either {REID_MODEL}.xml "
+            f"(retail-0288) or clip_reid/{CLIP_REID_FILE} (clip-reid)"
+        ),
+    )
+    parser.add_argument(
+        "--reid-encoder",
+        choices=("retail-0288", "clip-reid"),
+        default="retail-0288",
+        help="person ReID encoder to load (default: retail-0288)",
+    )
     parser.add_argument("--device", default="CPU", help="OpenVINO device (default: CPU)")
     parser.add_argument("--cache-dir", help="writable OpenVINO compile cache directory")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8182)
     args = parser.parse_args(argv)
-    models = Models(args.models, device=args.device, cache_dir=args.cache_dir)
+    models = Models(
+        args.models,
+        device=args.device,
+        cache_dir=args.cache_dir,
+        reid_encoder=args.reid_encoder,
+    )
     web.run_app(build_app(models), host=args.host, port=args.port, access_log=None, print=None)
     return 0
 

@@ -248,6 +248,25 @@ def test_reid_server_letterbox_and_decode_segments():
     assert custom[0]["contour"] == custom_pts
 
 
+def test_reid_server_clip_reid_pixels():
+    np = pytest.importorskip("numpy")
+    picture = Image.new("RGB", (32, 64), (255, 128, 0))
+    out1 = reid_server.clip_reid_pixels(picture)
+    out2 = reid_server.clip_reid_pixels(picture)
+
+    assert out1.shape == (1, 3, 256, 128)
+    assert out1.dtype == np.float32
+    assert out1.flags.c_contiguous
+    assert np.array_equal(out1, out2)
+
+    expected_r = (1.0 - 0.485) / 0.229
+    expected_g = ((128.0 / 255.0) - 0.456) / 0.224
+    expected_b = (0.0 - 0.406) / 0.225
+    assert np.allclose(out1[0, 0], expected_r, atol=1e-5)
+    assert np.allclose(out1[0, 1], expected_g, atol=1e-5)
+    assert np.allclose(out1[0, 2], expected_b, atol=1e-5)
+
+
 # --- worker integration: indexing + segment-video ----------------------------
 
 class MockReidAndController:
