@@ -510,6 +510,19 @@ def _with_interval(url, start, end):
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
 
 
+def _select_face_window(chosen_timestamps, start, end, window_ms):
+    """Select one bounded export window covering the most face timestamps."""
+    best = None
+    for anchor in sorted(set(chosen_timestamps)):
+        window_start = max(start, min(anchor, end - window_ms))
+        window_end = min(end, window_start + window_ms)
+        count = sum(window_start <= ts <= window_end for ts in chosen_timestamps)
+        score = (count, -window_start)
+        if best is None or score > best[0]:
+            best = (score, window_start, window_end)
+    return best[1], best[2]
+
+
 def _mp4_export_interval(url):
     """Return ``(start, end)`` when *url* is an MP4 export with unique start/end."""
     parsed = urlsplit(url)
@@ -1824,9 +1837,12 @@ class JobProcessor:
                 or body["type"] != "rotating" or body["mute"] is not True
                 or body["format"] not in {"ubv", "mp4"} or body["createEvent"] is not False
                 or any(type(body[key]) is not int for key in ("start", "end"))
-                or not 0 <= body["start"] < body["end"] <= 2 ** 53 - 1
-                or body["end"] - body["start"] > self.max_video_duration_ms):
+                or not 0 <= body["start"] < body["end"] <= 2 ** 53 - 1):
             raise WorkerError("recognizeKeyFrames is limited to captioned, muted target-camera video")
+        source_span = (max(self.max_video_duration_ms, _BASIC_CAPTION_SOURCE_SPAN_MS)
+                       if self.continuous else self.max_video_duration_ms)
+        if body["end"] - body["start"] > source_span:
+            raise WorkerError("recognizeKeyFrames video exceeds configured duration bound")
         # Face regions come from faceMeta. Without them, Protect sends person
         # regions (personMeta, 26 Sep Camera J) and the Key finds the face in
         # each person and links it to that person's tracker.
@@ -1846,6 +1862,20 @@ class JobProcessor:
         if not chosen:
             raise WorkerError("faceMeta has no regions inside the export")
         callback, media = self._recognize_media(body)
+        window = None
+        if body["end"] - body["start"] > self.max_video_duration_ms:
+            # Validate the complete original export and every region before
+            # deriving one bounded window. Retain the original input in the
+            # fingerprint so changing a discarded region still conflicts.
+            window_ms = min(self.max_video_duration_ms, _DESCRIBE_EXPORT_SPAN_MS)
+            window_start, window_end = _select_face_window(
+                [ts for ts, _, _ in chosen.values()], body["start"], body["end"], window_ms)
+            window = [window_start, window_end]
+            chosen = {tracker: value for tracker, value in chosen.items()
+                      if window_start <= value[0] <= window_end}
+            body["_face_window"] = window
+            media = [(kind, _with_interval(url, window_start, window_end))
+                     for kind, url in media]
         faces = sorted(chosen.items(), key=lambda item: -item[1][2])[:self.faces["max_faces"]]
         body["_faces"] = [[_PERSON_FACE_OFFSET + tracker if linked else tracker, ts, coord,
                            tracker if linked else None]
@@ -1862,7 +1892,10 @@ class JobProcessor:
             # The same task is the camera's only key-moment task: without its
             # search tags a face camera never gets Find Anything rows (G6, #1).
             # They go in the ram part of the same callback (saveEventTagging).
-            body["_index"] = self._index_targets(body)
+            targets = self._index_targets(body)
+            if window is not None:
+                targets = [target for target in targets if window[0] <= target[1] <= window[1]]
+            body["_index"] = targets
         normalized = {"operation": "recognizeFaces", "payload": body, "callback": callback,
                       "callbackKind": "face", "media": media}
         fingerprint = hashlib.sha256(_json(normalized)).hexdigest()
@@ -2625,6 +2658,14 @@ class JobProcessor:
         decode_job = job
         faces_list = job.payload["_faces"]
         index_list = job.payload.get("_index") or []
+        window = job.payload.get("_face_window")
+        if window is not None:
+            faces_list = [face for face in faces_list if window[0] <= face[1] <= window[1]]
+            index_list = [target for target in index_list if window[0] <= target[1] <= window[1]]
+            payload = {**job.payload, "start": window[0], "end": window[1], "_faces": faces_list}
+            if "_index" in payload:
+                payload["_index"] = index_list
+            decode_job = replace(job, payload=payload)
         if faces_list or index_list:
             (_, url), = job.media
             anchors = [face[1] for face in faces_list] + [target[1] for target in index_list]
@@ -2639,11 +2680,11 @@ class JobProcessor:
                     self.media_window_counts["skipped_moments"] += skipped
                 if not kept_faces and not kept_index:
                     raise WorkerError("No key moments remain inside narrowed media window")
-                payload = {**job.payload, "start": narrowed[0],
+                payload = {**decode_job.payload, "start": narrowed[0],
                            "_faces": kept_faces}
                 if "_index" in payload:
                     payload["_index"] = kept_index
-                decode_job = replace(job, payload=payload)
+                decode_job = replace(decode_job, payload=payload)
         if decode_job.payload["_faces"]:
             self.faces["counts"]["processed"] += 1
         for tracker, ts, coord, person in decode_job.payload["_faces"]:
