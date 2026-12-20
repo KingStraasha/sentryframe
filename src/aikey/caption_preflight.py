@@ -99,7 +99,14 @@ def _abort(state: Path, config: dict, health: dict | None, budget: dict, now: fl
         for path in directory.glob("*.json") if directory.is_dir() and not directory.is_symlink() else []:
             try:
                 record = _json(path)
-                if (record.get("operation") not in _NON_CAPTION and now - record["updatedAt"] < 86400
+                operation = record.get("operation")
+                result_summary = ((record.get("result") or {}).get("result")
+                                  if isinstance(record.get("result"), dict) else None)
+                described_face = (operation == "recognizeFaces"
+                                  and isinstance(result_summary, dict)
+                                  and result_summary.get("described") == 1)
+                if (((operation not in _NON_CAPTION) or described_face)
+                        and now - record["updatedAt"] < 86400
                         and path.stem not in reserved):
                     unreserved += 1
             except (OSError, ValueError, KeyError, TypeError):
