@@ -3664,6 +3664,22 @@
       "source_limitations": [
         "This establishes an accepted combination, not that each individual header is necessary. The no-token reconnect does not establish x-token. The device-service profile can accept an absent negotiated WebSocket subprotocol."
       ]
+    },
+    {
+      "inventory_key": "wire_atom::7445/segment-video",
+      "fact": "wire_atom: :7445/segment-video",
+      "code_locations": [
+        "src/aikey/device.py:220",
+        "src/aikey/person_reid.py:17"
+      ],
+      "source_class": "protect_own_installation",
+      "reference": "docs/evidence/protect-7-4-119-reid.md#L17",
+      "reference_sha256": "8657376c6a2dc8367572067eddf80cd24f98d8e45b557dd7d59e2f5e6431bfc9",
+      "evidence_scope": "Static observation of the owner-copied Protect 7.4.119 app service bundle requestAi target map; no firmware, no live inference.",
+      "source_limitations": [
+        "Static interface spelling and schema only; not an inference-quality or native acceptance claim.",
+        "No vendor source snippets, camera identifiers, media, or credentials are included."
+      ]
     }
   ]
 }
