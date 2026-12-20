@@ -62,8 +62,10 @@ class SyntheticFaceController:
         })
 
     async def vision(self, request):
-        self.vision_requests.append(True)
-        return web.json_response({}, status=500)
+        body = await request.json()
+        self.vision_requests.append(body)
+        return web.json_response({"choices": [{"finish_reason": "stop",
+                                               "message": {"content": "Synthetic description."}}]})
 
     async def callback(self, request):
         reader = await request.multipart()
@@ -199,7 +201,9 @@ async def test_36s_face_event_uses_one_bounded_export_and_completes(
         await worker.stop()
 
     assert item == original
-    assert controller.vision_requests == []
+    assert len(controller.vision_requests) == 1
+    vision_content = controller.vision_requests[0]["messages"][0]["content"]
+    assert len([part for part in vision_content if part.get("type") == "image_url"]) == 2
     assert len(controller.export_queries) == 1
     query = dict(parse_qsl(controller.export_queries[0]))
     q_start, q_end = int(query["start"]), int(query["end"])
@@ -211,11 +215,17 @@ async def test_36s_face_event_uses_one_bounded_export_and_completes(
     assert set(decoded) == {START + 5500, START + 15500, START + 23000}
     assert all(q_start <= ts <= q_end for ts in decoded)
     [parts] = controller.callbacks
-    assert "face" in parts
+    assert "face" in parts and "ram" in parts
     face = parts["face"][1]
     assert face["cameraId"] == CAMERA and face["eventId"] == EVENT
-    assert "_face_window" not in face
-    assert result["result"] == {"faces": 3, "matched": 3}
+    for internal in ("_face_window", "_caption", "_caption_moments"):
+        assert internal not in face
+        assert internal not in parts["ram"][1]
+    ram = parts["ram"][1]
+    assert ram["cameraId"] == CAMERA and ram["eventId"] == EVENT
+    assert ram["description"] == "Synthetic description."
+    assert ram["keyMomentsTags"] == [] and ram["thumbnailTags"] == []
+    assert result["result"] == {"faces": 3, "matched": 3, "described": 1}
 
 
 async def test_long_event_picks_densest_face_cluster_and_preserves_replay_identity(
@@ -252,11 +262,13 @@ async def test_long_event_picks_densest_face_cluster_and_preserves_replay_identi
         assert 0 < q_end - q_start <= 30_000
         assert set(decoded) == {START + 60_000, START + 70_000, START + 80_000}
         assert START + 2_000 not in decoded
-        assert result["result"] == {"faces": 3, "matched": 3}
+        assert len(controller.vision_requests) == 1
+        assert result["result"] == {"faces": 3, "matched": 3, "described": 1}
 
         face = controller.callbacks[0]["face"][1]
         posted_trackers = {snap["trackerID"] for snap in face["faceSnapshots"]}
         assert posted_trackers == {2, 3, 4}
+        assert controller.callbacks[0]["ram"][1]["description"] == "Synthetic description."
 
         # Resubmitting identical original is a duplicate.
         assert (await worker.submit(original))["duplicate"] is True
@@ -311,15 +323,24 @@ async def test_index_targets_are_filtered_to_selected_face_window(
     assert 0 < q_end - q_start <= 30_000
     assert all(q_start <= ts <= q_end for ts in decoded)
     [parts] = controller.callbacks
-    assert "face" in parts
+    assert "face" in parts and "ram" in parts
     assert result["result"]["faces"] == 2
+    assert result["result"]["described"] == 1
+    assert len(controller.vision_requests) == 1
+    ram = parts["ram"][1]
+    assert ram["description"] == "Synthetic description."
+    for internal in ("_face_window", "_caption", "_caption_moments"):
+        assert internal not in ram
     if expect_indexed:
-        assert "ram" in parts
         assert START + index_offset_ms in decoded
-        assert "_face_window" not in parts["ram"][1]
+        assert len(ram["keyMomentsTags"]) == 1
+        assert "10" in parts
+        assert result["result"]["snapshots"] == 1
     else:
-        assert "ram" not in parts
         assert START + index_offset_ms not in decoded
+        assert ram["keyMomentsTags"] == []
+        assert "10" not in parts
+        assert "snapshots" not in result["result"]
 
 
 @pytest.mark.parametrize("mutation,error_pattern", [
