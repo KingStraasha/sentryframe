@@ -1909,6 +1909,11 @@ class JobProcessor:
                        if self.continuous else self.max_video_duration_ms)
         if body["end"] - body["start"] > source_span:
             raise WorkerError("recognizeKeyFrames video exceeds configured duration bound")
+        moments = body["keyMoments"]
+        if (not isinstance(moments, list) or not 1 <= len(moments) <= 128
+                or any(type(value) is not int or not body["start"] <= value <= body["end"]
+                       for value in moments)):
+            raise WorkerError("recognizeKeyFrames requires at most 128 integer timestamps inside the video")
         # Face regions come from faceMeta. Without them, Protect sends person
         # regions (personMeta, 26 Sep Camera J) and the Key finds the face in
         # each person and links it to that person's tracker.
@@ -1942,6 +1947,7 @@ class JobProcessor:
             body["_face_window"] = window
             media = [(kind, _with_interval(url, window_start, window_end))
                      for kind, url in media]
+        chosen_timestamps = [ts for ts, _, _ in chosen.values()]
         faces = sorted(chosen.items(), key=lambda item: -item[1][2])[:self.faces["max_faces"]]
         body["_faces"] = [[_PERSON_FACE_OFFSET + tracker if linked else tracker, ts, coord,
                            tracker if linked else None]
@@ -1962,6 +1968,20 @@ class JobProcessor:
             if window is not None:
                 targets = [target for target in targets if window[0] <= target[1] <= window[1]]
             body["_index"] = targets
+        if (self.continuous and body["postVLM"] is True
+                and self.camera_registry.allows(body["camera"])):
+            caption_moments = sorted(set(moments))
+            if window is not None:
+                caption_moments = [ts for ts in caption_moments if window[0] <= ts <= window[1]]
+            if not caption_moments:
+                fallback = set(chosen_timestamps)
+                fallback.update(target[1] for target in body.get("_index", []))
+                if window is not None:
+                    fallback = {ts for ts in fallback if window[0] <= ts <= window[1]}
+                caption_moments = sorted(fallback)
+            if caption_moments:
+                body["_caption"] = True
+                body["_caption_moments"] = caption_moments
         normalized = {"operation": "recognizeFaces", "payload": body, "callback": callback,
                       "callbackKind": "face", "media": media}
         fingerprint = hashlib.sha256(_json(normalized)).hexdigest()
@@ -2108,7 +2128,9 @@ class JobProcessor:
 
     def _admit_current(self, normalized, deadline):
         job_id, fingerprint, operation, body, callback, kind, media, budget = normalized
-        if (self.continuous and operation not in _LOCAL_OPERATIONS
+        captions_job = (operation not in _LOCAL_OPERATIONS
+                        or (operation == "recognizeFaces" and body.get("_caption") is True))
+        if (self.continuous and captions_job
                 and not self.camera_registry.allows(body.get("camera", body.get("cameraId")))):
             raise WorkerError("Camera inventory changed before admission")
         previous = self._existing_job(normalized)
@@ -2129,7 +2151,7 @@ class JobProcessor:
                    deadline, future, admitted=time.monotonic())
         try:
             self._reserve_test_scope(job)
-            if self.caption_budget is not None and operation not in _LOCAL_OPERATIONS:
+            if self.caption_budget is not None and captions_job:
                 try:
                     receipt = self.caption_budget.reserve(job_id, fingerprint, body.get("camera", body.get("cameraId")),
                                                           self.camera_registry.allowed_ids)
@@ -2192,7 +2214,9 @@ class JobProcessor:
     async def _admit_normalized(self, normalized):
         await self.start()
         job_id, fingerprint, operation, body, callback, kind, media, budget = normalized
-        if (self.continuous and operation not in _LOCAL_OPERATIONS
+        captions_job = (operation not in _LOCAL_OPERATIONS
+                        or (operation == "recognizeFaces" and body.get("_caption") is True))
+        if (self.continuous and captions_job
                 and not self.camera_registry.allows(body.get("camera", body.get("cameraId")))):
             raise WorkerError("Camera inventory changed before admission")
         previous = self._existing_job(normalized)
@@ -2725,32 +2749,47 @@ class JobProcessor:
         decode_job = job
         faces_list = job.payload["_faces"]
         index_list = job.payload.get("_index") or []
+        captioning = job.payload.get("_caption") is True
+        caption_moments = list(job.payload.get("_caption_moments") or []) if captioning else []
         window = job.payload.get("_face_window")
         if window is not None:
             faces_list = [face for face in faces_list if window[0] <= face[1] <= window[1]]
             index_list = [target for target in index_list if window[0] <= target[1] <= window[1]]
+            if captioning:
+                caption_moments = [ts for ts in caption_moments if window[0] <= ts <= window[1]]
             payload = {**job.payload, "start": window[0], "end": window[1], "_faces": faces_list}
             if "_index" in payload:
                 payload["_index"] = index_list
+            if captioning:
+                payload["_caption_moments"] = caption_moments
             decode_job = replace(job, payload=payload)
-        if faces_list or index_list:
+        if faces_list or index_list or caption_moments:
             (_, url), = job.media
-            anchors = [face[1] for face in faces_list] + [target[1] for target in index_list]
+            anchors = ([face[1] for face in faces_list]
+                       + [target[1] for target in index_list]
+                       + caption_moments)
             data, headers, url, narrowed = await JobProcessor._fetch_adaptive(
                 self, url, "video", anchors=anchors)
             if narrowed is not None:
                 eff_start, eff_end = _effective_media_window(headers, narrowed)
                 kept_faces = [face for face in faces_list if eff_start <= face[1] <= eff_end]
                 kept_index = [target for target in index_list if eff_start <= target[1] <= eff_end]
-                skipped = (len(faces_list) - len(kept_faces)) + (len(index_list) - len(kept_index))
+                kept_caption = ([ts for ts in caption_moments if eff_start <= ts <= eff_end]
+                                if captioning else [])
+                skipped = ((len(faces_list) - len(kept_faces))
+                           + (len(index_list) - len(kept_index))
+                           + (len(caption_moments) - len(kept_caption)))
                 if skipped:
                     self.media_window_counts["skipped_moments"] += skipped
-                if not kept_faces and not kept_index:
+                if (captioning and not kept_caption) or (not kept_faces and not kept_index and not kept_caption):
                     raise WorkerError("No key moments remain inside narrowed media window")
+                caption_moments = kept_caption
                 payload = {**decode_job.payload, "start": narrowed[0],
                            "_faces": kept_faces}
                 if "_index" in payload:
                     payload["_index"] = kept_index
+                if captioning:
+                    payload["_caption_moments"] = kept_caption
                 decode_job = replace(decode_job, payload=payload)
         if decode_job.payload["_faces"]:
             self.faces["counts"]["processed"] += 1
@@ -2798,6 +2837,10 @@ class JobProcessor:
                 "timeElapsedMs": elapsed}
         summary = {"faces": len(snapshots), "matched": matched}
         ram = None
+        description = ""
+        infer_txt_ms = 0
+        tags, moments, ram_crops = [], [], []
+        tag_ms = 0
         if decode_job.payload.get("_index"):
             prepared = time.monotonic()
             tags, moments, crops = await self._index_objects(decode_job, data, headers, url)
@@ -2808,13 +2851,33 @@ class JobProcessor:
             moments = [moment for moment in moments
                        if "searchSnapshots" not in moment
                        or str(moment["searchSnapshots"][0]["trackerID"]) in kept]
-            ram = ({"cameraId": job.payload["camera"], "eventId": job.payload["event"],
-                    "description": "", "status": "success", "keyMomentsTags": moments,
-                    "thumbnailTags": tags, "inferBoxMs": 0,
-                    "inferTagMs": round((time.monotonic() - prepared) * 1000), "inferTxtMs": 0,
-                    "preProcessMs": 0, "timeElapsedMs": round((time.monotonic() - started) * 1000)},
-                   [(name, image) for name, image in crops if name in kept])
+            ram_crops = [(name, image) for name, image in crops if name in kept]
+            tag_ms = round((time.monotonic() - prepared) * 1000)
             summary.update(indexed=len(tags), snapshots=len(moments))
+        if captioning:
+            sampled = sorted(set(caption_moments))
+            if len(sampled) > self.max_images:
+                if self.max_images == 1:
+                    sampled = [sampled[len(sampled) // 2]]
+                else:
+                    sampled = [sampled[index * (len(sampled) - 1) // (self.max_images - 1)]
+                               for index in range(self.max_images)]
+            caption_images = []
+            for ts in sampled:
+                frame = await self._video_frame(data, headers, url, decode_job, timestamp=ts)
+                self._image_type(frame)
+                caption_images.append(frame)
+            infer_started = time.monotonic()
+            description = await self._infer(caption_images, priority=1, caption_job=job)
+            infer_txt_ms = round((time.monotonic() - infer_started) * 1000)
+            summary["described"] = 1
+        if description or decode_job.payload.get("_index"):
+            ram = ({"cameraId": job.payload["camera"], "eventId": job.payload["event"],
+                    "description": description, "status": "success", "keyMomentsTags": moments,
+                    "thumbnailTags": tags, "inferBoxMs": 0,
+                    "inferTagMs": tag_ms, "inferTxtMs": infer_txt_ms,
+                    "preProcessMs": 0, "timeElapsedMs": round((time.monotonic() - started) * 1000)},
+                   ram_crops)
         if self.callback_mode == "disabled":
             return {"status": "processed", "jobId": job.job_id, "callback": "disabled",
                     "result": summary}
