@@ -44,14 +44,15 @@ from .provider_network import ProviderConnector
 from .speech import SpeechError, validate_speech_config
 from .faces import FaceStore, FaceStoreError
 from .protocol import _json_object
-from . import clip, deep_mode
+from . import clip, deep_mode, person_reid
 
 
 _LOCAL_INDEX_OPERATIONS = frozenset({"indexImages", "indexKeyFrames"})
 # Work that never spends a caption permit: local models only. An audio
 # thumbnail (describeImage) is described only by an unmetered local model.
 _LOCAL_OPERATIONS = frozenset({"speechToText", "recognizeFaces", "indexKeyFrames", "indexImages",
-                               "reverify", "describeImage", "reidEmbed", "sessionDescribe"})
+                               "reverify", "describeImage", "reidEmbed", "sessionDescribe",
+                               "segmentVideo"})
 _INDEX_IMAGES_BUDGET_S = 600
 
 # Only the owning worker task can annotate its private diagnostic job. This
@@ -788,6 +789,12 @@ class JobProcessor:
             self.deep = deep_mode.validate_config(self.config.get("deep_understanding"))
         except deep_mode.DeepModeError as exc:
             raise WorkerError(str(exc)) from exc
+        try:
+            self.person_reid = person_reid.validate_config(self.config.get("person_reid"))
+        except person_reid.PersonReIDError as exc:
+            raise WorkerError(str(exc)) from exc
+        self.person_reid_counts = {"embeddings": 0, "embedding_failures": 0,
+                                   "segments": 0, "segment_failures": 0}
         # Deep-mode work; counts only, no identifiers or text.
         self.deep_counts = {"embed_tasks": 0, "crops_embedded": 0, "crops_failed": 0,
                             "describe_tasks": 0, "described": 0, "labels": 0, "export_windows": 0}
@@ -1116,6 +1123,8 @@ class JobProcessor:
                 raise WorkerError("Unsupported RequestAI targetUri")
             return self._normalize_reverification(command)
         target = command.get("targetUri")
+        if self.person_reid is not None and target == person_reid.SEGMENT_TARGET:
+            return self._normalize_segment_video(command)
         if self.deep is not None and target == deep_mode.EMBED_TARGET:
             return self._normalize_reid_embed(command)
         if (self.deep is not None and target == deep_mode.DESCRIBE_TARGET
@@ -1432,6 +1441,63 @@ class JobProcessor:
         # the session's video export, so 60 s timed out about 30 tasks per
         # 10 minutes (1 Oct).
         return min(self.timeout_s, 170)
+
+    def _normalize_segment_video(self, command):
+        """``:7445/segment-video``: basic-mode person segmentation + ReID embedding."""
+        body = command.get("payload")
+        expected_keys = {"cameraId", "timestamp", "videoUrl", "includeReidEmbedding"}
+        if (set(command) - {"targetUri", "timeoutMs", "resUrl", "payload"}
+                or not isinstance(body, dict) or set(body) != expected_keys):
+            raise WorkerError("Unsupported segment-video payload")
+        camera_id = _string(body.get("cameraId"), "cameraId")
+        timestamp = body.get("timestamp")
+        if type(timestamp) is not int or not 0 <= timestamp <= (2 ** 53 - 1):
+            raise WorkerError("timestamp must be nonnegative milliseconds")
+        if body.get("includeReidEmbedding") is not True:
+            raise WorkerError("segment-video requires includeReidEmbedding true")
+        callback = self._url(command.get("resUrl"), "callback")
+        callback_path = urlsplit(callback).path
+        if not _CALLBACK_UPLOAD.fullmatch(callback_path):
+            raise WorkerError("Segment-video callbacks must use the controller upload route")
+        timeout_ms = command.get("timeoutMs", self.timeout_s * 1000)
+        if type(timeout_ms) is not int or timeout_ms <= 0:
+            raise WorkerError("timeoutMs must be a positive integer")
+        budget = min(self.timeout_s, timeout_ms / 1000)
+        video_url = self._url(body.get("videoUrl"), "media")
+        parsed = urlsplit(video_url)
+        if parsed.path != "/internal/aiprocessors/video/export":
+            raise WorkerError("Unsupported segment-video export route")
+        pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        allowed = {"camera", "channel", "type", "mute", "format", "start", "end", "createEvent"}
+        keys = [key for key, _ in pairs]
+        if (len(keys) != len(set(keys)) or not set(keys) <= allowed
+                or set(keys) != allowed
+                or any(not val for _, val in pairs)):
+            raise WorkerError("Unsupported segment-video export query")
+        query = dict(pairs)
+        if (query["camera"] != camera_id or query["channel"] != "0"
+                or query["type"] != "rotating" or query["mute"] != "true"
+                or query["createEvent"] != "false" or query["format"] not in {"ubv", "mp4"}):
+            raise WorkerError("Unsupported segment-video export parameters")
+        try:
+            start, end = int(query["start"]), int(query["end"])
+        except ValueError as exc:
+            raise WorkerError("Invalid segment-video export interval") from exc
+        if not (0 <= start <= timestamp <= end and end - start <= 30000):
+            raise WorkerError("Segment-video export interval is out of bounds")
+        adapted_url = self._mp4_export_url(video_url)
+        adapted_query = dict(parse_qsl(urlsplit(adapted_url).query, keep_blank_values=True))
+        if adapted_query.get("format") != "mp4":
+            raise WorkerError("Segment-video requires MP4 export adaptation")
+        payload = {"cameraId": camera_id, "timestamp": timestamp,
+                   "videoUrl": adapted_url, "includeReidEmbedding": True}
+        media = [("video", adapted_url)]
+        normalized = {"operation": "segmentVideo", "payload": payload, "callback": callback,
+                      "callbackKind": "segment_video", "media": media}
+        fingerprint = hashlib.sha256(_json(normalized)).hexdigest()
+        job_id = hashlib.sha256(f"segment:{callback_path}".encode()).hexdigest()
+        return (job_id, fingerprint, "segmentVideo", payload, callback, "segment_video",
+                media, budget)
 
     def _normalize_reid_embed(self, command):
         """``:7445/generate-embeddings``: one re-ID vector per person crop."""
@@ -2153,6 +2219,7 @@ class JobProcessor:
                 "model_work_fence": self._model_work_fence.status(),
                 "intake": self.intake.status(),
                 "speech": dict(self.speech_counts),
+                "person_reid": dict(self.person_reid_counts),
                 "media_window": dict(self.media_window_counts),
                 "last_caption_model": dict(self._last_caption_model),
                 "caption_policy": {"mode": self._caption_policy_mode,
@@ -2724,6 +2791,7 @@ class JobProcessor:
             by_time.setdefault(ts, []).append((tracker, region, kind, mode, confidence))
         tags, moments, images = [], [], []
         tagging = bool(self._tag_server())
+        reid_enabled = self.person_reid is not None
         for ts, objects in sorted(by_time.items()):
             frame = await self._video_frame(data, headers, url, job, timestamp=ts)
             try:
@@ -2739,7 +2807,8 @@ class JobProcessor:
             picture = None
             for (tracker, region, kind, mode, confidence), vector in zip(objects, vectors):
                 embedding = [round(value, 6) for value in vector]
-                if mode == "existing" and not tagging:
+                want_reid = reid_enabled and kind == "person"
+                if mode == "existing" and not tagging and not want_reid:
                     tags.append({"keyMomentMs": ts, "tags": _class_tags(kind, confidence),
                                  "trackerID": tracker, "imgEmbed": embedding})
                     continue
@@ -2752,11 +2821,21 @@ class JobProcessor:
                 crop.thumbnail((512, 512))
                 out = BytesIO()
                 crop.save(out, format="JPEG", quality=85)
+                crop_jpeg = out.getvalue()
                 object_tags = _merged_tags(_class_tags(kind, confidence),
-                                           await self._ram_tags(out.getvalue()) if tagging else [])
+                                           await self._ram_tags(crop_jpeg) if tagging else [])
+                reid_vector = None
+                if want_reid:
+                    try:
+                        reid_vector = await self._person_reid_embed(crop_jpeg)
+                    except WorkerError:
+                        reid_vector = None
                 if mode == "existing":
-                    tags.append({"keyMomentMs": ts, "tags": object_tags,
-                                 "trackerID": tracker, "imgEmbed": embedding})
+                    entry = {"keyMomentMs": ts, "tags": object_tags,
+                             "trackerID": tracker, "imgEmbed": embedding}
+                    if reid_vector is not None:
+                        entry["reidEmbed"] = reid_vector
+                    tags.append(entry)
                     continue
                 name = f"{tracker}.jpg"
                 moments.append({"keyMomentMs": ts, "tags": object_tags,
@@ -2766,7 +2845,12 @@ class JobProcessor:
                                     "smartDetectHeatmap": "", "smartDetectSnapshot": name,
                                     "smartDetectSnapshotName": name,
                                     "smartDetectSnapshotType": kind, "trackerID": tracker}]})
-                images.append((str(tracker), out.getvalue()))
+                images.append((str(tracker), crop_jpeg))
+                if reid_vector is not None:
+                    # Protect attaches ramDetections.reidEmbedding only from thumbnailTags.
+                    tags.append({"keyMomentMs": ts, "tags": object_tags,
+                                 "trackerID": tracker, "imgEmbed": embedding,
+                                 "reidEmbed": reid_vector})
         return tags, moments, images
 
     async def _verify_vectors(self):
@@ -2884,10 +2968,16 @@ class JobProcessor:
                 [vector] = await self._clip.embed_regions(data, [[0.0, 0.0, 1.0, 1.0]])
             except clip.ClipError as exc:
                 raise WorkerError(str(exc)) from exc
-            tags.append({"keyMomentMs": moment,
-                         "tags": _merged_tags(_class_tags(object_class), await self._ram_tags(data)),
-                         "trackerID": tracker,
-                         "imgEmbed": [round(value, 6) for value in vector]})
+            entry = {"keyMomentMs": moment,
+                     "tags": _merged_tags(_class_tags(object_class), await self._ram_tags(data)),
+                     "trackerID": tracker,
+                     "imgEmbed": [round(value, 6) for value in vector]}
+            if self.person_reid is not None and object_class == "person":
+                try:
+                    entry["reidEmbed"] = await self._person_reid_embed(data)
+                except WorkerError:
+                    pass
+            tags.append(entry)
             self.retroactive["crops_indexed"] += 1
         elapsed = round((time.monotonic() - started) * 1000)
         payload = {"cameraId": job.payload["camera"], "eventId": job.payload["event"],
@@ -2955,6 +3045,87 @@ class JobProcessor:
             return {"status": "processed", "jobId": job.job_id, "callback": "disabled", "result": summary}
         result = await self._post_callback(job, payload)
         result["result"] = summary                    # vectors stay out of the journal
+        return result
+
+    async def _person_reid_embed(self, jpeg):
+        """1024-d basic-mode person ReID vector from the local ReID server."""
+        if not self.person_reid:
+            raise WorkerError("Person ReID service is not configured")
+        form = aiohttp.FormData()
+        form.add_field("image", jpeg, filename="person.jpg", content_type="image/jpeg")
+        try:
+            async with self._inference_session.post(
+                    self.person_reid["server"] + "/v1/reid", data=form, allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
+                if response.status != 200:
+                    raise WorkerError("Person ReID server returned an error")
+                raw = await self._read_response(response, 262144)
+            vector = person_reid.embedding_response(raw)
+        except (WorkerError, person_reid.PersonReIDError, aiohttp.ClientError,
+                asyncio.TimeoutError, ValueError, TypeError):
+            self.person_reid_counts["embedding_failures"] += 1
+            raise WorkerError("Person ReID embedding failed") from None
+        self.person_reid_counts["embeddings"] += 1
+        return vector
+
+    async def _person_reid_segments(self, jpeg):
+        """Person bounding boxes and contours from the local segmenter."""
+        if not self.person_reid:
+            raise WorkerError("Person ReID service is not configured")
+        form = aiohttp.FormData()
+        form.add_field("image", jpeg, filename="frame.jpg", content_type="image/jpeg")
+        try:
+            async with self._inference_session.post(
+                    self.person_reid["server"] + "/v1/segment", data=form, allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
+                if response.status != 200:
+                    raise WorkerError("Person segmentation server returned an error")
+                raw = await self._read_response(response, 262144)
+            return person_reid.segment_response(raw)
+        except (WorkerError, person_reid.PersonReIDError, aiohttp.ClientError,
+                asyncio.TimeoutError, ValueError, TypeError):
+            self.person_reid_counts["segment_failures"] += 1
+            raise WorkerError("Person segmentation failed") from None
+
+    async def _execute_segment_video(self, job):
+        from PIL import Image
+        (_, url), = job.media
+        timestamp = job.payload["timestamp"]
+        data, headers, url, _ = await self._fetch_adaptive(url, "video", anchors=[timestamp])
+        frame = await self._video_frame(data, headers, url, job, timestamp=timestamp)
+        segments = await self._person_reid_segments(frame)
+        results = []
+        if segments:
+            with Image.open(BytesIO(frame)) as picture:
+                rgb = picture.convert("RGB")
+                width, height = rgb.size
+                for seg in segments:
+                    bx, by, bw, bh = seg["bbox"]
+                    x1 = max(0, min(width - 1, int(math.floor(bx * width / 1000.0))))
+                    y1 = max(0, min(height - 1, int(math.floor(by * height / 1000.0))))
+                    x2 = max(x1 + 1, min(width, int(math.ceil((bx + bw) * width / 1000.0))))
+                    y2 = max(y1 + 1, min(height, int(math.ceil((by + bh) * height / 1000.0))))
+                    out = BytesIO()
+                    rgb.crop((x1, y1, x2, y2)).save(out, format="JPEG", quality=92)
+                    try:
+                        vector = await self._person_reid_embed(out.getvalue())
+                    except WorkerError:
+                        self.person_reid_counts["segment_failures"] += 1
+                        raise
+                    results.append({
+                        "embedding": vector,
+                        "bbox": seg["bbox"],
+                        "contour": seg["contour"],
+                        "contours": [seg["contour"]],
+                        "objectType": "person",
+                    })
+        self.person_reid_counts["segments"] += 1
+        payload = {"results": results}
+        summary = {"segments": len(results)}
+        if self.callback_mode == "disabled":
+            return {"status": "processed", "jobId": job.job_id, "callback": "disabled", "result": summary}
+        result = await self._post_callback(job, payload)
+        result["result"] = summary
         return result
 
     async def _reid_vector(self, jpeg):
@@ -3214,6 +3385,8 @@ class JobProcessor:
             return await self._execute_describe_image(job)
         if job.operation == "reidEmbed":
             return await self._execute_reid_embed(job)
+        if job.operation == "segmentVideo":
+            return await self._execute_segment_video(job)
         if job.operation == "sessionDescribe":
             return await self._execute_session_describe(job)
         if job.operation == "enhanceImage":
