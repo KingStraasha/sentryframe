@@ -1237,8 +1237,14 @@ class ConfigurationStore:
                     "Credential destination changes require a role-specific write-only operation")
 
     def _assert_immutable(self, before: dict[str, Any], after: dict[str, Any]) -> None:
-        changed = [".".join(path) for path in sorted(_IMMUTABLE_PATHS)
-                   if _at(before, path) != _at(after, path)]
+        before_policy = (before.get("worker") or {}).get("continuous")
+        after_policy = (after.get("worker") or {}).get("continuous")
+        continuous_transition = not isinstance(before_policy, dict) or not isinstance(after_policy, dict)
+        changed = [
+            ".".join(path) for path in sorted(_IMMUTABLE_PATHS)
+            if not (continuous_transition and path[:2] == ("worker", "continuous"))
+            and _at(before, path) != _at(after, path)
+        ]
         if changed:
             raise UnsafeConfigurationChange(
                 "Identity and credential locations require a separate migration: " + ", ".join(changed)

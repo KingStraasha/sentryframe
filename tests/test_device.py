@@ -708,24 +708,3 @@ def test_feature_flags_cannot_advertise_deep_or_vlm_when_disabled(config, tmp_pa
     bad["device"]["feature_flags"] = ["not-a-dict"]
     with pytest.raises(ConfigError, match="feature_flags"):
         validate_config(bad)
-
-
-async def test_completed_replay_cache_clears_on_reconnect(config, tmp_path):
-    first_wire = encode_message(
-        {"type": "request", "id": "reused-1", "action": "getInfo", "timestamp": 1000}, {})
-    second_wire = encode_message(
-        {"type": "request", "id": "reused-1", "action": "getInfo", "timestamp": 2000}, {})
-    device = service(config, tmp_path)
-    assert decode_message(await device.handle_message(first_wire)).header["errorCode"] == 0
-    assert "reused-1" in device._completed
-
-    # Force a clean exit of _connect_once's finally block (no network needed).
-    class BrokenSession:
-        def ws_connect(self, *_args, **_kwargs):
-            raise OSError("synthetic disconnect")
-
-    device._session = BrokenSession()
-    with pytest.raises(OSError, match="synthetic disconnect"):
-        await device._connect_once()
-    assert device._completed == {}
-    assert decode_message(await device.handle_message(second_wire)).header["errorCode"] == 0

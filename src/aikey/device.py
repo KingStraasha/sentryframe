@@ -1137,7 +1137,6 @@ class DeviceService:
             self._last_t0 = None
             self._connection_token = None
             self._connection_generation = None
-            self._completed.clear()
 
     async def _respond(self, ws, wire: bytes) -> None:
         try:
