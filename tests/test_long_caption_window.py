@@ -191,3 +191,58 @@ async def test_index_targets_outside_the_clip_are_not_decoded_or_posted(
         assert len(services.media_requests) == len(services.requests) == len(services.callbacks) == 1
     finally:
         await worker.stop()
+
+
+async def test_index_targets_all_outside_anchor_window_recenter_clip(
+        services, tmp_path, monkeypatch):
+    from test_find_anything import roi
+    from aikey import clip
+    config = continuous_options(services, tmp_path)
+    config['search'] = {'enabled': True, 'profile': clip.PROFILE}
+    config['find_anything'] = {'clip_server': services.origin,
+                               'index_camera_ids': ['camera-fixture'], 'max_objects': 4}
+    worker = JobProcessor(config, tmp_path, camera_registry=MutableRegistry('camera-fixture'))
+    captured, decoded = [], []
+
+    async def index(job, data, headers, url):
+        assert job.payload['keyMoments'] == [2000, 5000, 290000]
+        captured.extend(job.payload['_index'])
+        return [], [], []
+
+    async def decode(data, headers, url, job, *, timestamp=None):
+        q = dict(parse_qsl(urlsplit(url).query))
+        begin, end = int(q['start']), int(q['end'])
+        assert (begin, end) == (21000, 51000)
+        assert (job.payload['start'], job.payload['end']) == (begin, end)
+        assert begin <= timestamp <= end
+        decoded.append(timestamp)
+        return PNG
+
+    monkeypatch.setattr(worker, '_index_objects', index)
+    monkeypatch.setattr(worker, '_video_frame', decode)
+    item = long_event(moments=(2000, 5000, 290000))
+    item['payload']['thumbnailMeta'] = [
+        roi(1, 36000, [0, 0, 1000, 1000], kind='person'),
+        roi(2, 50000, [0, 0, 1000, 1000], kind='vehicle'),
+    ]
+    original = deepcopy(item)
+    try:
+        await worker.handle(item)
+        assert item == original
+        assert sorted(target[1] for target in captured) == [36000, 50000]
+        assert decoded == [36000, 50000]
+        assert len(services.media_requests) == 1
+        assert len(services.requests) == len(services.callbacks) == 1
+        q = dict(parse_qsl(services.video_queries[0]))
+        begin, end = int(q['start']), int(q['end'])
+        assert (begin, end) == (21000, 51000)
+        assert 0 < end - begin <= min(30000, worker.max_video_duration_ms)
+        assert all(begin <= ts <= end for ts in (36000, 50000))
+        assert (await worker.submit(original))['duplicate'] is True
+        changed = deepcopy(original)
+        changed['payload']['keyMoments'] = [2000, 7000, 290000]
+        with pytest.raises(WorkerError, match='different input'):
+            await worker.submit(changed)
+        assert len(services.callbacks) == 1
+    finally:
+        await worker.stop()
