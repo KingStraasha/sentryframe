@@ -503,6 +503,7 @@ class DeviceService:
         if self._factory_until > time.time() and _parse_pin(self.controller.get("expected_fingerprint")) is None:
             raise ValueError("Active factory enrollment requires an explicit controller SHA-256 pin")
         self._state = self._load_state()
+        self._sync_describe_config_hash()
         self._confirmed_control_connection = None
         self._confirmation_waiting_connection = None
         self._confirmation_event = asyncio.Event()
@@ -733,6 +734,17 @@ class DeviceService:
             status["controller_version_evidence"] = "unknown_evidence"
             status["unverified_controller_version_override"] = True
         return status
+
+    def _sync_describe_config_hash(self) -> None:
+        """Keep the in-memory hash aligned with the authoritative prompts record."""
+        from .deep_mode import DeepModeError, load_prompts_record
+
+        try:
+            record = load_prompts_record(self.state_dir)
+        except DeepModeError:
+            return
+        if record is not None:
+            self._state["describe_config_hash"] = record[1]
 
     def _load_state(self) -> dict:
         from .state_schema import CURRENT_SCHEMA, check_schema, upgrade_state_file
@@ -1538,8 +1550,7 @@ class DeviceService:
         if action == "changeDescribePrompts":
             # 7.3.70 syncDescribePrompts: per object-type combination, the
             # session describe prompts, sampling and JSON schema (base64).
-            from .deep_mode import (DeepModeError, restore_prompts, save_prompts,
-                                    snapshot_prompts, validate_prompts)
+            from .deep_mode import DeepModeError, save_prompts, validate_prompts
             if not self._deep_mode_capable():
                 raise ContractError("Deep understanding is not configured")
             try:
@@ -1547,19 +1558,11 @@ class DeviceService:
             except (DeepModeError, ValueError) as exc:
                 raise ContractError("Unsupported describe prompts") from exc
             async with self._lock:
-                previous_state = deepcopy(self._state)
-                try:
-                    previous_prompts = snapshot_prompts(self.state_dir)
-                except DeepModeError as exc:
-                    raise ContractError("Stored describe prompts are unusable") from exc
+                # The prompts record contains the config hash and is published by
+                # one atomic replace, so the worker never observes an uncommitted
+                # update and no second write is needed to roll a failure back.
                 save_prompts(self.state_dir, prompts, config_hash)
                 self._state["describe_config_hash"] = config_hash
-                try:
-                    self._save_state()
-                except Exception:
-                    self._state = previous_state
-                    restore_prompts(self.state_dir, previous_prompts)
-                    raise
             return {"configHash": config_hash}
         if action == "changeAiInferAgentSettings":
             # Protect 7.3.70 updateAiSettings pushes which engines the AI Key

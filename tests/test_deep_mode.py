@@ -188,7 +188,7 @@ async def test_encoded_invalid_schema_cannot_replace_saved_prompts(tmp_path, sch
     baseline = prompts_body()
     assert (await send(service, "changeDescribePrompts", baseline))[0] == 0
     saved = (tmp_path / deep_mode.PROMPTS_FILE).read_bytes()
-    state = service.state_path.read_bytes()
+    state = service.state_path.read_bytes() if service.state_path.exists() else None
     change = prompts_body()
     change["configHash"] = "a" * 40
     change["describePrompts"]["person"]["describeSchema"] = b64(schema)
@@ -196,8 +196,23 @@ async def test_encoded_invalid_schema_cannot_replace_saved_prompts(tmp_path, sch
     # schema is nested inside its base64 string and must be checked too.
     assert (await send(service, "changeDescribePrompts", change, "invalid-schema"))[0] != 0
     assert (tmp_path / deep_mode.PROMPTS_FILE).read_bytes() == saved
-    assert service.state_path.read_bytes() == state
+    assert (service.state_path.read_bytes() if service.state_path.exists() else None) == state
     assert service.get_info()["featureFlags"]["describeConfigHash"] == baseline["configHash"]
+
+
+def test_snapshot_prompts_enforces_its_size_cap(tmp_path):
+    from aikey import deep_mode
+
+    path = tmp_path / deep_mode.PROMPTS_FILE
+    path.write_bytes(b"x" * (deep_mode.MAX_PROMPTS_BYTES + 1025))
+    with pytest.raises(deep_mode.DeepModeError):
+        deep_mode.snapshot_prompts(tmp_path)
+    path.unlink()
+    target = tmp_path / "target.json"
+    target.write_bytes(b"{}")
+    path.symlink_to(target)
+    with pytest.raises(deep_mode.DeepModeError):
+        deep_mode.snapshot_prompts(tmp_path)
 
 
 @pytest.mark.parametrize("coord", [
