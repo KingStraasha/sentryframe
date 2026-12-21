@@ -67,9 +67,8 @@ class SessionPgStore(PgStore):
         text, cameras, first, last = rows[0]
         return hashlib.sha256(text.encode()).hexdigest(), tuple(sorted(cameras)), first, last
 
-    def source_identity(self):
-        with self.connect() as conn:
-            (digest,) = conn.execute("""
+    def _source_identity(self, conn):
+        (digest,) = conn.execute("""
                 SELECT encode(sha256(convert_to(coalesce(string_agg(
                   encode(sha256(convert_to(concat_ws(chr(31),"sessionId",description,"cameraIds"::text,
                     "firstSeen"::text,"lastSeen"::text),'UTF8')),'hex'),'' ORDER BY "sessionId"),''),
@@ -77,18 +76,25 @@ class SessionPgStore(PgStore):
                 """).fetchone()
         return digest
 
-    def staged_identity(self, tag):
-        stage, _ = self._names(tag)
+    def source_identity(self):
         with self.connect() as conn:
-            (digest,) = conn.execute(
-                "SELECT encode(sha256(convert_to(coalesce(string_agg("
-                "encode(sha256(convert_to(concat_ws(chr(31),s.object_id,s.revision,s.status,s.embedding::text,"
-                'd."sessionId",d.description,d."cameraIds"::text,d."firstSeen"::text,d."lastSeen"::text),'
-                "'UTF8')),'hex'),'' ORDER BY coalesce(s.object_id,d.\"sessionId\")),''),'UTF8')),'hex') "
-                f'FROM {stage} s FULL OUTER JOIN '
-                '(SELECT * FROM public."smartDetectSessionsSearch" WHERE "descEmbedding" IS NOT NULL) d '
-                'ON d."sessionId"=s.object_id').fetchone()
+            return self._source_identity(conn)
+
+    def _staged_identity(self, conn, tag):
+        stage, _ = self._names(tag)
+        (digest,) = conn.execute(
+            "SELECT encode(sha256(convert_to(coalesce(string_agg("
+            "encode(sha256(convert_to(concat_ws(chr(31),s.object_id,s.revision,s.status,s.embedding::text,"
+            'd."sessionId",d.description,d."cameraIds"::text,d."firstSeen"::text,d."lastSeen"::text),'
+            "'UTF8')),'hex'),'' ORDER BY coalesce(s.object_id,d.\"sessionId\")),''),'UTF8')),'hex') "
+            f'FROM {stage} s FULL OUTER JOIN '
+            '(SELECT * FROM public."smartDetectSessionsSearch" WHERE "descEmbedding" IS NOT NULL) d '
+            'ON d."sessionId"=s.object_id').fetchone()
         return digest
+
+    def staged_identity(self, tag):
+        with self.connect() as conn:
+            return self._staged_identity(conn, tag)
 
     def rank_sessions(self, tag, vector, *, k, min_cosine, camera_ids, start_ms, end_ms):
         stage, _ = self._names(tag)
@@ -113,9 +119,10 @@ class SessionPgStore(PgStore):
         with self.connect() as conn, conn.transaction():
             conn.execute('LOCK TABLE public."smartDetectSessionsSearch" IN SHARE ROW EXCLUSIVE MODE')
             conn.execute(f'LOCK TABLE {stage} IN SHARE ROW EXCLUSIVE MODE')
-            if ((expected_source_identity is not None and self.source_identity() != expected_source_identity)
+            if ((expected_source_identity is not None
+                    and self._source_identity(conn) != expected_source_identity)
                     or (expected_staged_identity is not None
-                        and self.staged_identity(tag) != expected_staged_identity)):
+                        and self._staged_identity(conn, tag) != expected_staged_identity)):
                 raise RebuildError("The frozen session source or qualified stage changed before the atomic swap")
             (missing,) = conn.execute('SELECT count(*) FROM public."smartDetectSessionsSearch" d '
                 f'LEFT JOIN {stage} s ON s.object_id=d."sessionId" AND s.status=\'embedded\' AND s.revision=%s '

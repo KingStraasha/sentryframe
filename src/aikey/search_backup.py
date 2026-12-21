@@ -27,11 +27,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Callable, Sequence
@@ -120,6 +122,15 @@ def valid_dump_reference(manifest_name: str, dump: object) -> bool:
         re.fullmatch(rf"\.index-v2-{match[1]}-[0-9a-f]{{32}}\.dump", dump)))
 
 
+def _read_profile(path: Path) -> dict:
+    from .startup_configuration import read_snapshot
+    raw, _ = read_snapshot(path, limit=16384)
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError("Profile must be a JSON object")
+    return value
+
+
 def backup(run: Runner, container: str, out_dir: Path, profile_path: Path | None = None) -> dict:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -141,12 +152,10 @@ def backup(run: Runner, container: str, out_dir: Path, profile_path: Path | None
         manifest = {"dump": dump.name, "sha256": _sha256(dump), "bytes": dump.stat().st_size,
                     "created": stamp, "counts": before}
         if profile_path is not None and Path(profile_path).is_file():
-            manifest["profile"] = json.loads(Path(profile_path).read_text())
+            manifest["profile"] = _read_profile(Path(profile_path))
             session_profile = Path(profile_path).parent/'session-search'/'search-profile.json'
-            if session_profile.exists():
-                from .startup_configuration import read_snapshot
-                raw, _ = read_snapshot(session_profile, limit=16384)
-                manifest["session_profile"] = json.loads(raw)
+            if session_profile.is_file():
+                manifest["session_profile"] = _read_profile(session_profile)
         with tempfile.NamedTemporaryFile(dir=out_dir, prefix=".incomplete-index-", mode="wb") as staged:
             staged.write((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
             staged.flush()
@@ -172,7 +181,7 @@ def verify(run: Runner, container: str, manifest_path: Path) -> dict:
     dump = Path(manifest_path).parent / manifest["dump"]
     if _sha256(dump) != manifest["sha256"]:
         raise BackupError("Dump digest does not match its manifest")
-    scratch = f"aikey_restore_check_{os.getpid()}"
+    scratch = f"aikey_restore_check_{secrets.token_hex(6)}"
     if not _NAME.match(scratch) or scratch == DATABASE:
         raise BackupError("Invalid scratch database name")
     _exec(run, container, ["createdb", "-U", USER, scratch])
@@ -182,7 +191,11 @@ def verify(run: Runner, container: str, manifest_path: Path) -> dict:
                   stdin=source)
         restored = counts(run, container, scratch)
     finally:
-        _exec(run, container, ["dropdb", "-U", USER, "--if-exists", scratch])
+        try:
+            _exec(run, container, ["dropdb", "-U", USER, "--if-exists", scratch])
+        except BackupError:
+            if sys.exc_info()[0] is None:
+                raise
     if restored != manifest["counts"]:
         raise BackupError("Restored counts differ from the manifest")
     # Record the outcome so readiness checks can tell a verified backup from
@@ -252,7 +265,7 @@ def prune(out_dir: Path, *, keep: int = 3, max_age_days: float = 30, apply: bool
     """
     if type(keep) is not int or keep < 1:
         raise BackupError("keep must be at least 1")
-    if not isinstance(max_age_days, (int, float)) or max_age_days < 1:
+    if not isinstance(max_age_days, (int, float)) or isinstance(max_age_days, bool) or not math.isfinite(max_age_days) or max_age_days < 1:
         raise BackupError("max_age_days must be at least 1")
     out_dir = Path(out_dir)
     if out_dir.is_symlink() or not out_dir.is_dir():
@@ -337,7 +350,7 @@ def main(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
             report = {"manifest": f"search-{manifest['created']}.json", "bytes": manifest["bytes"],
                       "sha256": manifest["sha256"][:12], "counts": manifest["counts"]}
         elif args.command == "schema-check":
-            report = schema_check(run, args.container, json.loads(args.profile.read_text()))
+            report = schema_check(run, args.container, _read_profile(args.profile))
             print(json.dumps(report, sort_keys=True))
             return 0 if report["compatible"] else 2
         elif args.command == "prune":

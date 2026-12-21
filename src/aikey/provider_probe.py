@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 from io import BytesIO
 import secrets
@@ -168,8 +169,9 @@ async def _vision_reply(provider, image, prompt):
     attempted = False
     try:
         async with asyncio.timeout(TOTAL_SECONDS):
-            provider.max_output_tokens = 128  # A local adapter copy, never saved settings.
-            url, headers, payload = provider.build_request([image], prompt)
+            probe_provider = copy.copy(provider)
+            probe_provider.max_output_tokens = 128  # A local adapter copy, never saved settings.
+            url, headers, payload = probe_provider.build_request([image], prompt)
             async with aiohttp.ClientSession(connector=ProviderConnector(), trust_env=False,
                     cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
                     headers={"Accept-Encoding": "identity"},
@@ -178,7 +180,7 @@ async def _vision_reply(provider, image, prompt):
                 async with session.post(url, headers=headers, json=payload,
                                         allow_redirects=False) as response:
                     body = await _read_reply(response)
-                    reply = provider.parse_response(body)
+                    reply = probe_provider.parse_response(body)
                     reported = body.get("model")
             finished = time.monotonic()
             if not started <= finished < deadline:

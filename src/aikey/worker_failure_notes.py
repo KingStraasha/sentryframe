@@ -167,6 +167,14 @@ class FailureNotes:
                         return "unavailable"
                     if entry.name == "writer.lock":
                         continue
+                    if re.fullmatch(r"\.pending-[0-9a-f]{32}", entry.name):
+                        # A hard crash can leave one writer temp file. It is
+                        # retained evidence, counts toward capacity, and must
+                        # not wedge all future failure note publication.
+                        count += 1
+                        if count >= CAPACITY:
+                            return "capacity"
+                        continue
                     if not re.fullmatch(r"[0-9a-f]{64}\.json", entry.name):
                         return "unavailable"  # Retain stray/interrupted evidence; never delete it.
                     count += 1

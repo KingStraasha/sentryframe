@@ -22,6 +22,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import ssl
 import stat
 import tempfile
@@ -116,9 +117,15 @@ def _native_face_cameras(state_root) -> frozenset:
     """
     try:
         path = Path(state_root) / "camera-inventory.json"
-        if path.stat().st_size > 2 * 1024 * 1024:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as handle:
+            meta = os.fstat(handle.fileno())
+            if not stat.S_ISREG(meta.st_mode) or not 0 < meta.st_size <= 2 * 1024 * 1024:
+                return frozenset()
+            raw = handle.read(2 * 1024 * 1024 + 1)
+        if len(raw) > 2 * 1024 * 1024:
             return frozenset()
-        value = json.loads(path.read_text())
+        value = json.loads(raw)
     except (OSError, ValueError):
         return frozenset()
     cameras = value.get("cameras") if isinstance(value, dict) else value
@@ -229,6 +236,8 @@ _CALLBACK_TASK = re.compile(r"^/internal/aiprocessors/descriptions/([A-Za-z0-9_-
 _CALLBACK_UPLOAD = re.compile(r"^/internal/camera-upload/[A-Za-z0-9_-]+$")
 _LEGACY_CALLBACK = "/internal/aiprocessors/recognize-anything"
 _TAG_TIMEOUT_S = 20
+_FFMPEG_TIMEOUT_S = 60
+_SPEECH_LANE_CAP = 1
 _SPEECH_CALLBACK = "/internal/aiprocessors/speech-to-text"
 _REVERIFICATION_CALLBACK = "/internal/aiprocessors/reverification"
 _ENHANCED_CALLBACK = "/internal/aiprocessors/image/enhanced"
@@ -776,6 +785,8 @@ class JobProcessor:
         self._check_inference_config()
         self.speech, self.speech_cameras = None, frozenset()
         self.max_audio_ms = self._positive("max_audio_ms", 120000)
+        if self.max_audio_ms > SPEECH_EXPORT_MAX_MS:
+            raise WorkerError(f"worker.max_audio_ms must be at most {SPEECH_EXPORT_MAX_MS}")
         # Opt-in cameras whose own speech events are not capped by an AI Port
         # (a G6 on its native microphone): a longer export is transcribed up
         # to max_audio_ms instead of refused. Every other camera keeps the
@@ -810,6 +821,11 @@ class JobProcessor:
                               if gate is not None and self.concurrency > 1 else None)
         self._caption_active = 0
         self._caption_waiting: list[tuple[int, int, _Job]] = []
+        self._speech_lane = _SPEECH_LANE_CAP if self.concurrency > 1 else None
+        self._speech_active = 0
+        self._speech_waiting: list[tuple[int, int, _Job]] = []
+        self._idle_event = asyncio.Event()
+        self._idle_event.set()
         # A restart lets queued and running jobs finish for this long first;
         # continuous captions keep jobs in flight, so there is rarely an idle gap.
         self.drain_s = min(self._positive("drain_s", 90), 600)
@@ -1090,7 +1106,32 @@ class JobProcessor:
                     intake["last_gap_seconds"],
                     intake["max_gap_seconds"],
                 )
+            await asyncio.to_thread(self._sweep_stale_media_temps)
             self._tasks = [asyncio.create_task(self._consume()) for _ in range(self.concurrency)]
+
+    def _sweep_stale_media_temps(self):
+        """Remove media temp directories left by an earlier hard crash.
+
+        Only this process owns the worker state while start() runs; names with
+        these fixed prefixes are internal TemporaryDirectory instances.
+        """
+        try:
+            with os.scandir(self.state_dir) as entries:
+                for entry in entries:
+                    if not (entry.name.startswith(AUDIO_TEMP_PREFIX)
+                            or entry.name.startswith("aikey-video-")):
+                        continue
+                    try:
+                        if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                            continue
+                        meta = entry.stat(follow_symlinks=False)
+                        if meta.st_uid != os.geteuid():
+                            continue
+                        shutil.rmtree(entry.path, ignore_errors=True)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
 
     def _url(self, value, purpose):
         value = _string(value, f"{purpose} URL")
@@ -1814,7 +1855,8 @@ class JobProcessor:
             # The model-server session: never the controller session with the
             # device TLS identity and controller pin (#3).
             async with self._inference_session.post(self.enhance["url"], data=form,
-                                                    allow_redirects=False) as response:
+                                                    allow_redirects=False,
+                                                    timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
                 if response.status == 200:
                     enhanced = await self._read_response(response, self.max_bytes)
                 elif response.status != 204:
@@ -2179,7 +2221,9 @@ class JobProcessor:
             raise WorkerError("Worker journal is full; archive reviewed entries")
         if self._draining or self._stopping:
             raise WorkerError("Worker has stopped")
-        if self._queue.full() or self._queue.qsize() + len(self._caption_waiting) >= self._queue.maxsize:
+        if (self._queue.full()
+                or self._queue.qsize() + len(self._caption_waiting) + len(self._speech_waiting)
+                >= self._queue.maxsize):
             raise WorkerError("Worker queue is full")
         if time.monotonic() >= deadline:
             raise WorkerError("Worker admission timed out")
@@ -2213,6 +2257,7 @@ class JobProcessor:
             future.cancel()
             raise
         self._pending[job_id] = job
+        self._idle_event.clear()
         return job, False
 
     async def _admit(self, command):
@@ -2301,7 +2346,8 @@ class JobProcessor:
         return await asyncio.shield(job.future)
 
     async def wait_for_idle(self):
-        await self._queue.join()
+        while self._pending:
+            await self._idle_event.wait()
 
     def get_status(self, job_id):
         if job_id in self._pending:
@@ -2314,7 +2360,7 @@ class JobProcessor:
             await self._caption_budget_health.refresh()
 
     def status(self):
-        queued = self._queue.qsize() + len(self._caption_waiting)
+        queued = self._queue.qsize() + len(self._caption_waiting) + len(self._speech_waiting)
         return {"queued": queued, "active": max(0, len(self._pending) - queued),
                 "pending": len(self._pending), "capacity": self._queue.maxsize,
                 "ledger": len(self._history), "retroactive": dict(self.retroactive),
@@ -2357,13 +2403,26 @@ class JobProcessor:
             entry = await self._queue.get()
             try:
                 job = entry[-1]
-                if self._caption_lane is not None and _is_caption_job(job.operation, job.payload):
+                if self._speech_lane is not None and job.operation == "speechToText":
+                    heapq.heappush(self._speech_waiting, entry)
+                    await self._run_speech_lane()
+                elif self._caption_lane is not None and _is_caption_job(job.operation, job.payload):
                     heapq.heappush(self._caption_waiting, entry)
                     await self._run_caption_lane()
                 else:
                     await self._run_job(job)
             finally:
                 self._queue.task_done()
+
+    async def _run_speech_lane(self):
+        """Bound how many speech jobs hold worker slots while Whisper serializes."""
+        while self._speech_waiting and self._speech_active < self._speech_lane:
+            *_, job = heapq.heappop(self._speech_waiting)
+            self._speech_active += 1
+            try:
+                await self._run_job(job)
+            finally:
+                self._speech_active -= 1
 
     async def _run_caption_lane(self):
         """Run waiting captions while the lane has room; otherwise leave them waiting."""
@@ -2433,8 +2492,10 @@ class JobProcessor:
                     and job.operation == "on_demand" and self.callback_mode == "enabled"
                     and job.deadline > time.monotonic()):
                 try:
+                    callback_error = (message if isinstance(exc, (WorkerError, TimeoutError))
+                                      else "Job failed")
                     async with asyncio.timeout(job.deadline - time.monotonic()):
-                        result = await self._post_callback(job, {"error": message})
+                        result = await self._post_callback(job, {"error": callback_error})
                     result["status"] = "failed"
                     self._record(job, "completed", result=result)
                 except Exception:
@@ -2465,6 +2526,8 @@ class JobProcessor:
             if not job.future.done():
                 job.future.set_exception(WorkerError("Job interrupted before durable completion"))
             self._pending.pop(job.job_id, None)
+            if not self._pending:
+                self._idle_event.set()
             self._admission_leases.pop(job.job_id, None)
             if lease is not None:
                 lease.close()
@@ -2615,7 +2678,7 @@ class JobProcessor:
                 raise WorkerError("Requested video frame is outside the supported interval")
         with tempfile.TemporaryDirectory(prefix="aikey-video-", dir=self.state_dir) as temporary:
             source, output = Path(temporary) / "input.mp4", Path(temporary) / "frame.jpg"
-            source.write_bytes(data)
+            await asyncio.to_thread(source.write_bytes, data)
             for attempt in range(2 if at_end else 1):
                 seek = ["-ss", str(offset)] if attempt == 0 else ["-sseof", "-1"]
                 frames = ["-frames:v", "1"] if attempt == 0 else ["-update", "1"]
@@ -2629,7 +2692,12 @@ class JobProcessor:
                     "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-fs", str(self.max_bytes), str(output),
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
                 try:
-                    await process.wait()
+                    await asyncio.wait_for(process.wait(), timeout=_FFMPEG_TIMEOUT_S)
+                except TimeoutError:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
+                    raise WorkerError("ffmpeg timed out extracting a video frame")
                 except BaseException:
                     if process.returncode is None:
                         process.kill()
@@ -2642,7 +2710,7 @@ class JobProcessor:
                     break
                 if not at_end or attempt != 0:
                     raise WorkerError("ffmpeg could not extract a bounded video frame")
-            result = output.read_bytes()
+            result = await asyncio.to_thread(output.read_bytes)
             self._image_type(result)
             return result
 
@@ -2699,7 +2767,7 @@ class JobProcessor:
         limit = 32 * self.max_audio_ms + 4096          # 16 kHz x 16 bit, plus header
         with tempfile.TemporaryDirectory(prefix=AUDIO_TEMP_PREFIX, dir=self.state_dir) as temporary:
             source, output = Path(temporary) / "input.mp4", Path(temporary) / "audio.wav"
-            source.write_bytes(data)
+            await asyncio.to_thread(source.write_bytes, data)
             process = await asyncio.create_subprocess_exec(
                 executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                 "-protocol_whitelist", "file,pipe", "-f", "mp4", "-i", str(source), "-vn",
@@ -2707,7 +2775,12 @@ class JobProcessor:
                 "-t", str(self.max_audio_ms / 1000), "-fs", str(limit), str(output),
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             try:
-                await process.wait()
+                await asyncio.wait_for(process.wait(), timeout=_FFMPEG_TIMEOUT_S)
+            except TimeoutError:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+                raise WorkerError("ffmpeg timed out extracting audio")
             except BaseException:
                 if process.returncode is None:
                     process.kill()
@@ -2715,7 +2788,7 @@ class JobProcessor:
                 raise
             if process.returncode != 0 or not output.is_file() or output.stat().st_size <= 44:
                 raise WorkerError("ffmpeg could not extract an audio track")
-            return output.read_bytes()
+            return await asyncio.to_thread(output.read_bytes)
 
     @_failure_observed("speech_request")
     async def _transcribe(self, wav, clip_ms):
@@ -2781,7 +2854,8 @@ class JobProcessor:
         form.add_field("image", frame, filename="frame.jpg", content_type="image/jpeg")
         form.add_field("regions", json.dumps([region]))
         async with self._inference_session.post(self.faces["url"], data=form,
-                                                allow_redirects=False) as response:
+                                                allow_redirects=False,
+                                                timeout=aiohttp.ClientTimeout(total=_TAG_TIMEOUT_S)) as response:
             if response.status != 200:
                 raise WorkerError(f"Face server returned HTTP {response.status}")
             raw = await self._read_response(response, 1024 * 1024)
@@ -2876,10 +2950,22 @@ class JobProcessor:
             faces, space = await self._detect_faces(frame, region)
             if not faces:
                 continue
-            best = max(faces, key=lambda face: face.get("score", 0))
+            valid_faces = []
+            for face in faces:
+                if (not isinstance(face, dict)
+                        or type(face.get("score")) not in (int, float)
+                        or not math.isfinite(face["score"])):
+                    raise WorkerError("Face server returned an invalid face")
+                valid_faces.append(face)
+            best = max(valid_faces, key=lambda face: face["score"])
             try:
                 name, top = self.faces["store"].match(best["embedding"], embedding_space=space)
+                if not isinstance(best["box"], (list, tuple)) or len(best["box"]) != 4:
+                    raise ValueError
                 x1, y1, x2, y2 = (float(v) for v in best["box"])
+                if (not all(math.isfinite(v) for v in (x1, y1, x2, y2))
+                        or not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1)):
+                    raise ValueError
             except (FaceStoreError, KeyError, TypeError, ValueError) as exc:
                 raise WorkerError("Face server returned an invalid face") from exc
             with Image.open(BytesIO(frame)) as picture:
@@ -2888,6 +2974,8 @@ class JobProcessor:
                 cx, cy = (x1 + x2) / 2 * width, (y1 + y2) / 2 * height
                 box = (int(max(0, cx - side / 2)), int(max(0, cy - side / 2)),
                        int(min(width, cx + side / 2)), int(min(height, cy + side / 2)))
+                if box[2] <= box[0] or box[3] <= box[1]:
+                    raise WorkerError("Face server returned an empty face crop")
                 crop = picture.convert("RGB").crop(box)
                 crop.thumbnail((256, 256))
                 out = BytesIO()
@@ -3314,8 +3402,9 @@ class JobProcessor:
                     try:
                         vector = await self._person_reid_embed(out.getvalue())
                     except WorkerError:
-                        self.person_reid_counts["segment_failures"] += 1
-                        raise
+                        # A single failed person crop must not discard every
+                        # other person's result from this frame.
+                        continue
                     results.append({
                         "embedding": vector,
                         "bbox": seg["bbox"],
@@ -3727,12 +3816,14 @@ class JobProcessor:
             summary = ({**payload, "thumbnailTags": len(thumbnail_tags),
                         "keyMomentsTags": len(key_moment_tags)}
                        if thumbnail_tags or key_moment_tags else payload)
-            return {"status": "processed", "jobId": job.job_id, "callback": "disabled", "result": summary}
+            return {"status": "processed", "jobId": job.job_id, "callback": "disabled",
+                    "result": _journal_summary(summary)}
         result = await self._post_callback(job, payload, images=snapshot_images)
         if thumbnail_tags or key_moment_tags:
             # Keep the journal's caption record but not the embeddings.
             result["result"] = {**payload, "thumbnailTags": len(thumbnail_tags),
                                 "keyMomentsTags": len(key_moment_tags)}
+        result["result"] = _journal_summary(result.get("result"))
         return result
 
     @_failure_observed("callback")
@@ -3822,6 +3913,16 @@ class JobProcessor:
             lease = self._admission_leases.pop(job.job_id, None)
             if lease is not None:
                 lease.close()
+        while self._speech_waiting:
+            *_, job = heapq.heappop(self._speech_waiting)
+            if not job.future.done():
+                job.future.set_exception(WorkerError("Worker stopped before job admission completed"))
+            self._pending.pop(job.job_id, None)
+            lease = self._admission_leases.pop(job.job_id, None)
+            if lease is not None:
+                lease.close()
+        if not self._pending:
+            self._idle_event.set()
         if self._embedding_service is not None:
             await self._embedding_service.close()
         if self._clip is not None:
@@ -3838,6 +3939,16 @@ class JobProcessor:
             self.intake.finish()
         except Exception:
             pass
+
+
+def _journal_summary(value):
+    """Keep privacy-safe journal summaries; never persist a raw embedding vector."""
+    if isinstance(value, dict) and "descEmbedding" in value:
+        value = dict(value)
+        embedding = value.pop("descEmbedding")
+        if isinstance(embedding, list):
+            value["descEmbeddingLength"] = len(embedding)
+    return value
 
 
 def _wav_duration_ms(wav: bytes) -> int:

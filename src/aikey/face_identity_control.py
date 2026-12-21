@@ -43,6 +43,10 @@ class FaceIdentityControl:
         app.router.add_get("/api/admin/v1/face-identities", self.metadata)
         app.router.add_post("/face-identities/preview", self.preview)
         app.router.add_post("/face-identities/apply", self.apply)
+        app.on_cleanup.append(self.cleanup)
+
+    async def cleanup(self, _app):
+        self.grants.clear()
 
     async def _read(self):
         return await asyncio.to_thread(self.store.snapshot)

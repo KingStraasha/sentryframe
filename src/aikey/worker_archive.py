@@ -135,7 +135,15 @@ def _references(state_root: Path, problems: dict, budget: _ReadBudget) -> tuple[
     if budget_path.exists() or budget_path.is_symlink():
         try:
             value = _read_json(budget_path)
-            refs["caption_reservation"] = {item["job_id"] for item in value["reservations"]}
+            reservations = value.get("reservations") if isinstance(value, dict) else None
+            if not isinstance(reservations, list):
+                raise ValueError
+            ids = []
+            for item in reservations:
+                if not isinstance(item, dict) or not isinstance(item.get("job_id"), str):
+                    raise ValueError
+                ids.append(item["job_id"])
+            refs["caption_reservation"] = set(ids)
         except (OSError, ValueError, KeyError, TypeError):
             problems["unreadable_reference"] += 1
     return set().union(*refs.values()), {key: len(value) for key, value in refs.items()}
@@ -172,27 +180,30 @@ def inventory(state_root: Path, *, now: float | None = None,
                 if not _BUCKET.fullmatch(bucket.name) or not _private_dir(bucket):
                     problems["unsafe" if _BUCKET.fullmatch(bucket.name) else "stray"] += 1
                     continue
-                for path in budget.entries(bucket):
-                    budget.take()
-                    if path.name.startswith(".archive-"):
-                        # The worker died between writing a tombstone and linking it.
-                        problems["interrupted_temp"] += 1
-                        continue
-                    job_id = path.stem
-                    if path.suffix != ".json" or not _HEX64.fullmatch(job_id) or job_id[:2] != bucket.name:
-                        problems["stray"] += 1
-                        continue
-                    if path.is_symlink():
-                        problems["unsafe"] += 1
-                        continue
-                    try:
-                        record = _read_json(path)
-                    except (OSError, ValueError):
-                        record = None
-                    if not valid_tombstone(record, job_id, now=now):
-                        problems["malformed"] += 1
-                        continue
-                    tombstones[job_id] = record
+                try:
+                    for path in budget.entries(bucket):
+                        budget.take()
+                        if path.name.startswith(".archive-"):
+                            # The worker died between writing a tombstone and linking it.
+                            problems["interrupted_temp"] += 1
+                            continue
+                        job_id = path.stem
+                        if path.suffix != ".json" or not _HEX64.fullmatch(job_id) or job_id[:2] != bucket.name:
+                            problems["stray"] += 1
+                            continue
+                        if path.is_symlink():
+                            problems["unsafe"] += 1
+                            continue
+                        try:
+                            record = _read_json(path)
+                        except (OSError, ValueError):
+                            record = None
+                        if not valid_tombstone(record, job_id, now=now):
+                            problems["malformed"] += 1
+                            continue
+                        tombstones[job_id] = record
+                except OSError:
+                    problems["stray"] += 1
         referenced, by_source = _references(state_root, problems, budget)
         interrupted = len(referenced & tombstones.keys() & _active(state_root, budget))
     except _ScanLimit:

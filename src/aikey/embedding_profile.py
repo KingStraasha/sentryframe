@@ -14,14 +14,18 @@ class EmbeddingProfileError(RuntimeError):
     """The stored encoder identity cannot safely be used or changed."""
 
 
+def _read_profile(path: Path) -> Any:
+    from .startup_configuration import read_snapshot
+    raw, _ = read_snapshot(path, limit=16384)
+    return json.loads(raw)
+
+
 def pinned_value(state_dir: Path, key: str) -> Any:
     """One field of the stored profile, or None when there is no profile or field."""
     path = Path(state_dir) / "search-profile.json"
     try:
-        if path.stat().st_size > 16384:
-            return None
-        value = json.loads(path.read_text())
-    except (OSError, ValueError):
+        value = _read_profile(path)
+    except (OSError, ValueError, UnicodeError):
         return None
     return value.get(key) if isinstance(value, dict) else None
 
@@ -71,21 +75,38 @@ def ensure_embedding_profile(state_dir: Path, identity: dict[str, Any], *,
                 os.unlink(temporary)
         if path.stat().st_size > 16384:
             raise EmbeddingProfileError("Embedding profile state exceeds its size limit; inspect it before continuing")
-        previous = json.loads(path.read_text())
+        try:
+            previous = _read_profile(path)
+        except (OSError, ValueError, UnicodeError) as exc:
+            raise EmbeddingProfileError("Cannot read embedding profile state; inspect it before continuing") from exc
         added = [key for key in upgradable if key in identity and key not in previous]
         if added and previous == _with_fingerprint({k: v for k, v in identity.items() if k not in added}):
             # A profile written before these identity fields existed, otherwise
             # identical: record the new fields once, keeping the old file.
             backup = directory / "search-profile.json.before-upgrade"
-            if not backup.exists():
+            try:
                 os.link(path, backup)
+            except FileExistsError:
+                pass
             descriptor, temporary = tempfile.mkstemp(prefix=".search-profile-", dir=directory)
-            with os.fdopen(descriptor, "w") as output:
-                json.dump(expected, output, allow_nan=False, indent=2)
-                output.write("\n")
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temporary, path)
+            try:
+                with os.fdopen(descriptor, "w") as output:
+                    json.dump(expected, output, allow_nan=False, indent=2)
+                    output.write("\n")
+                    output.flush()
+                    os.fsync(output.fileno())
+                os.replace(temporary, path)
+            except BaseException:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+                raise
+            directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
             previous = expected
         if previous != expected:
             raise EmbeddingProfileError(

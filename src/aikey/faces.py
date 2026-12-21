@@ -30,7 +30,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .provider_http import provider_opener
-from .provider_network import ProviderAddressError, checked_addresses, validate_provider_host
+from .provider_network import ProviderAddressError, checked_addresses
 from .protocol import _json_object
 from .model_work_fence import ModelWorkFence, ModelWorkFenceError
 
@@ -416,20 +416,12 @@ def _validate_store(data):
 
 
 def _private_server(url: str) -> str:
-    import ipaddress
-    if not isinstance(url, str):
+    from .face_policy import is_local_http_url
+    if not is_local_http_url(url):
         raise FaceStoreError("face_server_must_be_local")
     try:
         parsed = urlsplit(url)
-        validate_provider_host(parsed.hostname, authority=parsed.netloc)
-        address = ipaddress.ip_address(parsed.hostname or "")
         port = parsed.port or 80
-        if (parsed.scheme != 'http' or not (address.is_loopback or address.is_private)
-                or parsed.username is not None or parsed.password is not None
-                or parsed.path not in ('', '/') or parsed.query or parsed.fragment
-                or parsed.port == 0 or not 1 <= port <= 65535
-                or any(c.isspace() or c in '\\%' for c in url)):
-            raise ValueError
         checked_addresses(parsed.hostname, port,
                           [{'hostname': parsed.hostname, 'host': parsed.hostname, 'port': port}])
     except (ProviderAddressError, ValueError, TypeError) as exc:

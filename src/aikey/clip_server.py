@@ -27,6 +27,8 @@ from .multipart_input import read_part
 
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
+_MAX_JSON_BYTES = 64 * 1024
+_MAX_PENDING_REQUESTS = 8
 _MAX_IMAGE_SIDE = 8192
 _MAX_IMAGE_PIXELS = 40_000_000
 _MAX_REGION_BYTES = 65536
@@ -190,6 +192,8 @@ def build_app(encode_text: TextEncoder, encode_image: ImageEncoder, *,
             work.exception()
 
     async def run(request, function, *args):
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return None, web.json_response({"error": "server_busy"}, status=503)
         # One shared text/image model lock belongs to the actual operation,
         # never the cancellable HTTP waiter around its non-cancellable thread.
         work = asyncio.create_task(run_owned(request, function, args))
@@ -201,10 +205,22 @@ def build_app(encode_text: TextEncoder, encode_image: ImageEncoder, *,
         if operations:
             await asyncio.shield(asyncio.gather(*tuple(operations), return_exceptions=True))
 
+    async def read_json_body(request: web.Request, limit: int):
+        if request.content_length is not None and request.content_length > limit:
+            raise InputError("Request body exceeds its size limit")
+        body = bytearray()
+        async for chunk in request.content.iter_chunked(65536):
+            body.extend(chunk)
+            if len(body) > limit:
+                raise InputError("Request body exceeds its size limit")
+        return json.loads(bytes(body))
+
     async def text(request: web.Request) -> web.Response:
         counters["text_requests"] += 1
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return web.json_response({"error": "server_busy"}, status=503)
         try:
-            body = await request.json()
+            body = await read_json_body(request, _MAX_JSON_BYTES)
             texts = body.get("texts") if isinstance(body, dict) else None
             if (not isinstance(texts, list) or not 1 <= len(texts) <= _MAX_TEXTS
                     or any(not isinstance(t, str) or not t.strip() or len(t) > _MAX_TEXT_CHARS
@@ -221,6 +237,8 @@ def build_app(encode_text: TextEncoder, encode_image: ImageEncoder, *,
 
     async def image(request: web.Request) -> web.Response:
         counters["image_requests"] += 1
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return web.json_response({"error": "server_busy"}, status=503)
         jpeg, regions = None, None
         try:
             if request.content_type != "multipart/form-data":

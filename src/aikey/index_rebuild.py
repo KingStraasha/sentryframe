@@ -110,9 +110,10 @@ def _check_vector(values: Any, dimensions=DIMENSIONS) -> list[float]:
 def _atomic_bytes(path: Path, value: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, temporary = tempfile.mkstemp(prefix=".rebuild-", dir=path.parent)
-    os.fchmod(descriptor, 0o600)
     try:
+        os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "wb") as output:
+            descriptor = -1
             output.write(value)
             output.flush()
             os.fsync(output.fileno())
@@ -123,6 +124,8 @@ def _atomic_bytes(path: Path, value: bytes) -> None:
         finally:
             os.close(directory)
     except BaseException:
+        if descriptor >= 0:
+            os.close(descriptor)
         if os.path.exists(temporary):
             os.unlink(temporary)
         raise
@@ -917,9 +920,8 @@ class PgStore:
             raise RebuildError("The complete index projection exceeds the source row budget")
         return [dict(zip(("object_id", "event_id", "camera_id"), row)) for row in rows]
 
-    def source_identity(self):
-        with self.connect() as conn:
-            (digest,) = conn.execute("""
+    def _source_identity(self, conn):
+        (digest,) = conn.execute("""
                 SELECT encode(sha256(convert_to(coalesce(string_agg(
                   encode(sha256(convert_to(concat_ws(chr(31),"smartDetectObjectId","eventId",
                     "cameraId",start::text),'UTF8')),'hex'),'' ORDER BY "smartDetectObjectId"),''),
@@ -927,17 +929,24 @@ class PgStore:
                 """).fetchone()
         return digest
 
-    def staged_identity(self, tag):
-        stage, _ = self._names(tag)
+    def source_identity(self):
         with self.connect() as conn:
-            (digest,) = conn.execute(
-                "SELECT encode(sha256(convert_to(coalesce(string_agg("
-                "encode(sha256(convert_to(concat_ws(chr(31),s.object_id,s.revision,s.status,"
-                's.embedding::text,d."smartDetectObjectId",d."eventId",d."cameraId",d.start::text),'
-                "'UTF8')),'hex'),'' ORDER BY coalesce(s.object_id,d.\"smartDetectObjectId\")),''),"
-                f"'UTF8')),'hex') FROM {stage} s FULL OUTER JOIN public.\"ramDetections\" d "
-                'ON d."smartDetectObjectId"=s.object_id').fetchone()
+            return self._source_identity(conn)
+
+    def _staged_identity(self, conn, tag):
+        stage, _ = self._names(tag)
+        (digest,) = conn.execute(
+            "SELECT encode(sha256(convert_to(coalesce(string_agg("
+            "encode(sha256(convert_to(concat_ws(chr(31),s.object_id,s.revision,s.status,"
+            's.embedding::text,d."smartDetectObjectId",d."eventId",d."cameraId",d.start::text),'
+            "'UTF8')),'hex'),'' ORDER BY coalesce(s.object_id,d.\"smartDetectObjectId\")),''),"
+            f"'UTF8')),'hex') FROM {stage} s FULL OUTER JOIN public.\"ramDetections\" d "
+            'ON d."smartDetectObjectId"=s.object_id').fetchone()
         return digest
+
+    def staged_identity(self, tag):
+        with self.connect() as conn:
+            return self._staged_identity(conn, tag)
 
     def rank_staged(self, tag, vector, *, k, min_cosine, camera_id, start_ms, end_ms):
         stage, _ = self._names(tag)
@@ -976,9 +985,10 @@ class PgStore:
         with self.connect() as conn, conn.transaction():
             conn.execute('LOCK TABLE public."ramDetections" IN SHARE ROW EXCLUSIVE MODE')
             conn.execute(f'LOCK TABLE {stage} IN SHARE ROW EXCLUSIVE MODE')
-            if ((expected_source_identity is not None and self.source_identity() != expected_source_identity)
+            if ((expected_source_identity is not None
+                    and self._source_identity(conn) != expected_source_identity)
                     or (expected_staged_identity is not None
-                        and self.staged_identity(tag) != expected_staged_identity)):
+                        and self._staged_identity(conn, tag) != expected_staged_identity)):
                 raise RebuildError("The frozen source or qualified stage changed before the atomic swap")
             (missing,) = conn.execute(
                 f'SELECT count(*) FROM public."ramDetections" d LEFT JOIN {stage} s '
@@ -1064,14 +1074,42 @@ class ClipEmbedder:
         await self.client.close()
 
 
+def _generation_journals(state_dir: Path) -> list[Path]:
+    root = Path(state_dir) / "index-rebuild"
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        raise RebuildError("The index-rebuild directory is unavailable or unsafe") from exc
+    try:
+        entries = []
+        try:
+            with os.scandir(directory) as scan:
+                for entry in scan:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", entry.name):
+                        continue
+                    entries.append(root / entry.name / "journal.json")
+                    if len(entries) > 512:
+                        raise RebuildError("Too many index generations; inspect the index-rebuild directory")
+        except RebuildError:
+            raise
+        except OSError as exc:
+            raise RebuildError("The index-rebuild directory is unavailable or unsafe") from exc
+        return sorted(entries)
+    finally:
+        os.close(directory)
+
+
 def status(state_dir: Path) -> list[dict]:
     """Every generation's journal state and counts; reads files only."""
-    root = Path(state_dir) / "index-rebuild"
     out = []
-    for journal in sorted(root.glob("*/journal.json")) if root.exists() else []:
+    for journal in _generation_journals(state_dir):
         value = Rebuild._read(journal)
         if value is None:
-            raise RebuildError("The index record disappeared")
+            continue
         out.append({"generation": journal.parent.name, "state": value.get("state"),
                     "from": str(value.get("from_revision", ""))[:12], "to": str(value.get("revision", ""))[:12],
                     "counts": value.get("counts"), "last_error": value.get("last_error")})
@@ -1251,8 +1289,13 @@ def migration_plan(state_dir: Path, *, backups_dir: Path | None = None, live_row
     live_revision = live.get("revision") if isinstance(live, dict) else None
     pinned = isinstance(live_revision, str) and bool(_REVISION.fullmatch(live_revision))
     generations = []
-    root = state_dir / "index-rebuild"
-    for journal_path in sorted(root.glob("*/journal.json")) if root.is_dir() else []:
+    try:
+        journal_paths = _generation_journals(state_dir)
+    except RebuildError as exc:
+        generations.append({"generation": "index-rebuild", "state": "unreadable",
+                            "problems": [str(exc)]})
+        journal_paths = []
+    for journal_path in journal_paths:
         entry = {"generation": journal_path.parent.name, "problems": []}
         try:
             journal, journal_revision = Rebuild._record(journal_path)

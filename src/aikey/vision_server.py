@@ -46,6 +46,10 @@ from aiohttp.http_exceptions import BadHttpMessage
 from .multipart_input import read_part
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
+_MAX_IMAGE_SIDE = 8192
+_MAX_IMAGE_PIXELS = 40_000_000
+_MAX_JSON_BYTES = 512 * 1024
+_MAX_PENDING_REQUESTS = 8
 _MAX_TEXTS = 32
 _MAX_TEXT_CHARS = 8192
 _MAX_TAGS = 32
@@ -112,7 +116,9 @@ def _picture(jpeg: bytes):
     from PIL import Image
     try:
         picture = Image.open(io.BytesIO(jpeg))
-        if picture.format != "JPEG" or max(picture.size) > 8192:
+        if (picture.format != "JPEG" or picture.width <= 0 or picture.height <= 0
+                or max(picture.size) > _MAX_IMAGE_SIDE
+                or picture.width * picture.height > _MAX_IMAGE_PIXELS):
             raise InputError("JPEG required")
         return picture.convert("RGB")
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
@@ -238,8 +244,9 @@ def restore_face(run: Callable[[Any], Any], picture):
     output = numpy.clip((numpy.asarray(output)[0].transpose(1, 2, 0) + 1) / 2, 0, 1)
     restored = Image.fromarray((output * 255 + 0.5).astype(numpy.uint8))
     scale = max(1.0, _FACE_SIZE / side)
-    if scale == 1.0:
-        restored = restored.resize((side, side), Image.Resampling.BICUBIC)
+    scale = min(scale, _MAX_ENHANCE_SIDE / max(width, height))
+    if scale <= 1.0:
+        restored = restored.resize((max(1, round(side * scale)),) * 2, Image.Resampling.BICUBIC)
     else:
         restored = restored.resize((round(side * scale),) * 2, Image.Resampling.BICUBIC)
     crop = restored.crop(tuple(round(v * scale) for v in box))
@@ -403,8 +410,10 @@ class Models:
     def reidentify(self, jpeg: bytes) -> list[float]:
         import numpy
         vector = numpy.asarray(self.reid(reid_pixels(_picture(jpeg)))[0][0], dtype=numpy.float64)
+        if not numpy.isfinite(vector).all():
+            raise RuntimeError("non-finite re-ID vector")
         norm = float(numpy.linalg.norm(vector))
-        if not norm or norm != norm:
+        if not math.isfinite(norm) or norm <= 0:
             raise RuntimeError("empty re-ID vector")
         return [round(float(v) / norm, 6) for v in vector]
 
@@ -455,6 +464,19 @@ def build_app(models: Models) -> web.Application:
             dumps=lambda value: json.dumps(value, allow_nan=False),
         )
 
+    async def read_json_body(request: web.Request, limit: int) -> Any:
+        if request.content_length is not None and request.content_length > limit:
+            raise InputError("Request body exceeds its size limit")
+        body = bytearray()
+        async for chunk in request.content.iter_chunked(65536):
+            body.extend(chunk)
+            if len(body) > limit:
+                raise InputError("Request body exceeds its size limit")
+        return json.loads(bytes(body))
+
+    def busy_response() -> web.Response:
+        return _json_response({"error": "server_busy"}, status=503)
+
     operations = set()
 
     async def run_owned(request, role, function, args):
@@ -479,6 +501,8 @@ def build_app(models: Models) -> web.Application:
             work.exception()  # Observe completion even after the client left.
 
     async def run(request, role, function, *args):
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return None, busy_response()
         work = asyncio.create_task(run_owned(request, role, function, args))
         operations.add(work)
         work.add_done_callback(completed)
@@ -508,6 +532,8 @@ def build_app(models: Models) -> web.Application:
         counters["tag_requests"] += 1
         if models.tagger is None:
             return unavailable()
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return busy_response()
         try:
             jpeg = await read_image(request)
         except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
@@ -520,6 +546,8 @@ def build_app(models: Models) -> web.Application:
         counters["enhance_requests"] += 1
         if models.enhancer is None:
             return unavailable()
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return busy_response()
         try:
             jpeg = await read_image(request)
         except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
@@ -540,6 +568,8 @@ def build_app(models: Models) -> web.Application:
         counters["reid_requests"] += 1
         if models.reid is None:
             return unavailable()
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return busy_response()
         try:
             jpeg = await read_image(request)
         except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
@@ -553,8 +583,10 @@ def build_app(models: Models) -> web.Application:
         counters["embedding_requests"] += 1
         if not models.encoders:
             return unavailable()
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return busy_response()
         try:
-            body = await request.json()
+            body = await read_json_body(request, _MAX_JSON_BYTES)
             texts = body.get("input") if isinstance(body, dict) else None
             if isinstance(texts, str):
                 texts = [texts]
@@ -579,6 +611,8 @@ def build_app(models: Models) -> web.Application:
         counters["detect_requests"] += 1
         if models.detector is None:
             return unavailable()
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return busy_response()
         try:
             jpeg = await read_image(request)
         except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
@@ -591,8 +625,10 @@ def build_app(models: Models) -> web.Application:
         counters["rerank_requests"] += 1
         if not models.rerankers:
             return unavailable()
+        if len(operations) >= _MAX_PENDING_REQUESTS:
+            return busy_response()
         try:
-            body = await request.json()
+            body = await read_json_body(request, _MAX_JSON_BYTES)
             query = body.get("query") if isinstance(body, dict) else None
             documents = body.get("documents") if isinstance(body, dict) else None
             # Protect sends '' for a session without a description; it still gets a score.

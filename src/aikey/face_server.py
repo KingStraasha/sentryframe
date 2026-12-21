@@ -33,6 +33,7 @@ _MAX_IMAGE_PIXELS = 40_000_000
 _MAX_REGION_BYTES = 65536
 _MAX_REGIONS = 16
 _MAX_FACES = 16
+_MAX_DETECT_SIDE = 1280
 
 # (jpeg bytes, regions or None) -> [(box xyxy normalized, score, embedding)]
 Analyzer = Callable[[bytes, list | None],
@@ -130,28 +131,43 @@ def opencv_analyzer(detector_path: str, recognizer_path: str, *,
             crop = image[top:max(top + 1, int(y2 * height)), left:max(left + 1, int(x2 * width))]
             if crop.shape[0] < 16 or crop.shape[1] < 16:
                 continue
-            size = (crop.shape[1], crop.shape[0])
+            crop_h, crop_w = crop.shape[:2]
+            scale = min(1.0, _MAX_DETECT_SIDE / max(crop_h, crop_w))
+            if scale < 1.0:
+                work = cv2.resize(crop, (max(1, round(crop_w * scale)),
+                                         max(1, round(crop_h * scale))),
+                                  interpolation=cv2.INTER_AREA)
+            else:
+                work = crop
+            work_h, work_w = work.shape[:2]
+            size = (work_w, work_h)
             detector = detectors.get(size)
             if detector is None:
                 detector = cv2.FaceDetectorYN.create(detector_path, "", size,
                                                      score_threshold, 0.3, _MAX_FACES)
                 detectors[size] = detector
-            _, faces = detector.detect(crop)
+            _, faces = detector.detect(work)
             for face in (faces if faces is not None else [])[:_MAX_FACES]:
                 fx, fy, fw, fh = (float(v) for v in face[:4])
                 score = float(face[-1])
                 if not all(math.isfinite(v) for v in (fx, fy, fw, fh, score)):
                     continue
-                box = (max(0.0, (left + fx) / width), max(0.0, (top + fy) / height),
-                       min(1.0, (left + fx + fw) / width), min(1.0, (top + fy + fh) / height))
+                x_scale, y_scale = crop_w / work_w, crop_h / work_h
+                scaled_face = face.copy()
+                for index in range(min(14, max(0, len(scaled_face) - 1))):
+                    scaled_face[index] *= x_scale if index % 2 == 0 else y_scale
+                box = (max(0.0, (left + fx * x_scale) / width),
+                       max(0.0, (top + fy * y_scale) / height),
+                       min(1.0, (left + (fx + fw) * x_scale) / width),
+                       min(1.0, (top + (fy + fh) * y_scale) / height))
                 if box[0] < box[2] and box[1] < box[3]:
-                    candidates.append((score, box, crop, face))
+                    candidates.append((score, box, crop, scaled_face))
         candidates.sort(key=lambda item: item[0], reverse=True)
         found = []
         for score, box, crop, face in candidates[:_MAX_FACES]:
             aligned = recognizer.alignCrop(crop, face)
             embedding = [float(v) for v in recognizer.feature(aligned).flatten().tolist()]
-            if not all(math.isfinite(v) for v in embedding):
+            if len(embedding) != 128 or not all(math.isfinite(v) for v in embedding):
                 continue
             found.append((box, score, embedding))
         if _model_digest(detector_path) != detector_digest:

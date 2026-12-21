@@ -12,6 +12,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
 import time
 
 from PIL import Image, UnidentifiedImageError
@@ -81,6 +82,7 @@ async def export_crop_archive(destination: Path, rows: list[dict], native, *,
     destination.mkdir(mode=0o700, parents=False, exist_ok=False)
     destination.chmod(0o700)
     directory = images = None
+    published = False
     deadline = clock() + timeout
     counters = {'indexed': len(rows), 'authorized': len(selected), 'exported': 0,
                 'outside_authorization': len(rows)-len(selected), 'no_source': 0, 'image_bytes': 0}
@@ -151,6 +153,7 @@ async def export_crop_archive(destination: Path, rows: list[dict], native, *,
                        'complete_coverage': counters['exported'] == counters['indexed']}
             _write(directory, 'receipt.json', (json.dumps(receipt, sort_keys=True)+'\n').encode())
             _write(directory, 'manifest.json', raw)  # Last: the rebuild's admission marker.
+            published = True
             return receipt
     except (OSError, TimeoutError) as exc:
         if isinstance(exc, TimeoutError):
@@ -161,3 +164,5 @@ async def export_crop_archive(destination: Path, rows: list[dict], native, *,
             os.close(images)
         if directory is not None:
             os.close(directory)
+        if not published:
+            shutil.rmtree(destination, ignore_errors=True)

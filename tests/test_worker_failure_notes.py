@@ -45,6 +45,14 @@ def test_lazy_lookup_and_first_note_survives_restart_without_relabeling(tmp_path
     assert len(list(store.root.iterdir())) == 3  # Two notes, one lock, no pending file.
 
 
+def test_interrupted_writer_pending_file_does_not_wedge_future_notes(tmp_path):
+    store = notes.FailureNotes(tmp_path)
+    assert record(store) == "written"
+    (store.root / (".pending-" + "a" * 32)).write_bytes(b"interrupted")
+    assert record(store, fingerprint="c" * 64, category="os_error") == "written"
+    assert store.lookup(JOB, FP)["status"] == "recorded"
+
+
 @pytest.mark.parametrize("changes", [
     {"category": "raw private exception"}, {"category": []},
     {"journal_state": "running"}, {"journal_state": False},

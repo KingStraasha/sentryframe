@@ -17,6 +17,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
+import unicodedata
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -151,7 +152,9 @@ class SpeechProvider:
                     raise SpeechError("Speech backend returned invalid segment times")
             except OverflowError as exc:
                 raise SpeechError("Speech backend returned invalid segment times") from exc
-            text = " ".join(item["text"].split())
+            text = "".join(ch for ch in item["text"]
+                           if unicodedata.category(ch) not in {"Cc", "Cf"} or ch in "\t\n\r")
+            text = " ".join(text.split())
             probability = item.get("no_speech_prob")
             if probability is not None:
                 try:

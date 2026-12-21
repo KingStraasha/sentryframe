@@ -50,12 +50,12 @@ class SpeechEnrollment:
             report = (await self.site.inventory_snapshot() if cached else await self.site.inventory_loader())
         rows = inventory_view(report, {})["cameras"]
         # A duplicate/ambiguous name or identity must not authorize the wrong microphone.
-        if len({r["mac"] for r in rows}) != len(rows):
+        if (len({r["mac"] for r in rows}) != len(rows) or len({r["id"] for r in rows}) != len(rows)
+                or len({r["name"].casefold() for r in rows}) != len(rows)):
             raise ValueError
         eligible = [r for r in rows if r["state"] == "CONNECTED"
                     and "alrmSpeak" in r["audio_detect_types"]]
-        if (any(not r["name"] or not re.fullmatch(r"[0-9a-f]{24}", r["id"]) for r in eligible)
-                or len({r["name"].casefold() for r in eligible}) != len(eligible)):
+        if any(not r["name"] or not re.fullmatch(r"[0-9a-f]{24}", r["id"]) for r in eligible):
             raise ValueError
         return {self._token(cookie, revision, r): r for r in eligible}
 
