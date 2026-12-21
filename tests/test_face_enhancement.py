@@ -299,6 +299,35 @@ async def test_a_crop_on_another_host_is_refused(controller, tmp_path, url):
     assert controller.enhance_requests == 0
 
 
+async def test_enhance_image_bypasses_continuous_caption_budget_and_camera_scope(controller, tmp_path):
+    from aikey.caption_budget import CaptionBudget
+    from test_continuous_admission import MutableRegistry, policy
+
+    caption_cam = "caption-camera-fixture"
+    non_caption_cam = "non-caption-camera-fixture"
+    options = config(controller)
+    options["controller"] = {"protect_version": "7.3.68"}
+    options["worker"].update(callback_mode="enabled", request_mp4_exports=True,
+                             continuous=policy(tmp_path))
+    budget = CaptionBudget(tmp_path)
+    for i in range(12):
+        budget.reserve(f"{i:064x}", f"{i:064x}", caption_cam, frozenset({caption_cam}))
+    worker = JobProcessor(options, tmp_path, camera_registry=MutableRegistry(caption_cam))
+    try:
+        for idx, cam in enumerate((non_caption_cam, caption_cam)):
+            obj = f"object-fixture-{idx}"
+            item = {"command": "enhanceImage", "payload": {
+                "reqUrl": f"/internal/aiprocessors/image/{IMAGE}?type=face&camera={cam}&smartDetectObject={obj}",
+                "resUrl": "/internal/aiprocessors/image/enhanced",
+                "imageId": IMAGE, "type": "face", "camera": cam, "smartDetectObject": obj}}
+            result = await worker.handle(item)
+            assert result["result"]["enhanced"] is True
+        assert worker.captions["admitted"] == 0
+    finally:
+        await worker.stop()
+
+
+
 async def test_redirects_are_never_followed(controller, tmp_path):
     controller.enhancer_reply = (302, b"")
     worker = JobProcessor(config(controller), tmp_path)

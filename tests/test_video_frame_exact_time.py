@@ -100,3 +100,26 @@ async def test_decode_failure_does_not_use_an_unrelated_last_frame(
         assert len(attempts) == 1
     finally:
         await worker.stop()
+
+
+async def test_gop_preroll_slack_allows_bounded_backward_start_header(
+        services, tmp_path, colored_video):
+    ffmpeg, video = colored_video
+    config = options(services)
+    config["worker"]["ffmpeg_path"] = ffmpeg
+    config["worker"]["max_video_duration_ms"] = 4000
+    worker = JobProcessor(config, tmp_path)
+    job = SimpleNamespace(operation="recognizeKeyFrames", payload={"end": 6000})
+    try:
+        # Query starts at 3000 with max_video_duration_ms=4000, but Protect snaps
+        # x-start-timestamp back 2000 ms to 1000. Timestamp 6000 is 5.0 s into
+        # the export (> 4.0 s) yet within the bounded pre-roll slack.
+        frame = await worker._video_frame(
+            video, {"x-start-timestamp": "1000"},
+            "http://127.0.0.1/export?start=3000", job, timestamp=6000)
+        with Image.open(BytesIO(frame)) as image:
+            red, green, blue = image.convert("RGB").getpixel((16, 16))
+        assert blue > 200 and red < 50 and green < 50
+    finally:
+        await worker.stop()
+

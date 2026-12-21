@@ -283,3 +283,30 @@ async def test_acknowledgement_error_does_not_claim_rollback_or_replay(tmp_path,
     finally:
         await client.close()
         await server.close()
+
+
+@pytest.mark.parametrize("patch", [
+    {"worker": {"ffmpeg_path": "/tmp/other-ffmpeg"}},
+    {"controller": {"search_ca_file": "/tmp/other-search-ca.pem"}},
+    {"embeddings": {"model_path": "/tmp/other-model"}},
+    {"worker": {"continuous": {"web_trust_file": "/tmp/other-web-trust"}}},
+    {"worker": {"continuous": {"web_cert_file": "/tmp/other-web-cert"}}},
+])
+async def test_apply_rejects_immutable_host_and_executable_paths(tmp_path, patch):
+    site, server, client, cookie, path = await signed_in(tmp_path)
+    try:
+        before = path.read_bytes()
+        revision = site.aikey.snapshot().revision
+        response = await client.post(
+            ROOT + "/profiles/aikey/apply",
+            json={"revision": revision, "patch": patch, "preview_revision": revision},
+            headers=headers(site, cookie),
+        )
+        assert response.status == 400
+        body = await response.json()
+        assert body["error"] == "unsafe_change"
+        assert path.read_bytes() == before
+    finally:
+        await client.close()
+        await server.close()
+

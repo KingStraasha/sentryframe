@@ -52,7 +52,7 @@ _LOCAL_INDEX_OPERATIONS = frozenset({"indexImages", "indexKeyFrames"})
 # thumbnail (describeImage) is described only by an unmetered local model.
 _LOCAL_OPERATIONS = frozenset({"speechToText", "recognizeFaces", "indexKeyFrames", "indexImages",
                                "reverify", "describeImage", "reidEmbed", "sessionDescribe",
-                               "segmentVideo"})
+                               "segmentVideo", "enhanceImage"})
 _INDEX_IMAGES_BUDGET_S = 600
 
 # Only the owning worker task can annotate its private diagnostic job. This
@@ -663,8 +663,9 @@ class JobProcessor:
     """
 
     def __init__(self, config: dict, state_dir: Path, ssl_context: ssl.SSLContext | None = None,
-                 camera_registry=None):
+                 camera_registry=None, continuous_controller_verified=None):
         self._last_caption_model = {"observation": "not_observed", "model": None}
+        self._continuous_controller_verified = continuous_controller_verified
         self.config = config
         self.options = config.get("worker", {})
         self.lab = config.get("runtime", {}).get("mode") == "lab"
@@ -1141,6 +1142,7 @@ class JobProcessor:
                 and (command["payload"].get("postVLM") is not True
                      or (command["payload"].get("camera") not in self._scopes_by_camera
                          and not (self.continuous
+                                  and self._controller_verified()
                                   and self.camera_registry.allows(command["payload"].get("camera")))))):
             # Only postVLM tasks ask for a caption. Index-only key-moment tasks of
             # a camera that also has a caption scope still go to local CLIP (#1);
@@ -1210,6 +1212,8 @@ class JobProcessor:
                 raise WorkerError("Description callbacks require a task or legacy RAM route")
         self._validate_test_scope(operation, body, media)
         if self.continuous:
+            if not self._controller_verified():
+                raise WorkerError("Controller version is not verified for continuous captions")
             if (self.camera_registry is None
                     or not self.camera_registry.allows(body["cameraId"])):
                 raise WorkerError("On-demand summary camera is not in the caption scope")
@@ -1310,7 +1314,8 @@ class JobProcessor:
         body = json.loads(_json(body))
         camera_id = body.get("camera")
         scope = self._scopes_by_camera.get(camera_id) if isinstance(camera_id, str) else None
-        allowed = (self.camera_registry.allows(camera_id) if self.continuous
+        allowed = (self._controller_verified() and self.camera_registry.allows(camera_id)
+                   if self.continuous
                    else scope is not None and scope.get("kind") == "recognizeKeyFrames")
         if (not allowed or not isinstance(body["event"], str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", body["event"])
@@ -1581,6 +1586,11 @@ class JobProcessor:
 
     def _tag_server(self):
         return (self.find_anything or {}).get("tag_server")
+
+    def _controller_verified(self) -> bool:
+        if self._continuous_controller_verified is None:
+            return True
+        return bool(self._continuous_controller_verified())
 
     def _describes_locally(self):
         return self.continuous and self.caption_budget is None
@@ -1928,6 +1938,7 @@ class JobProcessor:
         if body["end"] - body["start"] > source_span:
             raise WorkerError("recognizeKeyFrames video exceeds configured duration bound")
         will_caption = (self.continuous and body.get("postVLM") is True
+                        and self._controller_verified()
                         and self.camera_registry.allows(body["camera"]))
         moments = body["keyMoments"]
         if will_caption and (not isinstance(moments, list) or not 1 <= len(moments) <= 128
@@ -2150,9 +2161,11 @@ class JobProcessor:
         job_id, fingerprint, operation, body, callback, kind, media, budget = normalized
         captions_job = (operation not in _LOCAL_OPERATIONS
                         or (operation == "recognizeFaces" and body.get("_caption") is True))
-        if (self.continuous and captions_job
-                and not self.camera_registry.allows(body.get("camera", body.get("cameraId")))):
-            raise WorkerError("Camera inventory changed before admission")
+        if self.continuous and captions_job:
+            if not self._controller_verified():
+                raise WorkerError("Controller version is not verified for continuous captions")
+            if not self.camera_registry.allows(body.get("camera", body.get("cameraId"))):
+                raise WorkerError("Camera inventory changed before admission")
         previous = self._existing_job(normalized)
         if previous is not None:
             return previous
@@ -2236,9 +2249,11 @@ class JobProcessor:
         job_id, fingerprint, operation, body, callback, kind, media, budget = normalized
         captions_job = (operation not in _LOCAL_OPERATIONS
                         or (operation == "recognizeFaces" and body.get("_caption") is True))
-        if (self.continuous and captions_job
-                and not self.camera_registry.allows(body.get("camera", body.get("cameraId")))):
-            raise WorkerError("Camera inventory changed before admission")
+        if self.continuous and captions_job:
+            if not self._controller_verified():
+                raise WorkerError("Controller version is not verified for continuous captions")
+            if not self.camera_registry.allows(body.get("camera", body.get("cameraId"))):
+                raise WorkerError("Camera inventory changed before admission")
         previous = self._existing_job(normalized)
         if previous is not None:
             return previous
@@ -2569,19 +2584,28 @@ class JobProcessor:
                   and timestamp is not None and timestamp == end)
         if job.operation == "on_demand" or timestamp is not None:
             lowered = {key.lower(): value for key, value in headers.items()}
-            start = lowered.get("x-start-timestamp")
-            if start is None:
-                values = parse_qs(urlsplit(url).query).get("start", [])
-                start = values[0] if values else None
+            query_values = parse_qs(urlsplit(url).query).get("start", [])
+            query_start = query_values[0] if query_values else None
+            header_start = lowered.get("x-start-timestamp")
+            start = header_start if header_start is not None else query_start
             try:
                 start = int(start)
                 requested = job.payload["timestamp"] if timestamp is None else timestamp
                 offset = (requested - start) / 1000
             except (ValueError, TypeError) as exc:
                 raise WorkerError("Video start timestamp is missing or invalid") from exc
-            maximum_offset = (self.max_video_duration_ms / 1000
-                              if job.operation in {"recognizeKeyFrames", "recognizeFaces",
-                                                   "indexKeyFrames", "reverify"} else 3600)
+            if job.operation in {"recognizeKeyFrames", "recognizeFaces",
+                                 "indexKeyFrames", "reverify"}:
+                maximum_offset = self.max_video_duration_ms / 1000
+                if header_start is not None and query_start is not None:
+                    try:
+                        requested_query_start = int(query_start)
+                    except (ValueError, TypeError):
+                        requested_query_start = None
+                    if requested_query_start is not None and start < requested_query_start:
+                        maximum_offset += min(15.0, (requested_query_start - start) / 1000)
+            else:
+                maximum_offset = 3600
             if not 0 <= offset <= maximum_offset:
                 raise WorkerError("Requested video frame is outside the supported interval")
         with tempfile.TemporaryDirectory(prefix="aikey-video-", dir=self.state_dir) as temporary:
@@ -2794,10 +2818,15 @@ class JobProcessor:
                 eff_start, eff_end = _effective_media_window(headers, base_window)
                 window_changed = True
                 empty_error = "No key moments remain inside narrowed media window"
-            else:
+            elif "start" in decode_job.payload and "end" in decode_job.payload:
                 base_window = (decode_job.payload["start"], decode_job.payload["end"])
                 eff_start, eff_end = _effective_media_window(headers, base_window)
                 window_changed = eff_start > base_window[0]
+                empty_error = "No key moments remain inside exported media window"
+            else:
+                base_window = None
+                eff_start, eff_end = None, None
+                window_changed = False
                 empty_error = "No key moments remain inside exported media window"
             if window_changed:
                 kept_faces = [face for face in faces_list if eff_start <= face[1] <= eff_end]
@@ -2823,7 +2852,7 @@ class JobProcessor:
                 if captioning:
                     payload["_caption_moments"] = kept_caption
                 decode_job = replace(decode_job, payload=payload)
-        if job.payload["camera"] in self.faces["native"]:
+        if job.payload.get("camera") in self.faces.get("native", ()):
             self.faces["counts"]["skipped_native_face_camera"] += 1
         if decode_job.payload["_faces"]:
             self.faces["counts"]["processed"] += 1
@@ -3049,13 +3078,27 @@ class JobProcessor:
         decode_job = job
         if narrowed is not None:
             eff_start, eff_end = _effective_media_window(headers, narrowed)
+            window_changed = True
+            empty_error = "No key moments remain inside narrowed media window"
+            payload_start = narrowed[0]
+        elif "_start" in job.payload and "_end" in job.payload:
+            base_window = (job.payload["_start"], job.payload["_end"])
+            eff_start, eff_end = _effective_media_window(headers, base_window)
+            window_changed = eff_start > base_window[0]
+            empty_error = "No key moments remain inside exported media window"
+            payload_start = eff_start
+        else:
+            window_changed = False
+            eff_start = eff_end = payload_start = None
+            empty_error = "No key moments remain inside exported media window"
+        if window_changed:
             kept = [obj for obj in objects if eff_start <= obj[1] <= eff_end]
             skipped = len(objects) - len(kept)
             if skipped:
                 self.media_window_counts["skipped_moments"] += skipped
             if not kept:
-                raise WorkerError("No key moments remain inside narrowed media window")
-            decode_job = replace(job, payload={**job.payload, "_start": narrowed[0],
+                raise WorkerError(empty_error)
+            decode_job = replace(job, payload={**job.payload, "_start": payload_start,
                                                "_objects": kept})
         prepared = time.monotonic()
         by_time = {}
@@ -3495,13 +3538,27 @@ class JobProcessor:
         decode_job = job
         if narrowed is not None:
             eff_start, eff_end = _effective_media_window(headers, narrowed)
+            window_changed = True
+            empty_error = "No key moments remain inside narrowed media window"
+            payload_start = narrowed[0]
+        elif "start" in job.payload and "end" in job.payload:
+            base_window = (job.payload["start"], job.payload["end"])
+            eff_start, eff_end = _effective_media_window(headers, base_window)
+            window_changed = eff_start > base_window[0]
+            empty_error = "No key moments remain inside exported media window"
+            payload_start = eff_start
+        else:
+            window_changed = False
+            eff_start = eff_end = payload_start = None
+            empty_error = "No key moments remain inside exported media window"
+        if window_changed:
             kept = [target for target in targets if eff_start <= target[1] <= eff_end]
             skipped = len(targets) - len(kept)
             if skipped:
                 self.media_window_counts["skipped_moments"] += skipped
             if not kept:
-                raise WorkerError("No key moments remain inside narrowed media window")
-            decode_job = replace(job, payload={**job.payload, "start": narrowed[0],
+                raise WorkerError(empty_error)
+            decode_job = replace(job, payload={**job.payload, "start": payload_start,
                                                "_index": kept})
         prepared = time.monotonic()
         tags, moments, images = await self._index_objects(decode_job, data, headers, url)
@@ -3560,7 +3617,21 @@ class JobProcessor:
                     self, url, kind, anchors=moments)
                 if narrowed is not None:
                     eff_start, eff_end = _effective_media_window(headers, narrowed)
-                    payload = {**decode_job.payload, "start": narrowed[0]}
+                    window_changed = True
+                    empty_error = "No key moments remain inside narrowed media window"
+                    payload_start = narrowed[0]
+                elif "start" in decode_job.payload and "end" in decode_job.payload:
+                    base_window = (decode_job.payload["start"], decode_job.payload["end"])
+                    eff_start, eff_end = _effective_media_window(headers, base_window)
+                    window_changed = eff_start > base_window[0]
+                    empty_error = "No key moments remain inside exported media window"
+                    payload_start = eff_start
+                else:
+                    window_changed = False
+                    eff_start = eff_end = payload_start = None
+                    empty_error = "No key moments remain inside exported media window"
+                if window_changed:
+                    payload = {**decode_job.payload, "start": payload_start}
                     if "_index" in payload:
                         payload["_index"] = [target for target in payload["_index"]
                                              if eff_start <= target[1] <= eff_end]
@@ -3571,7 +3642,7 @@ class JobProcessor:
                     if skipped:
                         self.media_window_counts["skipped_moments"] += skipped
                     if not moments:
-                        raise WorkerError("No key moments remain inside narrowed media window")
+                        raise WorkerError(empty_error)
                 thumbnail_tags, key_moment_tags, snapshot_images = await self._index_objects(
                     decode_job, data, headers, url)
                 if len(moments) > self.max_images:

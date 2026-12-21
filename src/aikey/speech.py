@@ -142,9 +142,15 @@ class SpeechProvider:
             if not isinstance(item, dict) or not isinstance(item.get("text"), str):
                 raise SpeechError("Speech backend returned a malformed segment")
             start, end = item.get("start"), item.get("end")
-            if (type(start) not in {int, float} or type(end) not in {int, float}
-                    or not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start):
-                raise SpeechError("Speech backend returned invalid segment times")
+            try:
+                if (type(start) not in {int, float} or type(end) not in {int, float}
+                        or not math.isfinite(start) or not math.isfinite(end)
+                        or start < 0 or end < start
+                        or not math.isfinite(start * 1000.0)
+                        or not math.isfinite(end * 1000.0)):
+                    raise SpeechError("Speech backend returned invalid segment times")
+            except OverflowError as exc:
+                raise SpeechError("Speech backend returned invalid segment times") from exc
             text = " ".join(item["text"].split())
             probability = item.get("no_speech_prob")
             if not text or (type(probability) in {int, float} and probability >= _NO_SPEECH):

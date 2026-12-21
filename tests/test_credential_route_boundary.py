@@ -73,3 +73,52 @@ def test_generic_uncredentialed_destination_change_has_no_secret_to_forward(tmp_
     path.write_text(json.dumps(raw))
     config.apply(config.snapshot().revision, {'embeddings': {'base_url': 'http://127.0.0.1:9191/v1'}})
     assert 'bearer_token_file' not in json.loads(path.read_text())['embeddings']
+
+
+@pytest.mark.parametrize('method', ['preview', 'apply'])
+@pytest.mark.parametrize('patch', [
+    {'search': {'nl_parser': {'provider': 'ollama', 'base_url': 'http://127.0.0.1:11434'}}},
+    {'search': {'nl_parser': {'base_url': 'http://127.0.0.1:9193/v1'}}},
+])
+def test_nl_parser_retarget_cannot_keep_previous_api_key(tmp_path, method, patch):
+    config, path = configured(tmp_path)
+    raw = json.loads(path.read_text())
+    raw.setdefault('search', {})['nl_parser'] = {
+        'provider': 'openai-compatible',
+        'model': 'synthetic-parser',
+        'base_url': 'http://127.0.0.1:8193/v1',
+        'api_key_file': str(tmp_path / 'state/speech-key'),
+    }
+    path.write_text(json.dumps(raw))
+    before = files(tmp_path)
+    with pytest.raises(UnsafeConfigurationChange, match='role-specific'):
+        getattr(config, method)(config.snapshot().revision, patch)
+    assert files(tmp_path) == before
+
+
+@pytest.mark.parametrize('method', ['preview', 'apply'])
+@pytest.mark.parametrize('patch', [
+    {'controller': {'host': '127.0.0.2'}},
+    {'worker': {'continuous': {'web_trust_file': '/synthetic/other-web-trust'}}},
+    {'worker': {'continuous': {'web_cert_file': '/synthetic/other-web-cert'}}},
+])
+def test_continuous_retarget_cannot_keep_previous_api_key(tmp_path, method, patch):
+    config, path = configured(tmp_path)
+    raw = json.loads(path.read_text())
+    raw['controller']['protect_version'] = '7.3.68'
+    raw['controller'].pop('trust_ref', None)
+    raw['worker']['callback_mode'] = 'enabled'
+    raw['worker']['request_mp4_exports'] = True
+    raw['worker']['continuous'] = {
+        'enabled': True,
+        'api_key_file': str(tmp_path / 'state/speech-key'),
+        'web_trust_file': str(tmp_path / 'state/web-trust'),
+        'web_cert_file': str(tmp_path / 'state/web-cert'),
+        'camera_models': ['Fixture G4'],
+    }
+    path.write_text(json.dumps(raw))
+    before = files(tmp_path)
+    with pytest.raises(UnsafeConfigurationChange):
+        getattr(config, method)(config.snapshot().revision, patch)
+    assert files(tmp_path) == before
+

@@ -111,6 +111,11 @@ def test_stale_or_invalid_apply_preserves_current_bytes(tmp_path):
     {"device": {"management_password_file": "/tmp/replacement"}},
     {"inference": {"api_key_file": "/tmp/replacement"}},
     {"inference": {"provider_secret": "must-not-be-stored"}},
+    {"worker": {"ffmpeg_path": "/tmp/other-ffmpeg"}},
+    {"controller": {"search_ca_file": "/tmp/other-search-ca.pem"}},
+    {"embeddings": {"model_path": "/tmp/other-model"}},
+    {"worker": {"continuous": {"web_trust_file": "/tmp/other-web-trust"}}},
+    {"worker": {"continuous": {"web_cert_file": "/tmp/other-web-cert"}}},
 ])
 def test_identity_and_secret_changes_require_separate_operations(tmp_path, patch):
     config_store, config_path = store(tmp_path)
@@ -119,6 +124,19 @@ def test_identity_and_secret_changes_require_separate_operations(tmp_path, patch
     with pytest.raises(UnsafeConfigurationChange):
         config_store.preview(snapshot.revision, patch)
     assert config_path.read_bytes() == original
+
+
+def test_validate_config_checks_worker_ffmpeg_path(tmp_path):
+    from aikey.config import ConfigError, defaults, validate_config
+
+    cfg = defaults(tmp_path / "state", "020000000001")
+    cfg["worker"]["ffmpeg_path"] = "/usr/bin/ffmpeg"
+    assert validate_config(cfg)["worker"]["ffmpeg_path"] == "/usr/bin/ffmpeg"
+    for bad in ("ffmpeg", "", "/tmp/" + "a" * 1024, 123, "/usr/bin/ff\nmpeg"):
+        invalid = defaults(tmp_path / "state", "020000000001")
+        invalid["worker"]["ffmpeg_path"] = bad
+        with pytest.raises(ConfigError, match="ffmpeg_path"):
+            validate_config(invalid)
 
 
 def test_existing_search_profile_blocks_embedding_identity_change(tmp_path):

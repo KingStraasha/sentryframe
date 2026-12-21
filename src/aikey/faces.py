@@ -386,8 +386,8 @@ class FaceStore:
             threshold, margin = self.match_policy
             accepted = (scores and scores[0][1] >= threshold and
                         (len(scores) == 1 or scores[0][1] - scores[1][1] >= margin))
-            return (scores[0][0] if accepted else None,
-                    [(name, round(score, 4)) for name, score in scores[:3]])
+            candidates = [(name, round(score, 4)) for name, score in scores if score >= threshold][:3]
+            return (scores[0][0] if accepted else None, candidates)
         return (scores[0][0] if scores else None), [(name, round(score, 4)) for name, score in scores[:3]]
 
 

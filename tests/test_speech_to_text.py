@@ -586,3 +586,16 @@ def test_the_clip_camera_list_is_validated(tmp_path, value):
                "worker": {"speech_clip_camera_ids": value}}
     with pytest.raises(WorkerError, match="speech_clip_camera_ids"):
         JobProcessor(options, tmp_path)
+
+
+@pytest.mark.parametrize("bad_value", [1e308, 10**400, float("nan"), float("inf"), True])
+@pytest.mark.parametrize("field", ["start", "end"])
+def test_speech_parse_rejects_extreme_nonfinite_and_bool_timestamps(bad_value, field):
+    provider = SpeechProvider({"provider": "openai-compatible", "model": "synthetic-whisper",
+                               "base_url": "http://127.0.0.1:8178/v1"}, lab=True,
+                              require_api_key=False)
+    segment = {"start": 0.0, "end": 1.0, "text": "hello"}
+    segment[field] = bad_value
+    with pytest.raises(SpeechError, match="invalid segment times"):
+        provider.parse({"segments": [segment]}, 5000)
+

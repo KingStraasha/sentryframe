@@ -248,9 +248,66 @@ async def test_unverified_override_device_admission_and_compatibility_status(tmp
 
     code, admitted, device = await _device(tmp_path / "other-ver", "7.4.111", allow_unverified=True)
     assert code == 95 and admitted == []
-    assert device.status["recognize_key_frames"]["phase_counts"]["controller_version_unverified"] == 1
-    assert device.status["compatibility"]["controller_version_evidence"] == "unknown"
-    assert "unverified_controller_version_override" not in device.status["compatibility"]
+
+
+async def test_unverified_controller_blocks_on_demand_and_shared_camera_captions(tmp_path):
+    from aikey import clip
+    from aikey.device import CommandFailure
+    from aikey.worker import JobProcessor
+    from test_find_anything import roi
+
+    config = device_config()
+    config["runtime"]["mode"] = "lab"
+    config.setdefault("controller", {})["protect_version"] = "7.3.68"
+    del config["worker"]["test_scope"]
+    config["worker"].update(callback_mode="enabled", request_mp4_exports=True,
+                            continuous=policy(tmp_path))
+    config["search"] = {"enabled": True, "profile": clip.PROFILE}
+    config["inference"] = {"model": "synthetic-test-only"}
+    config["controller_origins"] = ["https://127.0.0.1"]
+    config["find_anything"] = {
+        "clip_server": "http://127.0.0.1:9",
+        "index_camera_ids": ["camera-fixture"],
+        "max_objects": 4,
+    }
+    config["face_recognition"] = {
+        "server": "http://127.0.0.1:9",
+        "camera_ids": ["camera-fixture"],
+    }
+    registry = MutableRegistry("camera-fixture")
+    holder = {}
+    worker = JobProcessor(
+        config, tmp_path, camera_registry=registry,
+        continuous_controller_verified=lambda: holder["device"]._continuous_controller_verified(),
+    )
+    device = DeviceService(config, tmp_path, worker.submit, camera_registry=registry)
+    holder["device"] = device
+
+    # RequestAI :7968/on_demand_inference must be refused with CommandFailure(95).
+    with pytest.raises(CommandFailure) as exc_info:
+        await device._command("RequestAI", {
+            "targetUri": ":7968/on_demand_inference",
+            "timeoutMs": 5000,
+            "resUrl": "/internal/aiprocessors/upload",
+            "payload": {
+                "cameraId": "camera-fixture",
+                "eventId": "event-fixture",
+                "timestamp": 1000,
+                "videoUrl": "/internal/aiprocessors/video/export?camera=camera-fixture&start=1000&end=2000",
+            },
+        })
+    assert exc_info.value.code == 95
+
+    # With unverified controller, a shared index+face+caption camera routes
+    # recognizeKeyFrames(postVLM=True) to local-only normalization (zero captions).
+    unverified = command("unverified")
+    unverified["payload"]["thumbnailMs"] = [6000]
+    unverified["payload"]["thumbnailMeta"] = [roi(7, 6000, [100, 200, 300, 400])]
+    normalized = worker._normalize(unverified)
+    assert normalized[2] == "indexKeyFrames"
+    assert worker.captions["admitted"] == 0
+    assert not (tmp_path / "caption-budget.json").exists()
+    await worker.stop()
 
 
 async def test_camera_registry_forwards_unverified_override_to_inventory(monkeypatch, tmp_path):

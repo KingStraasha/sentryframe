@@ -189,6 +189,11 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         duration = config["worker"]["max_video_duration_ms"]
         if type(duration) is not int or duration <= 0:
             raise ConfigError("worker.max_video_duration_ms must be a positive integer")
+    if "ffmpeg_path" in config["worker"]:
+        ffmpeg_path = config["worker"]["ffmpeg_path"]
+        if (not isinstance(ffmpeg_path, str) or not ffmpeg_path or len(ffmpeg_path) > 1024
+                or not ffmpeg_path.isprintable() or not Path(ffmpeg_path).is_absolute()):
+            raise ConfigError("worker.ffmpeg_path must be a bounded absolute path")
     if "test_scope" in config["worker"] or "test_scopes" in config["worker"]:
         from .worker import WorkerError, configured_test_scopes
         try:

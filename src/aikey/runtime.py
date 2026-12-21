@@ -28,7 +28,8 @@ class Application:
                                               configured_version=config["controller"].get("protect_version"))
                                 if continuous is not None else None)
         self.worker = JobProcessor(config, self.state_dir, ssl_context=outbound,
-                                   camera_registry=self.camera_registry)
+                                   camera_registry=self.camera_registry,
+                                   continuous_controller_verified=lambda: self.device._continuous_controller_verified())
         self.credential_handler = None
         if config.get("database", {}).get("enabled") is True:
             from .database import PgCredentialRotator

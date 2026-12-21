@@ -228,3 +228,33 @@ def test_abort_flags_unreserved_captioned_recognize_faces_but_not_local_faces(tm
     report = preflight(root, config, health=health, now=NOW)
     assert report["abort"]["checks"]["caption_jobs_without_reservation"] == 1
     assert "caption_without_reservation" in report["abort"]["codes"]
+
+
+def test_abort_excludes_local_operations_and_flags_described_image(tmp_path):
+    root = state(tmp_path)
+    config = {"worker": {"continuous": {"camera_models": ["G6"]}}}
+    health = {"device": {"adopted": True, "connected": True}, "worker": {}}
+    local_records = [
+        ("1", "segmentVideo", {"segments": 1}),
+        ("2", "enhanceImage", {"enhanced": True, "bytes": 128}),
+        ("3", "describeImage", {"tags": 2, "described": False}),
+        ("4", "reidEmbed", {"embedded": 1}),
+        ("5", "sessionDescribe", {"described": 1}),
+    ]
+    for digit, operation, summary in local_records:
+        (root / "worker-jobs" / f"{digit * 64}.json").write_text(json.dumps({
+            "jobId": digit * 64, "fingerprint": "f" * 64, "state": "completed",
+            "updatedAt": NOW - 60, "operation": operation,
+            "result": {"status": "processed", "result": summary}}))
+    report = preflight(root, config, health=health, now=NOW)
+    assert report["abort"]["checks"]["caption_jobs_without_reservation"] == 0
+    assert "caption_without_reservation" not in report["abort"]["codes"]
+
+    (root / "worker-jobs" / f"{'6' * 64}.json").write_text(json.dumps({
+        "jobId": "6" * 64, "fingerprint": "f" * 64, "state": "completed",
+        "updatedAt": NOW - 60, "operation": "describeImage",
+        "result": {"status": "processed", "result": {"tags": 1, "described": True}}}))
+    report = preflight(root, config, health=health, now=NOW)
+    assert report["abort"]["checks"]["caption_jobs_without_reservation"] == 1
+    assert "caption_without_reservation" in report["abort"]["codes"]
+

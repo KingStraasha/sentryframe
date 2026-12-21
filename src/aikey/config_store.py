@@ -47,9 +47,14 @@ _IMMUTABLE_PATHS = {
     ("device", "management_username"),
     ("device", "management_password_file"),
     ("controller", "ca_file"),
+    ("controller", "search_ca_file"),
     ("controller", "trust_ref"),
     ("controller", "search_trust_ref"),
     ("database", "password_file"),
+    ("embeddings", "model_path"),
+    ("worker", "ffmpeg_path"),
+    ("worker", "continuous", "web_trust_file"),
+    ("worker", "continuous", "web_cert_file"),
 }
 
 
@@ -88,9 +93,13 @@ def _revision(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _at(value: dict[str, Any], path: tuple[str, str]) -> Any:
-    section = value.get(path[0])
-    return section.get(path[1]) if isinstance(section, dict) else None
+def _at(value: dict[str, Any], path: tuple[str, ...]) -> Any:
+    current: Any = value
+    for key in path:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
 
 
 def _write_only(path: tuple[str, ...]) -> bool:
@@ -1202,6 +1211,26 @@ class ConfigurationStore:
             if (previous.get(reference) and previous.get(reference)==candidate.get(reference)
                     and any(previous.get(k)!=candidate.get(k) for k in fields)):
                 raise UnsafeConfigurationChange('Reviewed controller destination changes require the device workflow')
+        prev_search = before.get("search") if isinstance(before.get("search"), dict) else {}
+        cand_search = after.get("search") if isinstance(after.get("search"), dict) else {}
+        prev_nl, cand_nl = prev_search.get("nl_parser"), cand_search.get("nl_parser")
+        if isinstance(prev_nl, dict) and isinstance(cand_nl, dict):
+            retained = prev_nl.get("api_key_file")
+            if (retained and retained == cand_nl.get("api_key_file")
+                    and any(prev_nl.get(k) != cand_nl.get(k) for k in ("provider", "base_url"))):
+                raise UnsafeConfigurationChange(
+                    "Credential destination changes require a role-specific write-only operation")
+        prev_worker = before.get("worker") if isinstance(before.get("worker"), dict) else {}
+        cand_worker = after.get("worker") if isinstance(after.get("worker"), dict) else {}
+        prev_cont, cand_cont = prev_worker.get("continuous"), cand_worker.get("continuous")
+        if isinstance(prev_cont, dict) and isinstance(cand_cont, dict):
+            retained = prev_cont.get("api_key_file")
+            if (retained and retained == cand_cont.get("api_key_file")
+                    and (previous.get("host") != candidate.get("host")
+                         or any(prev_cont.get(k) != cand_cont.get(k)
+                                for k in ("web_trust_file", "web_cert_file")))):
+                raise UnsafeConfigurationChange(
+                    "Credential destination changes require a role-specific write-only operation")
 
     def _assert_immutable(self, before: dict[str, Any], after: dict[str, Any]) -> None:
         changed = [".".join(path) for path in sorted(_IMMUTABLE_PATHS)

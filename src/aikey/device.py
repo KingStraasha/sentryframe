@@ -1399,6 +1399,10 @@ class DeviceService:
                 raise ContractError("Invalid timeoutMs")
             if "resUrl" in body and body["resUrl"] is not None:
                 _text(body["resUrl"], "resUrl", 2048)
+            if (target == ":7968/on_demand_inference"
+                    and "continuous" in self.config.get("worker", {})
+                    and not self._continuous_controller_verified()):
+                raise CommandFailure(95, "Controller version is not verified for continuous captions")
             from .worker import WorkerError
             self._active_admissions += 1
             try:
