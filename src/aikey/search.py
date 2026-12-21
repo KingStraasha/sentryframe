@@ -701,6 +701,9 @@ class NLQueryParser:
                 "max_output_tokens": 256,
                 "temperature": 0,
             }
+            if model.startswith("gpt-6-luna"):
+                # Same reasoning-token trap as captions, with only 256 tokens.
+                payload["reasoning"] = {"effort": "none"}
         elif provider == "anthropic":
             payload = {
                 "model": model,

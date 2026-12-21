@@ -46,6 +46,15 @@ def test_openai_responses_wire_shape_with_multiple_images():
     assert provider.parse_response(OPENAI_RESPONSE) == TEXT
 
 
+def test_openai_gpt6_luna_disables_reasoning_and_keeps_default_budget():
+    provider = VisionProvider({**provider_config("openai"), "model": "gpt-6-luna"})
+    url, _, body = provider.build_request([PNG], "Describe.")
+    assert url == "https://api.openai.com/v1/responses"
+    assert body["model"] == "gpt-6-luna"
+    assert body["max_output_tokens"] == 1024
+    assert body["reasoning"] == {"effort": "none"}
+
+
 def test_anthropic_messages_wire_shape_and_complete_text_only():
     provider = VisionProvider({**provider_config("anthropic"), "max_output_tokens": 384})
     url, headers, body = provider.build_request([PNG], "Describe.")
