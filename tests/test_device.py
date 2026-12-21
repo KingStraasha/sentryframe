@@ -661,20 +661,48 @@ async def test_set_console_info_rejects_oversized_and_wrong_typed_fields(config,
 
 
 async def test_change_describe_prompts_rolls_back_state_on_save_failure(tmp_path, monkeypatch):
+    from aikey import deep_mode
     from aikey.device import DeviceService
-    from test_deep_mode import deep_device_config, prompts_body
+    from test_deep_mode import b64, deep_device_config, prompts_body
 
     async def admit(_body):
         return {"accepted": True}
 
     device = DeviceService(deep_device_config(), tmp_path, admit)
-    device._state["describe_config_hash"] = "previous-hash"
-    device._save_state()
+    original_save = device._save_state
 
     def boom():
         raise OSError("synthetic write failure")
 
+    # Failed first sync must not publish a prompts file or change the echoed hash.
+    assert device.get_info()["featureFlags"]["describeConfigHash"] == ""
     monkeypatch.setattr(device, "_save_state", boom)
-    reply = decode_message(await device.handle_message(request("changeDescribePrompts", prompts_body(), "prompts-fail")))
+    reply = decode_message(await device.handle_message(
+        request("changeDescribePrompts", prompts_body(), "prompts-first-fail")))
     assert reply.header["errorCode"] != 0
-    assert device._state["describe_config_hash"] == "previous-hash"
+    assert device.get_info()["featureFlags"]["describeConfigHash"] == ""
+    assert deep_mode.load_prompts(tmp_path) is None
+    assert not (tmp_path / deep_mode.PROMPTS_FILE).exists()
+
+    # A successful baseline sync gives the worker prompts that survive a failed update.
+    monkeypatch.setattr(device, "_save_state", original_save)
+    baseline = prompts_body()
+    reply = decode_message(await device.handle_message(
+        request("changeDescribePrompts", baseline, "prompts-baseline")))
+    assert reply.header["errorCode"] == 0
+    baseline_raw = (tmp_path / deep_mode.PROMPTS_FILE).read_bytes()
+    baseline_state = device.state_path.read_bytes()
+    assert deep_mode.load_prompts(tmp_path) == baseline["describePrompts"]
+
+    change = prompts_body()
+    change["configHash"] = "a" * 40
+    change["describePrompts"]["person"]["systemPrompt"] = b64("You describe ONE changed person.")
+    assert deep_mode.validate_prompts(change)
+    monkeypatch.setattr(device, "_save_state", boom)
+    reply = decode_message(await device.handle_message(
+        request("changeDescribePrompts", change, "prompts-update-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device.get_info()["featureFlags"]["describeConfigHash"] == baseline["configHash"]
+    assert deep_mode.load_prompts(tmp_path) == baseline["describePrompts"]
+    assert (tmp_path / deep_mode.PROMPTS_FILE).read_bytes() == baseline_raw
+    assert device.state_path.read_bytes() == baseline_state

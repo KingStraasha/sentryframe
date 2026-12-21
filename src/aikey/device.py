@@ -1538,7 +1538,8 @@ class DeviceService:
         if action == "changeDescribePrompts":
             # 7.3.70 syncDescribePrompts: per object-type combination, the
             # session describe prompts, sampling and JSON schema (base64).
-            from .deep_mode import DeepModeError, save_prompts, validate_prompts
+            from .deep_mode import (DeepModeError, restore_prompts, save_prompts,
+                                    snapshot_prompts, validate_prompts)
             if not self._deep_mode_capable():
                 raise ContractError("Deep understanding is not configured")
             try:
@@ -1547,12 +1548,17 @@ class DeviceService:
                 raise ContractError("Unsupported describe prompts") from exc
             async with self._lock:
                 previous_state = deepcopy(self._state)
+                try:
+                    previous_prompts = snapshot_prompts(self.state_dir)
+                except DeepModeError as exc:
+                    raise ContractError("Stored describe prompts are unusable") from exc
                 save_prompts(self.state_dir, prompts, config_hash)
                 self._state["describe_config_hash"] = config_hash
                 try:
                     self._save_state()
                 except Exception:
                     self._state = previous_state
+                    restore_prompts(self.state_dir, previous_prompts)
                     raise
             return {"configHash": config_hash}
         if action == "changeAiInferAgentSettings":

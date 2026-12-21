@@ -159,15 +159,38 @@ def save_prompts(state_dir: Path, prompts: dict, config_hash: str) -> None:
                               separators=(",", ":")))
 
 
-def load_prompts(state_dir: Path) -> dict | None:
-    """The stored prompts, or None before Protect synced any."""
+def snapshot_prompts(state_dir: Path) -> bytes | None:
+    """Return the stored prompts record verbatim, or None before the first sync."""
     path = Path(state_dir) / PROMPTS_FILE
     try:
+        if path.is_symlink():
+            raise DeepModeError("Stored describe prompts are unusable")
         raw = path.read_bytes()
     except FileNotFoundError:
         return None
-    if len(raw) > MAX_PROMPTS_BYTES + 1024 or path.is_symlink():
+    if len(raw) > MAX_PROMPTS_BYTES + 1024:
         raise DeepModeError("Stored describe prompts are unusable")
+    return raw
+
+
+def restore_prompts(state_dir: Path, raw: bytes | None) -> None:
+    """Restore a prior prompts record, including removing a failed first sync."""
+    path = Path(state_dir) / PROMPTS_FILE
+    if raw is None:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    from .config import atomic_private
+    atomic_private(path, raw)
+
+
+def load_prompts(state_dir: Path) -> dict | None:
+    """The stored prompts, or None before Protect synced any."""
+    raw = snapshot_prompts(state_dir)
+    if raw is None:
+        return None
     try:
         prompts, _ = validate_prompts(json.loads(raw))
     except ValueError as exc:
