@@ -68,6 +68,10 @@ def write(directory, row):
             except FileNotFoundError:
                 pass
         os.fsync(fd)
+        # A directory fd reused for dir-relative rename/replace can keep a
+        # non-zero readdir position on some filesystems (observed on btrfs),
+        # hiding the new trace file from the count below. Rewind first.
+        os.lseek(fd, 0, os.SEEK_SET)
         rows = sorted((os.stat(n, dir_fd=fd, follow_symlinks=False).st_mtime, n)
                       for n in os.listdir(fd) if n.endswith(".json"))
         cutoff = time.time() - 7 * 86400
