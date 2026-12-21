@@ -444,6 +444,13 @@ async def read_image(request: Any) -> bytes:
         raise InputError("request exceeds maximum size")
     if (request.content_type or "").lower() != "multipart/form-data":
         raise InputError("multipart/form-data required")
+    # aiohttp's client_max_size does not cover the streaming multipart reader.
+    # Require a known, uncompressed size for the entire body, not just its image.
+    if content_length is None:
+        raise InputError("Content-Length required for image uploads")
+    encoding = request.headers.get("Content-Encoding", "identity")
+    if encoding.strip().lower() != "identity":
+        raise InputError("compressed image uploads are not supported")
     reader = await request.multipart()
     data = None
     while True:
