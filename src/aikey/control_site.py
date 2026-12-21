@@ -463,6 +463,9 @@ class ControlSite:
                 counts = (f"required {item['required_present']}/{item['required']} · secrets "
                           f"{item['secrets_present']}/{item['secret_references']} · journals "
                           f"{item['journals_present']} · sensitive {item['sensitive_present']}")
+                if 'external_secret_references' in item:
+                    counts += (f" · external secrets {item['external_secrets_present']}/"
+                               f"{item['external_secret_references']}")
             codes = ", ".join(f"<code>{_safe(code)}</code>" for code in item["problems"]) or "none"
             rows.append(f"<tr><td>{_safe(label)}</td><td>{_safe(item['kind'])}</td>"
                         f"<td>{counts}</td><td>{codes}</td></tr>")

@@ -8,12 +8,14 @@ import pytest
 
 from aikey.admin_maintenance import Bridge, work_once
 from aikey.maintenance_runbooks import prepare_state
-from test_state_snapshot import source, contents
+from aikey import state_snapshot
+from test_state_snapshot import source, contents, split_source
 
 
-def engine_fixture(tmp_path, directory, *, running=False, becomes_running=False, restarted_between=False):
+def engine_fixture(tmp_path, directory, *, running=False, becomes_running=False, restarted_between=False,
+                   mount_source=None):
     state = tmp_path / "engine-state.json"
-    state.write_text(json.dumps({"running": running, "source": str(directory),
+    state.write_text(json.dumps({"running": running, "source": str(mount_source or directory),
                                 "becomes_running": becomes_running, "restarted_between": restarted_between, "lists": 0}))
     engine = tmp_path / "docker-fixture"
     engine.write_text(f"#!{sys.executable}\n" + '''import json,pathlib,sys
@@ -111,3 +113,32 @@ def test_restart_then_stop_between_checks_is_not_mistaken_for_a_cold_snapshot(tm
     assert client.receipt("e" * 32)["state"] == "uncertain"
     assert json.loads((tmp_path / "engine-state.json").read_text())["running"] is False
     assert archive.is_file()
+
+
+def test_split_profile_with_external_reference_round_trips_with_ancestor_mount(tmp_path):
+    directory = split_source(tmp_path)
+    engine = engine_fixture(tmp_path, directory, mount_source=directory.parent)
+    host, bridge, archive = tmp_path / "authority", tmp_path / "bridge", tmp_path / "split.tar"
+    before = contents(directory)
+    operation = prepare_state(host, bridge, kind="backup", profile_kind="aikey",
+        directory=directory, archive=archive, container="synthetic-profile", engine=engine,
+        profile="aikey")
+    client = Bridge(bridge)
+    revision = hashlib.sha256((directory / "config.json").read_bytes()).hexdigest()
+    client.submit(operation, revision, "f" * 32)
+    work_once(host, bridge)
+    assert client.receipt("f" * 32)["state"] == "succeeded"
+    assert all((directory / name).read_bytes() == value for name, value in before.items())
+    with archive.open("rb") as source_file:
+        manifest = state_snapshot.inspect_archive(source_file)
+    assert manifest["external_references"] == ["/private/openai-api-key"]
+    destination = tmp_path / "restored-split"
+    restore = prepare_state(host, bridge, kind="restore", profile_kind="aikey",
+        directory=directory, archive=archive, container="synthetic-profile", engine=engine,
+        destination=destination, profile="aikey")
+    revision = hashlib.sha256((directory / "config.json").read_bytes()).hexdigest()
+    client.submit(restore, revision, "9" * 32)
+    work_once(host, bridge)
+    assert client.receipt("9" * 32)["state"] == "succeeded"
+    assert contents(destination) == contents(directory)
+    assert "state/device.crt" in contents(destination)
