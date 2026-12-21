@@ -385,3 +385,146 @@ def test_main_rejects_non_loopback_without_opt_in_and_wildcard_always(monkeypatc
             "--models", "/nonexistent", "--host", "0.0.0.0", "--allow-private-network"
         ])
     assert exc_wildcard.value.code == 2
+
+
+# --- CLIP-ReID encoder selection ---------------------------------------------
+
+
+def test_clip_reid_pixels_shape_dtype_and_normalization():
+    np = pytest.importorskip("numpy")
+    picture = Image.new("RGB", (64, 96), (255, 0, 128))
+    first = reid_server.clip_reid_pixels(picture)
+    second = reid_server.clip_reid_pixels(picture)
+    assert first.shape == (1, 3, 256, 128)
+    assert first.dtype == np.float32
+    assert first.flags["C_CONTIGUOUS"]
+    assert np.array_equal(first, second)
+
+    expected_r = (1.0 - 0.485) / 0.229
+    expected_g = (0.0 - 0.456) / 0.224
+    expected_b = ((128.0 / 255.0) - 0.406) / 0.225
+    assert np.allclose(first[0, 0], expected_r, atol=1e-5)
+    assert np.allclose(first[0, 1], expected_g, atol=1e-5)
+    assert np.allclose(first[0, 2], expected_b, atol=1e-5)
+
+
+async def test_reid_and_healthz_report_selected_model_name():
+    default_app = reid_server.build_app(_FakeModels())
+    async with TestClient(TestServer(default_app)) as client:
+        health = await client.get("/healthz")
+        assert health.status == 200
+        assert (await health.json())["models"]["reid"] == reid_server.REID_MODEL
+        resp = await client.post("/v1/reid", data=_form())
+        assert resp.status == 200
+        assert (await resp.json())["model"] == reid_server.REID_MODEL
+
+    clip_models = _FakeModels()
+    clip_models.reid_model = reid_server.CLIP_REID_MODEL
+    clip_app = reid_server.build_app(clip_models)
+    async with TestClient(TestServer(clip_app)) as client:
+        health = await client.get("/healthz")
+        assert health.status == 200
+        assert (await health.json())["models"]["reid"] == reid_server.CLIP_REID_MODEL
+        resp = await client.post("/v1/reid", data=_form())
+        assert resp.status == 200
+        assert (await resp.json())["model"] == reid_server.CLIP_REID_MODEL
+
+
+def test_models_rejects_unsupported_reid_encoder(tmp_path):
+    with pytest.raises(ValueError):
+        reid_server.Models(tmp_path, reid_encoder="unknown-encoder")
+
+
+def test_models_selects_encoders_with_fake_openvino(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+
+    events = []
+
+    class _FakePort:
+        def __init__(self, shape):
+            self.shape = shape
+
+    class _FakeIRModel:
+        def __init__(self, path):
+            self.path = path
+
+        def reshape(self, shape):
+            events.append(("reshape", shape))
+
+    class _FakeCompiled:
+        def __init__(self, shape, output_count=1):
+            self._input = _FakePort(shape)
+            self.outputs = [_FakePort([1]) for _ in range(output_count)]
+
+        def input(self, index):
+            assert index == 0
+            return self._input
+
+    class _FakeCore:
+        def set_property(self, props):
+            events.append(("set_property", props))
+
+        def read_model(self, path):
+            events.append(("read_model", path))
+            return _FakeIRModel(path)
+
+        def compile_model(self, model, device):
+            events.append(("compile_model", getattr(model, "path", model), device))
+            if isinstance(model, _FakeIRModel):
+                return _FakeCompiled([1, 3, 256, 128])
+            if str(model).endswith(f"{reid_server.REID_MODEL}.xml"):
+                return _FakeCompiled([1, 3, 256, 128])
+            return _FakeCompiled([1, 3, reid_server.SEGMENT_INPUT_H, reid_server.SEGMENT_INPUT_W], 3)
+
+    fake_ov = ModuleType("openvino")
+    fake_ov.Core = _FakeCore
+    monkeypatch.setitem(sys.modules, "openvino", fake_ov)
+
+    with pytest.raises(FileNotFoundError):
+        reid_server.Models(tmp_path / "empty", reid_encoder="clip-reid")
+
+    seg_xml = tmp_path / f"{reid_server.SEGMENT_MODEL}.xml"
+    seg_xml.write_text("<net/>")
+    retail_xml = tmp_path / f"{reid_server.REID_MODEL}.xml"
+    retail_xml.write_text("<net/>")
+    clip_dir = tmp_path / "clip_reid"
+    clip_dir.mkdir()
+    clip_onnx = clip_dir / reid_server.CLIP_REID_FILE
+    clip_onnx.write_bytes(b"onnx")
+
+    retail = reid_server.Models(tmp_path, reid_encoder="retail-0288")
+    assert retail.reid_encoder == "retail-0288"
+    assert retail.reid_model == reid_server.REID_MODEL
+    assert (retail.reid_h, retail.reid_w) == (256, 128)
+
+    events.clear()
+    clip = reid_server.Models(tmp_path, reid_encoder="clip-reid", cache_dir=str(tmp_path / "cache"))
+    assert clip.reid_encoder == "clip-reid"
+    assert clip.reid_model == reid_server.CLIP_REID_MODEL
+    assert (clip.reid_h, clip.reid_w) == (256, 128)
+    assert ("read_model", str(clip_onnx)) in events
+    assert ("reshape", [1, 3, 256, 128]) in events
+    assert ("compile_model", str(clip_onnx), "CPU") in events
+
+
+def test_main_passes_reid_encoder_to_models(monkeypatch):
+    seen = {}
+
+    class _Stop(RuntimeError):
+        pass
+
+    def fake_models(models_dir, *, device, cache_dir, reid_encoder):
+        seen.update(
+            models_dir=models_dir,
+            device=device,
+            cache_dir=cache_dir,
+            reid_encoder=reid_encoder,
+        )
+        raise _Stop("stop before web.run_app")
+
+    monkeypatch.setattr(reid_server, "Models", fake_models)
+    with pytest.raises(_Stop):
+        reid_server.main(["--models", "/fake/models", "--reid-encoder", "clip-reid"])
+    assert seen["reid_encoder"] == "clip-reid"
+    assert seen["models_dir"] == "/fake/models"
