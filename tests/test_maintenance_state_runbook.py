@@ -142,3 +142,33 @@ def test_split_profile_with_external_reference_round_trips_with_ancestor_mount(t
     assert client.receipt("9" * 32)["state"] == "succeeded"
     assert contents(destination) == contents(directory)
     assert "state/device.crt" in contents(destination)
+
+
+@pytest.mark.parametrize("damage", ["group_readable_lock", "hardlinked_lock", "symlink_config"])
+def test_state_runbook_rejects_unsafe_lock_or_symlinked_config(tmp_path, damage):
+    import os
+
+    directory = source(tmp_path, "aikey")
+    engine = engine_fixture(tmp_path, directory)
+    host, bridge, archive = tmp_path / "authority", tmp_path / "bridge", tmp_path / "must-not-exist.tar"
+    revision = hashlib.sha256((directory / "config.json").read_bytes()).hexdigest()
+    operation = prepare_state(host, bridge, kind="backup", profile_kind="aikey",
+        directory=directory, archive=archive, container="synthetic-profile", engine=engine)
+    lock_path = directory / ".config.json.lock"
+    if damage == "group_readable_lock":
+        lock_path.write_bytes(b"")
+        lock_path.chmod(0o644)
+    elif damage == "hardlinked_lock":
+        lock_path.write_bytes(b"")
+        lock_path.chmod(0o600)
+        os.link(lock_path, tmp_path / "lock-hardlink")
+    else:
+        target = tmp_path / "config-copy.json"
+        target.write_bytes((directory / "config.json").read_bytes())
+        (directory / "config.json").unlink()
+        (directory / "config.json").symlink_to(target)
+    client = Bridge(bridge)
+    client.submit(operation, revision, "1" * 32)
+    work_once(host, bridge)
+    assert client.receipt("1" * 32)["state"] == "rejected"
+    assert not archive.exists()

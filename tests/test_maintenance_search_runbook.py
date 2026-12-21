@@ -79,3 +79,19 @@ def test_restore_refuses_external_manifest_dump_path_before_publication(tmp_path
         prepare_search(tmp_path / "host", tmp_path / "bridge", kind="restore", config=config,
             engine=engine, container="synthetic-pg", output=output, manifest=manifest)
     assert not (tmp_path / "bridge").exists()
+
+
+def test_runbook_rejects_symlinked_engine_path(tmp_path):
+    config, engine = fixture(tmp_path)
+    host, bridge, output = tmp_path / "host", tmp_path / "bridge", tmp_path / "backups"
+    before = config.read_bytes()
+    operation = prepare_search(host, bridge, kind="backup", config=config,
+                               engine=engine, container="synthetic-pg", output=output)
+    real_engine = tmp_path / "real-engine"
+    engine.rename(real_engine)
+    engine.symlink_to(real_engine)
+    client = Bridge(bridge)
+    client.submit(operation, hashlib.sha256(before).hexdigest(), "c" * 32)
+    work_once(host, bridge)
+    assert client.receipt("c" * 32)["state"] == "rejected"
+    assert not (tmp_path / "calls.jsonl").exists()

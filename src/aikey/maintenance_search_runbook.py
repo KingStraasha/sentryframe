@@ -1,6 +1,5 @@
 """Isolated entrypoint; prepared with frozen maintained search_backup source."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,13 @@ import sys
 def main():
     data = json.load(sys.stdin)
     engine = Path(data["engine"])
-    if hashlib.sha256(engine.read_bytes()).hexdigest() != data["engine_sha256"]:
+    hash_helper = runpy.run_path(str(Path(__file__).with_name("maintenance_hash.py")),
+                                 run_name="_aikey_search_maintenance_hash")
+    try:
+        engine_digest = hash_helper["artifact_digest"](engine, 64 * 1024 * 1024)
+    except (ValueError, OSError):
+        return "rejected"
+    if engine_digest != data["engine_sha256"]:
         return "rejected"
     backend = runpy.run_path(str(Path(__file__).with_name("search_backup_backend.py")),
                             run_name="_aikey_search_maintenance_backend")

@@ -472,3 +472,22 @@ async def test_audit_records_fixed_codes_not_caller_profile_or_selection_canarie
     finally:
         await client.close()
         await server.close()
+
+
+async def test_single_post_consumes_one_mutation_rate_limit_slot(tmp_path):
+    site, server, client, _, _ = await site_with_roles(tmp_path)
+    try:
+        site._mutation_times.clear()
+        page = await (await client.get("/aiport-permissions")).text()
+        fields = form(page, mode="disable_all")
+        response = await client.post(
+            "/aiport-permissions",
+            data=fields,
+            headers={"Origin": site.origin},
+            allow_redirects=False,
+        )
+        assert response.status == 303
+        assert len(site._mutation_times) == 1
+    finally:
+        await client.close()
+        await server.close()

@@ -149,3 +149,27 @@ async def test_vision_rejects_oversize_json_before_decoding():
                                      headers={"Content-Type": "application/json"})
         assert response.status == 400
         assert await response.json() == {"error": "invalid_request"}
+
+
+@pytest.mark.parametrize("bad_job_id", ["../escape", "nested/job", "..", ""])
+def test_retroactive_intake_write_refuses_unsafe_job_id(tmp_path, bad_job_id):
+    from aikey.retroactive_intake import write as write_intake
+
+    intake_dir = tmp_path / "intake"
+    row = {
+        "schema": 1,
+        "receivedAt": 1700000000,
+        "camera": "cam1",
+        "event": "evt1",
+        "start": 0,
+        "end": 1,
+        "outcome": "accepted",
+        "reason": "ok",
+        "jobId": bad_job_id,
+        "received": [],
+        "selected": [],
+        "ties": 0,
+    }
+    with pytest.raises(ValueError, match="intake_invalid_job_id"):
+        write_intake(intake_dir, row)
+    assert list(intake_dir.iterdir()) == []

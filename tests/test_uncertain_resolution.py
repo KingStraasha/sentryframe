@@ -143,10 +143,10 @@ def test_rollback_restores_bytes_removes_only_its_tombstones_and_is_idempotent(j
     before = digest(state / "worker-jobs")
     approved = ur.plan(state, stored, now=NOW)["digest"]
     ur.apply(state, tmp_path / "backup", approved_digest=approved, stored=stored, key_stopped=True, now=NOW)
-    assert ur.rollback(state, tmp_path / "backup") == {"restored": 2, "tombstones_removed": 2, "records": 2}
+    assert ur.rollback(state, tmp_path / "backup", key_stopped=True) == {"restored": 2, "tombstones_removed": 2, "records": 2}
     assert digest(state / "worker-jobs") == before
     assert not list((state / "worker-archive").rglob("*.json"))
-    assert ur.rollback(state, tmp_path / "backup") == {"restored": 0, "tombstones_removed": 0, "records": 2}
+    assert ur.rollback(state, tmp_path / "backup", key_stopped=True) == {"restored": 0, "tombstones_removed": 0, "records": 2}
 
 
 def test_a_corrupt_backup_or_a_foreign_tombstone_stops_rollback(journal, tmp_path):
@@ -157,12 +157,12 @@ def test_a_corrupt_backup_or_a_foreign_tombstone_stops_rollback(journal, tmp_pat
     foreign = json.loads(target.read_text()) | {"state": "failed"}
     target.write_bytes(_json(foreign))
     with pytest.raises(ResolutionError, match="tombstone_conflict"):
-        ur.rollback(state, tmp_path / "backup")
+        ur.rollback(state, tmp_path / "backup", key_stopped=True)
     saved = tmp_path / "backup" / f"{ids['stored-1']}.json"
     os.chmod(saved, 0o600)
     saved.write_bytes(saved.read_bytes() + b" ")
     with pytest.raises(ResolutionError, match="backup_corrupt"):
-        ur.rollback(state, tmp_path / "backup")
+        ur.rollback(state, tmp_path / "backup", key_stopped=True)
 
 
 def test_a_conflicting_existing_tombstone_keeps_the_record(journal):
@@ -176,3 +176,19 @@ def test_a_conflicting_existing_tombstone_keeps_the_record(journal):
          "state": "failed", "updatedAt": record["updatedAt"]}))
     actions = {e["jobId"]: e["reason"] for e in ur.plan(state, stored, now=NOW)["entries"]}
     assert actions[ids["stored-1"]] == "tombstone_conflict"
+
+
+def test_stored_from_container_refuses_leading_dash_before_subprocess(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ur.subprocess, "run", lambda *args, **kwargs: calls.append(args))
+    with pytest.raises(ResolutionError, match="invalid_container_name"):
+        ur.stored_from_container("-flag")
+    assert calls == []
+
+
+def test_rollback_refuses_without_key_stopped(journal, tmp_path):
+    state, _, stored = journal
+    approved = ur.plan(state, stored, now=NOW)["digest"]
+    ur.apply(state, tmp_path / "backup", approved_digest=approved, stored=stored, key_stopped=True, now=NOW)
+    with pytest.raises(ResolutionError, match="key-stopped"):
+        ur.rollback(state, tmp_path / "backup")

@@ -47,7 +47,8 @@ def prepare_search(host: Path, bridge: Path, *, kind: str, config: Path,
         inputs=inputs, kind=kind, profile="aikey", revision=revision, timeout=1800,
         expected_effect="isolated_restore", guard_files=guards,
         purpose="search_index_backup" if kind == "backup" else "search_index_restore",
-        resources={"search_backup_backend.py": maintenance._read(Path(search_backup.__file__)).decode()})
+        resources={"search_backup_backend.py": maintenance._read(Path(search_backup.__file__)).decode(),
+                   "maintenance_hash.py": maintenance._read(Path(__file__).with_name("maintenance_hash.py")).decode()})
 
 
 def prepare_apple_update(host: Path, bridge: Path, *, config: Path, state_dir: Path,

@@ -429,3 +429,48 @@ def test_prune_preserves_older_verified_dump_if_newest_verified_bytes_changed(tm
     with pytest.raises(BackupError, match="digest"):
         prune(tmp_path, keep=1, max_age_days=1, now=NOW, apply=apply)
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_leading_dash_container_name_is_refused_before_runner(tmp_path):
+    called = []
+
+    def forbidden_runner(command, **kwargs):
+        called.append(command)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    with pytest.raises(SystemExit):
+        main(["--container", "-bad", "backup", "--out", str(tmp_path)], run=forbidden_runner)
+    with pytest.raises(BackupError, match="invalid container name"):
+        search_backup._exec(forbidden_runner, "-bad", ["psql", "-c", "select 1"])
+    assert called == []
+
+
+def test_backup_refuses_non_private_existing_output_directory(tmp_path):
+    out_dir = tmp_path / "public-out"
+    out_dir.mkdir(mode=0o755)
+    out_dir.chmod(0o755)
+    fake = FakeContainer()
+    with pytest.raises(BackupError, match="private directory"):
+        backup(fake, "pg", out_dir)
+    assert fake.calls == []
+
+
+def test_verify_and_sha256_refuse_symlinked_manifest_and_dump(tmp_path):
+    fake = FakeContainer()
+    manifest = backup(fake, "pg", tmp_path)
+    manifest_path = tmp_path / f"search-{manifest['created']}.json"
+    real_manifest = tmp_path / "real-manifest.json"
+    manifest_path.rename(real_manifest)
+    manifest_path.symlink_to(real_manifest)
+    with pytest.raises(BackupError):
+        verify(fake, "pg", manifest_path)
+    manifest_path.unlink()
+    real_manifest.rename(manifest_path)
+
+    dump_path = tmp_path / manifest["dump"]
+    real_dump = tmp_path / "real.dump"
+    dump_path.rename(real_dump)
+    dump_path.symlink_to(real_dump)
+    with pytest.raises(BackupError):
+        verify(fake, "pg", manifest_path)
+    assert "createdb" not in fake.calls

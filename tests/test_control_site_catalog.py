@@ -156,3 +156,26 @@ async def test_configuration_changed_during_read_is_not_presented_as_current(tmp
         await client.close()
         await server.close()
         await upstream.close()
+
+
+async def test_logout_during_catalog_read_forbids_response(tmp_path, monkeypatch):
+    async def handler(request):
+        return web.json_response({"data": []})
+
+    upstream, site, server, client, cookie, _ = await configured(tmp_path, handler)
+
+    async def logout_during_fetch(provider):
+        site.security.revoke(cookie)
+        return {"models": [{"id": "must-not-leak", "image_input_advertised": None,
+                            "provider_reported_remote": None}], "complete": True}
+
+    monkeypatch.setattr(site_module, "fetch_catalog", logout_during_fetch)
+    try:
+        response = await client.post("/model-catalog", data=form(site, cookie),
+                                     headers={"Origin": site.origin})
+        body = await response.text()
+        assert response.status == 403 and "must-not-leak" not in body
+    finally:
+        await client.close()
+        await server.close()
+        await upstream.close()

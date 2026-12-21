@@ -1,7 +1,6 @@
 """Host-only cold device-state export and fresh offline restore adapter."""
 
 import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -81,10 +80,15 @@ def main():
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
             return "rejected"
         acquire(fd)
-        if hashlib.sha256((directory / "config.json").read_bytes()).hexdigest() != data["revision"]:
+        try:
+            revision = digest(directory / "config.json", 1024 * 1024)
+        except (OSError, ValueError):
+            return "rejected"
+        if revision != data["revision"]:
             return "rejected"
         try:
             before = preflight()

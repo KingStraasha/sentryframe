@@ -127,3 +127,27 @@ def test_inventory_cli_forwards_allow_unverified_version_flag(tmp_path, monkeypa
     assert main([*base_args, "--allow-unverified-version"]) == 0
     capsys.readouterr()
     assert seen == [False, True]
+
+
+def test_provider_refuses_when_host_activation_reservation_is_prepared(tmp_path):
+    from aikey import host_activation
+
+    state = tmp_path / "private-state"
+    state.mkdir(mode=0o700)
+    state.chmod(0o700)
+    config = state / "config.json"
+    assert main(["init", "--config", str(config), "--state-dir", str(state / "data")]) == 0
+    original = config.read_bytes()
+    host_activation.publish(
+        config,
+        {
+            "schema": host_activation.SCHEMA,
+            "operation": "a" * 32,
+            "authority": "b" * 64,
+            "revision": "c" * 64,
+            "configuration_revision": "d" * 64,
+            "phase": "prepared",
+        },
+    )
+    assert main(["provider", "ollama", "--config", str(config), "--model", "local-vision-model"]) == 2
+    assert config.read_bytes() == original

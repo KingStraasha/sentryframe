@@ -246,8 +246,10 @@ def apply(state: Path, backup: Path, *, approved_digest: str, stored: frozenset[
     return {"archived": archived, "already_archived": already, "records": len(manifest["entries"])}
 
 
-def rollback(state: Path, backup: Path) -> dict:
+def rollback(state: Path, backup: Path, *, key_stopped: bool = False) -> dict:
     """Restore every backed-up record and remove only the tombstones this wrote."""
+    if key_stopped is not True:
+        raise ResolutionError("rollback needs --key-stopped")
     state, backup = Path(state), Path(backup)
     manifest = _manifest(backup)
     if manifest is None:
@@ -288,6 +290,9 @@ def rollback(state: Path, backup: Path) -> dict:
 
 def stored_from_container(container: str) -> frozenset[str]:
     """Job hashes with embedded rows, read with one fixed read-only query."""
+    if (not isinstance(container, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", container)):
+        raise ResolutionError("invalid_container_name")
     done = subprocess.run(["container", "exec", container, "psql", "-X", "-U", "unifi-protect",
                            "-d", "unifi-protect", "-Atq", "-c", STORED_SQL],
                           capture_output=True, text=True, timeout=60, check=False)
@@ -309,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "rollback":
             if args.backup is None or not args.key_stopped:
                 raise ResolutionError("rollback needs --backup and --key-stopped")
-            print(json.dumps(rollback(args.state, args.backup)))
+            print(json.dumps(rollback(args.state, args.backup, key_stopped=True)))
             return 0
         if not args.evidence_container:
             raise ResolutionError("plan and apply need --evidence-container")

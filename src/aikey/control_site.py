@@ -399,11 +399,11 @@ class ControlSite:
             raise web.HTTPSeeOther("/login")
 
         def run():
-            path = self.aikey.path
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > 256 * 1024:
-                raise ValueError("config")
-            return caption_preflight(self.aikey_state_dir, json.loads(path.read_text()),
-                                     check_health=False)
+            return caption_preflight(
+                self.aikey_state_dir,
+                json.loads(_private_bytes(self.aikey.path, 256 * 1024)),
+                check_health=False,
+            )
         try:
             report = await asyncio.to_thread(run)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -838,14 +838,14 @@ class ControlSite:
         return SESSION_COOKIE_NAME if self.origin.startswith("https://") else _COOKIE
 
     def _session(self, request: web.Request, *, mutate: bool = False,
-                 csrf: str | None = None) -> str | None:
+                 csrf: str | None = None, count_rate: bool = True) -> str | None:
         if not self._same_host(request):
             return None
         cookie = request.cookies.get(self.cookie_name, "")
         origin = request.headers.get("Origin", "") if mutate else self.origin
         decision = self.security.authorize(
             "POST" if mutate else "GET", origin, cookie, csrf)
-        if decision.allowed and mutate and request.path != "/logout":
+        if decision.allowed and mutate and count_rate and request.path != "/logout":
             now = self._mutation_clock()
             while self._mutation_times and self._mutation_times[0] <= now - _MUTATION_WINDOW:
                 self._mutation_times.popleft()
@@ -1145,7 +1145,8 @@ class ControlSite:
             key_value = fields.get("api_key", "")
             if key_value:
                 if (not isinstance(key_value, str) or not 8 <= len(key_value) <= 4096
-                        or any(ch.isspace() for ch in key_value)):
+                        or any(ch.isspace() for ch in key_value)
+                        or not key_value.isascii() or not key_value.isprintable()):
                     raise ValueError
                 host_state = (self.aikey.path.parent if profile == "aikey"
                               else store.path.parent)
@@ -1533,7 +1534,7 @@ class ControlSite:
                 raise ValueError
             retained = [tokens[token] for token in selected]
             preview = await asyncio.to_thread(store.preview_recognition_restriction, revision, feature, retained)
-            if self._session(request, mutate=True, csrf=fields["csrf"]) is None:
+            if self._session(request, mutate=True, csrf=fields["csrf"], count_rate=False) is None:
                 self._audit("aiport_permissions", "forbidden", profile)
                 raise web.HTTPForbidden()
             apply_started = True
@@ -1573,7 +1574,8 @@ class ControlSite:
                 selection["language"] = language
             key = fields.get("api_key", "")
             if key:
-                if not 8 <= len(key) <= 4096 or any(ch.isspace() for ch in key):
+                if (not 8 <= len(key) <= 4096 or any(ch.isspace() for ch in key)
+                        or not key.isascii() or not key.isprintable()):
                     raise ValueError
                 runtime_state = Path(load_config(self.aikey.path)["runtime"]["state_dir"])
                 key_name = f"speech-key-{secrets.token_hex(8)}"
@@ -1805,6 +1807,8 @@ class ControlSite:
                     catalog_provider, selection, speech=role == "speech", host_state=store.path.parent,
                     runtime_state=runtime_state, lab=lab)
                 report = await fetch_catalog(provider)
+            if self._session(request) is None:
+                raise web.HTTPForbidden()
             # A catalog bound to an older configuration is not offered as current.
             current = await asyncio.to_thread(store.snapshot)
             if current.revision != fields.get("revision"):
@@ -1954,6 +1958,9 @@ class ControlSite:
         devices = getattr(getattr(self, 'admin_api', None), 'device_controls', None)
         if devices is not None:
             devices.revoke_session(cookie)
+        limits = getattr(getattr(self, "admin_api", None), "worker_limits_control", None)
+        if limits is not None:
+            limits.revoke_session(cookie)
         self._audit("logout", "signed_out")
         response = web.HTTPSeeOther("/login")
         response.del_cookie(self.cookie_name, path="/", httponly=True,

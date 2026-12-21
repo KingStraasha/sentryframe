@@ -59,6 +59,12 @@ class WorkerLimitsControl:
             if self.clock() >= grant["expires"]:
                 del self.grants[token]
 
+    def revoke_session(self, cookie):
+        digest = hashlib.sha256(cookie.encode()).hexdigest()
+        for token, grant in list(self.grants.items()):
+            if hmac.compare_digest(grant["session"], digest):
+                del self.grants[token]
+
     def _refused(self):
         self.site._audit("worker_limits", "rejected", "aikey")
         return _page(

@@ -360,3 +360,21 @@ async def test_runtime_wide_mutation_limit_is_shared(tmp_path):
         assert (await client.get("/worker-limits")).status == 200
     finally:
         await client.close()
+
+
+async def test_logout_revokes_pending_worker_limits_grants(tmp_path):
+    site, server, client, cookie, path = await signed_in(tmp_path)
+    configured(path)
+    try:
+        grant = await preview(site, client, cookie)
+        assert site.admin_api.worker_limits_control.grants
+        response = await client.post(
+            "/logout",
+            data={"csrf": grant["csrf"]},
+            headers={"Origin": site.origin},
+            allow_redirects=False,
+        )
+        assert response.status == 303
+        assert not site.admin_api.worker_limits_control.grants
+    finally:
+        await client.close()

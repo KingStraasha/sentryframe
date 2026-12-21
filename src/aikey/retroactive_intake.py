@@ -52,6 +52,8 @@ def write(directory, row):
         if row["outcome"] == "refused":
             digest = ":".join(str(row[k]) for k in ("camera", "event", "reason"))
             key = "refused-" + hashlib.sha256(digest.encode()).hexdigest()
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key):
+            raise ValueError("intake_invalid_job_id")
         # Use directory-relative operations, even if the path is replaced.
         import secrets
         tmp = ".intake-" + secrets.token_hex(16)

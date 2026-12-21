@@ -164,12 +164,18 @@ def main(argv=None):
                               "summary": report["summary"], "processing_enabled": False}))
             return 0
         if args.command == "provider":
-            config["inference"] = _inference_options(args)
-            checked = validate_config(config, base=args.config.resolve().parent)
+            from .host_activation import check_writable
+            from .host_control_store import configuration_writer
             from .providers import validate_inference_config
-            validate_inference_config(checked["inference"],
-                lab=checked["runtime"]["mode"] == "lab", require_api_key=False)
-            atomic_private(args.config, json.dumps(checked, indent=2) + "\n")
+            config_path = args.config.expanduser().resolve()
+            with configuration_writer(config_path):
+                check_writable(config_path)
+                config = load_config(config_path)
+                config["inference"] = _inference_options(args)
+                checked = validate_config(config, base=config_path.parent)
+                validate_inference_config(checked["inference"],
+                    lab=checked["runtime"]["mode"] == "lab", require_api_key=False)
+                atomic_private(config_path, json.dumps(checked, indent=2) + "\n")
             print(json.dumps({"provider": args.name, "model": args.model,
                               "configuration_saved": True, "provider_contacted": False}))
             return 0

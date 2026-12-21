@@ -111,3 +111,8 @@ async def test_malformed_state_is_reported_not_raised(signed_in):
     assert "state_unreadable" in page and "Traceback" not in page and str(key_config) not in page
     key_config.unlink()
     key_config.write_bytes(original)
+    # A non-private config is also rejected via _private_bytes.
+    key_config.chmod(0o644)
+    page = await (await client.get("/caption-preflight")).text()
+    assert "state_unreadable" in page and "Traceback" not in page and str(key_config) not in page
+    key_config.chmod(0o600)

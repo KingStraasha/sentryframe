@@ -295,7 +295,10 @@ def _execute(plan, lease, host):
     interpreter = Path(plan["interpreter"])
     if not exit_watcher_supported():
         return "rejected"  # No child effect without a non-reaping exit watcher.
-    if any(_digest(_read(row["path"])) != row["sha256"] for row in plan["guards"]):
+    try:
+        if any(_digest(_read(row["path"])) != row["sha256"] for row in plan["guards"]):
+            return "rejected"
+    except MaintenanceError:
         return "rejected"
     if _digest(_read(interpreter, 64 * 1024 * 1024)) != plan["interpreter_sha256"]:
         return "rejected"
