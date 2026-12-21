@@ -127,9 +127,11 @@ def initialize(config_path: Path, state_dir: Path, *, controller_host: str | Non
 
 
 def load_config(path: Path) -> dict:
+    from .startup_configuration import read_snapshot
     try:
-        config = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
+        raw, _ = read_snapshot(path, limit=1024 * 1024)
+        config = json.loads(raw)
+    except (OSError, ValueError, UnicodeError) as exc:
         raise ConfigError("Cannot read valid JSON configuration") from exc
     return validate_config(config, base=path.resolve().parent)
 
@@ -286,7 +288,7 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
             raise ConfigError(f"device.{key} must be nonempty")
     factory_until = validate_factory_enrollment_deadline(device.get("factory_enrollment_until", 0))
     host = controller.get("host", "")
-    if not isinstance(host, str) or any(c in host for c in "/?#@\r\n "):
+    if not isinstance(host, str) or any(c in "/?#@\\ " or ord(c) < 32 for c in host):
         raise ConfigError("controller.host must be a hostname or IP, without scheme or path")
     if type(controller.get("verify_hostname", True)) is not bool:
         raise ConfigError("controller.verify_hostname must be a boolean")
@@ -328,7 +330,10 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
             raise ConfigError("Lab controller must be loopback")
     base = base or Path.cwd()
     if controller.get("search_ca_file"):
-        controller["search_ca_file"] = str((base or Path.cwd()) / Path(controller["search_ca_file"]).expanduser())
+        raw = controller["search_ca_file"]
+        if not isinstance(raw, str):
+            raise ConfigError("search_ca_file must be a file path")
+        controller["search_ca_file"] = str((base / Path(raw).expanduser()).resolve())
     for section, key in ((runtime, "state_dir"), (device, "management_password_file"),
                          (controller, "ca_file")):
         raw = section.get(key)
@@ -348,9 +353,13 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         if section.get(key):
             p = (base / Path(section[key]).expanduser()).resolve()
             section[key] = str(p)
+    if config["embeddings"].get("bearer_token"):
+        raise ConfigError("Use embeddings.bearer_token_file instead of an inline bearer token")
     database = config.get("database", {})
     if not isinstance(database, dict):
         raise ConfigError("database must be a configuration object")
+    if database.get("password"):
+        raise ConfigError("Use database.password_file instead of an inline password")
     for section, key in ((database, "password_file"), (database, "sslrootcert"),
                          (config["embeddings"], "model_path")):
         if section.get(key):

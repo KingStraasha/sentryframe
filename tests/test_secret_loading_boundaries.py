@@ -152,3 +152,53 @@ def test_secret_limit_is_in_bytes_and_growth_after_stat_is_still_refused(tmp_pat
 def test_secret_directory_refuses_without_exposing_path(tmp_path):
     with pytest.raises(SecretFileError, match="^credential_file_unavailable$"):
         read_secret(tmp_path)
+
+
+def test_credential_loaders_reject_hardlinks_and_wrong_owner(tmp_path, monkeypatch):
+    from aikey.camera_inventory import InventoryError, _read_private
+    from aikey.config_store import ConfigurationStore
+    from aikey.database import DatabaseRotationError, _read_secret
+
+    target = private(tmp_path / "secret", b"synthetic-secret-value\n")
+    link = tmp_path / "secret-link"
+    os.link(target, link)
+    store = ConfigurationStore(tmp_path / "config.json")
+
+    with pytest.raises(SecretFileError, match="^credential_file_unavailable$"):
+        read_secret(target)
+    with pytest.raises(DatabaseRotationError):
+        _read_secret(target)
+    with pytest.raises(InventoryError):
+        _read_private(target, 4096)
+    assert store._key_reference_present(str(target)) is False
+
+    link.unlink()
+    assert store._key_reference_present(str(target)) is True
+
+    # Symlink and loose permissions rejected by _key_reference_present
+    symlink = tmp_path / "secret-symlink"
+    symlink.symlink_to(target)
+    assert store._key_reference_present(str(symlink)) is False
+    target.chmod(0o644)
+    assert store._key_reference_present(str(target)) is False
+    target.chmod(0o600)
+
+    # Owner mismatch rejected by all four loaders
+    real_fstat = os.fstat
+
+    class FakeStat:
+        def __init__(self, wrapped):
+            self._wrapped = wrapped
+            self.st_uid = os.geteuid() + 1
+
+        def __getattr__(self, name):
+            return getattr(self._wrapped, name)
+
+    monkeypatch.setattr(os, "fstat", lambda fd: FakeStat(real_fstat(fd)))
+    with pytest.raises(SecretFileError, match="^credential_file_unavailable$"):
+        read_secret(target)
+    with pytest.raises(DatabaseRotationError):
+        _read_secret(target)
+    with pytest.raises(InventoryError):
+        _read_private(target, 4096)
+    assert store._key_reference_present(str(target)) is False

@@ -32,14 +32,80 @@ def _mac(value) -> str | None:
     return normalized if len(normalized) == 12 else None
 
 
+def _valid_member_parts(name) -> tuple[str, ...] | None:
+    if (not isinstance(name, str) or not name or "\x00" in name or "\\" in name
+            or name.startswith("/") or name.endswith("/")):
+        return None
+    parts = name.split("/")
+    if any(not part or part in {".", ".."} for part in parts):
+        return None
+    return tuple(parts)
+
+
+def _read_bounded_fd(fd: int, limit: int = _MAX) -> bytes:
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("not a small regular file")
+        chunks = []
+        total = 0
+        while True:
+            chunk = source.read(min(65536, limit - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError("file exceeds size limit")
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+
+def _sha256_fd(fd: int, limit: int = _MAX) -> str:
+    digest = hashlib.sha256()
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("not a small regular file")
+        total = 0
+        while True:
+            chunk = source.read(min(65536, limit - total + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise ValueError("file exceeds size limit")
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _open_member_fd(root_fd: int, parts: tuple[str, ...]) -> int:
+    current = root_fd
+    opened = False
+    try:
+        for directory in parts[:-1]:
+            next_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=current)
+            if opened:
+                os.close(current)
+            current = next_fd
+            opened = True
+        leaf_fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=current)
+        if opened:
+            os.close(current)
+        return leaf_fd
+    except Exception:
+        if opened:
+            os.close(current)
+        raise
+
+
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    return _sha256_fd(fd, _MAX)
 
 
 def _json(path: Path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX:
-        raise ValueError("not a small regular file")
-    return json.loads(path.read_text())
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    return json.loads(_read_bounded_fd(fd, _MAX))
 
 
 def _host(reference, directory: Path, runtime: str | None) -> Path | None:
@@ -218,92 +284,122 @@ def validate(backup: Path, profiles: dict[str, tuple[str, Path]]) -> dict:
     """Check a candidate backup against live state; never restores anything."""
     backup = Path(backup)
     try:
-        manifest = _json(backup / "manifest.json")
-        if manifest.get("schema") != MANIFEST_SCHEMA or not isinstance(manifest.get("profiles"), dict):
-            raise ValueError
-    except (OSError, ValueError, TypeError, AttributeError):
+        backup_fd = os.open(backup, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
         return {"restorable": False, "problems": ["manifest_invalid"], "profiles": {}}
-    live = {}
-    for label, (kind, directory) in profiles.items():
+    try:
         try:
-            live[label] = _profile_spec(kind, Path(directory))
+            manifest_fd = _open_member_fd(backup_fd, ("manifest.json",))
+            manifest = json.loads(_read_bounded_fd(manifest_fd, _MAX))
+            if not isinstance(manifest, dict) or manifest.get("schema") != MANIFEST_SCHEMA or not isinstance(manifest.get("profiles"), dict):
+                raise ValueError
         except (OSError, ValueError, TypeError, AttributeError):
-            live[label] = None
-    results, problems = {}, []
-    backup_identities: dict[str, list[str]] = {}
-    for label, entry in manifest["profiles"].items():
-        codes = []
-        files = entry.get("files") if isinstance(entry, dict) else None
-        root = backup / str(label).replace(":", "_")
-        if not isinstance(files, dict) or label not in profiles:
-            results[label] = {"problems": ["unknown_profile" if label not in profiles else "entry_invalid"]}
-            continue
-        kind = profiles[label][0]
-        # Partial archive: every listed file present, regular and matching its digest.
-        for name, digest in files.items():
-            path = root / name
-            if ".." in Path(name).parts or path.is_symlink() or not path.is_file():
-                codes.append("partial_archive")
-                break
-            if _sha256(path) != digest:
-                codes.append("digest_mismatch")
-                break
-        try:
-            spec = _profile_spec(kind, root)
-        except (OSError, ValueError, TypeError, AttributeError):
-            results[label] = {"problems": codes + ["backup_config_unreadable"]}
-            continue
-        def listed(path):
+            return {"restorable": False, "problems": ["manifest_invalid"], "profiles": {}}
+        live = {}
+        for label, (kind, directory) in profiles.items():
             try:
-                return path.relative_to(root).as_posix() in files
-            except ValueError:
-                return False                     # outside the backup: cannot be restored from it
-        for name, path in spec["required"].items():
-            if path is None or _present(path) != "present" or not listed(path):
-                codes.append(f"missing:{name}")
-        if spec["model_work_fence"]:
-            # Content/digest equality does not restore shared inode identity or
-            # settle old maintenance intent. No generic green restore claim.
-            codes.append("model_work_fence_reenrollment_required")
-        for name, path in spec["secrets"].items():
-            if path is None or _present(path) != "present" or not listed(path):
-                codes.append(f"missing_secret:{name}")
-        identity = spec["identity"]
-        if identity is None:
-            codes.append("identity_unreadable")
-        else:
-            backup_identities.setdefault(identity, []).append(label)
+                live[label] = _profile_spec(kind, Path(directory))
+            except (OSError, ValueError, TypeError, AttributeError):
+                live[label] = None
+        results, problems = {}, []
+        backup_identities: dict[str, list[str]] = {}
+        for label, entry in manifest["profiles"].items():
+            codes = []
+            files = entry.get("files") if isinstance(entry, dict) else None
+            root_name = str(label).replace(":", "_")
+            root = backup / root_name
+            if not isinstance(files, dict) or label not in profiles:
+                results[label] = {"problems": ["unknown_profile" if label not in profiles else "entry_invalid"]}
+                continue
+            kind = profiles[label][0]
+            root_parts = _valid_member_parts(root_name)
+            root_fd = None
+            if root_parts is None or len(root_parts) != 1:
+                codes.append("partial_archive")
+            else:
+                try:
+                    root_fd = os.open(root_parts[0], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                      dir_fd=backup_fd)
+                except OSError:
+                    codes.append("partial_archive")
+            try:
+                # Partial archive: every listed file present, regular and matching its digest.
+                if root_fd is not None:
+                    for name, digest in files.items():
+                        parts = _valid_member_parts(name)
+                        if parts is None:
+                            codes.append("partial_archive")
+                            break
+                        try:
+                            member_fd = _open_member_fd(root_fd, parts)
+                            actual = _sha256_fd(member_fd, _MAX)
+                        except (OSError, ValueError):
+                            codes.append("partial_archive")
+                            break
+                        if actual != digest:
+                            codes.append("digest_mismatch")
+                            break
+            finally:
+                if root_fd is not None:
+                    os.close(root_fd)
+            try:
+                spec = _profile_spec(kind, root)
+            except (OSError, ValueError, TypeError, AttributeError):
+                results[label] = {"problems": codes + ["backup_config_unreadable"]}
+                continue
+            def listed(path):
+                try:
+                    return path.relative_to(root).as_posix() in files
+                except ValueError:
+                    return False                     # outside the backup: cannot be restored from it
+            for name, path in spec["required"].items():
+                if path is None or _present(path) != "present" or not listed(path):
+                    codes.append(f"missing:{name}")
+            if spec["model_work_fence"]:
+                # Content/digest equality does not restore shared inode identity or
+                # settle old maintenance intent. No generic green restore claim.
+                codes.append("model_work_fence_reenrollment_required")
+            for name, path in spec["secrets"].items():
+                if path is None or _present(path) != "present" or not listed(path):
+                    codes.append(f"missing_secret:{name}")
+            identity = spec["identity"]
+            if identity is None:
+                codes.append("identity_unreadable")
+            else:
+                backup_identities.setdefault(identity, []).append(label)
+                current = live.get(label)
+                if current and current["identity"] and current["identity"] != identity:
+                    others = [other for other, value in live.items()
+                              if value and value["identity"] == identity and other != label]
+                    codes.append("cross_slot_contamination" if others else "identity_mismatch")
             current = live.get(label)
-            if current and current["identity"] and current["identity"] != identity:
-                others = [other for other, value in live.items()
-                          if value and value["identity"] == identity and other != label]
-                codes.append("cross_slot_contamination" if others else "identity_mismatch")
-        current = live.get(label)
-        if current is None:
-            codes.append('live_profile_unreadable')
-        if current:
-            # A complete manifest of an incomplete copy is not sufficient.
-            # Include all live retained trust versions and its last Undo intent.
-            for name, digest in current['retained_device_state'].items():
-                if name not in files or name not in spec['retained_device_state']:
-                    codes.append('retained_device_state_missing')
-                elif files[name]!=digest or spec['retained_device_state'][name]!=digest:
-                    codes.append('retained_device_state_changed')
-            live_digest = _sha256(Path(profiles[label][1]) / "config.json")
-            backup_digest = _sha256(root / "config.json")
-            if backup_digest != live_digest:
-                history = Path(profiles[label][1]) / (".aikey-config-history" if kind == "aikey"
-                                                      else ".aiport-config-history")
-                codes.append("stale_revision" if (history / f"{backup_digest}.json").exists()
-                             else "revision_not_in_history")
-        results[label] = {"files": len(files), "problems": sorted(set(codes))}
-    for labels in backup_identities.values():
-        if len(labels) > 1:
-            problems.append("identity_duplicated_across_profiles")
-            for label in labels:
-                results[label]["problems"] = sorted(set(results[label]["problems"]) | {"cross_slot_contamination"})
-    missing = sorted(set(profiles) - set(manifest["profiles"]))
-    if missing:
-        problems.append(f"profiles_missing:{len(missing)}")
-    restorable = not problems and all(not r["problems"] for r in results.values())
-    return {"restorable": restorable, "problems": problems, "profiles": results}
+            if current is None:
+                codes.append('live_profile_unreadable')
+            if current:
+                # A complete manifest of an incomplete copy is not sufficient.
+                # Include all live retained trust versions and its last Undo intent.
+                for name, digest in current['retained_device_state'].items():
+                    if name not in files or name not in spec['retained_device_state']:
+                        codes.append('retained_device_state_missing')
+                    elif files[name]!=digest or spec['retained_device_state'][name]!=digest:
+                        codes.append('retained_device_state_changed')
+                live_digest = _sha256(Path(profiles[label][1]) / "config.json")
+                backup_digest = _sha256(root / "config.json")
+                if backup_digest != live_digest:
+                    history = Path(profiles[label][1]) / (".aikey-config-history" if kind == "aikey"
+                                                          else ".aiport-config-history")
+                    codes.append("stale_revision" if (history / f"{backup_digest}.json").exists()
+                                 else "revision_not_in_history")
+            results[label] = {"files": len(files), "problems": sorted(set(codes))}
+        for labels in backup_identities.values():
+            if len(labels) > 1:
+                problems.append("identity_duplicated_across_profiles")
+                for label in labels:
+                    results[label]["problems"] = sorted(set(results[label]["problems"]) | {"cross_slot_contamination"})
+        missing = sorted(set(profiles) - set(manifest["profiles"]))
+        if missing:
+            problems.append(f"profiles_missing:{len(missing)}")
+        restorable = not problems and all(not r["problems"] for r in results.values())
+        return {"restorable": restorable, "problems": problems, "profiles": results}
+    finally:
+        os.close(backup_fd)

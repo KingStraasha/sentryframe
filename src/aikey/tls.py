@@ -116,6 +116,7 @@ def import_controller_trust(host: str, port: int, expected_sha256: str, output: 
     if output.exists() or output.is_symlink():
         raise ConfigError("Controller trust file already exists; refusing to overwrite it")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.check_hostname = False
     # The explicit hash below authenticates this one certificate before it is persisted.
     context.verify_mode = ssl.CERT_NONE
@@ -145,6 +146,9 @@ def import_controller_certificate(pem: bytes, expected_sha256: str, output: Path
         certificate = x509.load_pem_x509_certificate(pem)
     except ValueError:
         raise ConfigError("Cannot validate the supplied public certificate") from None
+    now = datetime.now(timezone.utc)
+    if not certificate.not_valid_before_utc <= now <= certificate.not_valid_after_utc:
+        raise ConfigError("Controller certificate is not currently valid")
     actual = certificate.fingerprint(hashes.SHA256()).hex()
     if not hmac.compare_digest(actual, normalized):
         raise ConfigError("Controller certificate fingerprint does not match; no trust was saved")

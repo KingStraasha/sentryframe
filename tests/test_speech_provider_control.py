@@ -38,6 +38,7 @@ def test_key_retention_is_exact_role_and_endpoint_only(tmp_path):
     raw = json.loads(path.read_text())
     old_key = tmp_path / "state" / "speech-key-old"
     old_key.write_text(SECRET)
+    old_key.chmod(0o600)
     raw["speech_to_text"]["api_key_file"] = str(old_key)
     path.write_text(json.dumps(raw))
     same = selection(base_url=raw["speech_to_text"]["base_url"])

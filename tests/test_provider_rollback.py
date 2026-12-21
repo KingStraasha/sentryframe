@@ -22,10 +22,13 @@ NEW_KEY = "-".join(("synthetic", "new", "provider", "credential"))
 def changed_provider(tmp_path):
     """An OpenAI config with key A, then a saved change to a new model and key B."""
     config_store, config_path = make_store(tmp_path)
-    (tmp_path / "state" / "provider-key").write_text(OLD_KEY + "\n")
+    old_key = tmp_path / "state" / "provider-key"
+    old_key.write_text(OLD_KEY + "\n")
+    old_key.chmod(0o600)
     original = config_path.read_bytes()
     new_key = tmp_path / "state" / "provider-key-new"
     new_key.write_text(NEW_KEY + "\n")
+    new_key.chmod(0o600)
     before = config_store.snapshot()
     after = config_store.apply_inference(before.revision, {
         "provider": "openai", "model": "synthetic-vision-model-2",
@@ -103,7 +106,9 @@ def test_an_interrupted_write_leaves_the_current_config_and_the_undo_intact(tmp_
 
 def test_a_failed_undo_record_keeps_the_save_and_offers_no_undo(tmp_path, monkeypatch):
     config_store, config_path = make_store(tmp_path)
-    (tmp_path / "state" / "provider-key").write_text(OLD_KEY + "\n")
+    key = tmp_path / "state" / "provider-key"
+    key.write_text(OLD_KEY + "\n")
+    key.chmod(0o600)
     real = store_module.atomic_private
 
     def no_journal(path, content):

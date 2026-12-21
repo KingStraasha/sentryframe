@@ -28,7 +28,9 @@ import binascii
 import ipaddress
 import json
 import math
+import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -159,20 +161,54 @@ def save_prompts(state_dir: Path, prompts: dict, config_hash: str) -> None:
                               separators=(",", ":")))
 
 
-def load_prompts(state_dir: Path) -> dict | None:
-    """The stored prompts, or None before Protect synced any."""
+def snapshot_prompts(state_dir: Path) -> bytes | None:
+    """Return the stored prompts record verbatim, or None before the first sync.
+
+    The size cap is enforced during the descriptor-bound read, not after
+    reading an arbitrarily large file into memory.
+    """
     path = Path(state_dir) / PROMPTS_FILE
     try:
-        raw = path.read_bytes()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
         return None
-    if len(raw) > MAX_PROMPTS_BYTES + 1024 or path.is_symlink():
-        raise DeepModeError("Stored describe prompts are unusable")
+    except OSError as exc:
+        raise DeepModeError("Stored describe prompts are unusable") from exc
     try:
-        prompts, _ = validate_prompts(json.loads(raw))
+        info = os.fstat(fd)
+        limit = MAX_PROMPTS_BYTES + 1024
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise DeepModeError("Stored describe prompts are unusable")
+        data = bytearray()
+        while len(data) <= limit:
+            chunk = os.read(fd, min(65536, limit + 1 - len(data)))
+            if not chunk:
+                break
+            data.extend(chunk)
+        if len(data) > limit:
+            raise DeepModeError("Stored describe prompts are unusable")
+        return bytes(data)
+    except OSError as exc:
+        raise DeepModeError("Stored describe prompts are unusable") from exc
+    finally:
+        os.close(fd)
+
+
+def load_prompts_record(state_dir: Path) -> tuple[dict, str] | None:
+    """The stored ``(prompts, configHash)`` record, or None before first sync."""
+    raw = snapshot_prompts(state_dir)
+    if raw is None:
+        return None
+    try:
+        return validate_prompts(json.loads(raw))
     except ValueError as exc:
         raise DeepModeError("Stored describe prompts are unusable") from exc
-    return prompts
+
+
+def load_prompts(state_dir: Path) -> dict | None:
+    """The stored prompts, or None before Protect synced any."""
+    record = load_prompts_record(state_dir)
+    return record[0] if record is not None else None
 
 
 def select_prompt(prompts: dict, types: list[str]) -> dict:

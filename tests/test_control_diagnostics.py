@@ -171,3 +171,45 @@ async def test_native_metadata_and_video_frame_shapes_are_bucketed_without_value
     assert detail["video_interval_counts"]["invalid_type"] == 1
     assert detail["duration_limit_counts"]["not_comparable"] == 1
     assert detail["key_moments_counts"]["non_integer"] == 1
+
+
+async def test_healthz_omits_sensitive_device_diagnostics_but_keeps_status():
+    from types import SimpleNamespace
+    from aikey.runtime import Application
+
+    class FakeWorker:
+        async def refresh_caption_budget_status(self):
+            return None
+
+        def status(self):
+            return {"intake": "ok", "queued": 0, "active": 0}
+
+    runtime = object.__new__(Application)
+    runtime._startup_configuration = None
+    runtime.worker = FakeWorker()
+    runtime.camera_registry = None
+    runtime.rerank = None
+    runtime.search = SimpleNamespace(status={"enabled": False})
+    runtime.discovery = SimpleNamespace(status={"enabled": False})
+    runtime.device = SimpleNamespace(status={
+        "adopted": True,
+        "connected": True,
+        "compatibility": {"manifest": "v1"},
+        "recognize_rejection_samples": [{"reason": "synthetic"}],
+        "control_commands": {"getInfo": {"count": 1}},
+        "sync_shapes": {"syncCamera": {"keys": []}},
+        "unlisted": {"command": {"count": 1}},
+    })
+    response = await runtime._health(None)
+    payload = json.loads(response.body)
+    for sensitive in ("recognize_rejection_samples", "control_commands", "sync_shapes", "unlisted"):
+        assert sensitive not in payload["device"]
+        assert sensitive in runtime.device.status
+    assert payload["device"]["adopted"] is True
+    assert payload["device"]["connected"] is True
+    assert payload["device"]["compatibility"] == {"manifest": "v1"}
+    assert payload["worker"]["intake"] == "ok"
+    assert payload["camera_registry"] == {"enabled": False}
+    assert payload["search"] == {"enabled": False}
+    assert payload["discovery"] == {"enabled": False}
+    assert payload["rerank"] == {"enabled": False}
