@@ -106,8 +106,27 @@ async def test_other_weights_are_refused_once_a_revision_is_pinned(server):
     assert (await server.client.embed_text("a person"))[-1] == 1.0
 
 
-@pytest.mark.parametrize("server_url", ["https://127.0.0.1:1", "http://8.8.8.8:1", "http://127.0.0.1:1/v1",
-                                        "http://user:pw@127.0.0.1:1"])
+@pytest.mark.parametrize("server_url", [
+    "https://127.0.0.1:1",
+    "http://8.8.8.8:1",
+    "http://127.0.0.1:1/v1",
+    "http://user:pw@127.0.0.1:1",
+    "http://169.254.169.254:8180",
+    "http://0.0.0.0:8180",
+    "http://[fe80::1]:8180",
+    "http://[2002:0808:0808::1]:8180",
+    "http://@127.0.0.1:8180",
+    "http://127.0.0.1:0",
+    "http://127.0.0.1:99999",
+    "http://127.0.0.1:abc",
+    "http://127.0.0.1:8180\r\n",
+    "http://[127.0.0.1",
+])
 def test_the_encoder_must_be_a_local_http_server(server_url):
     with pytest.raises(ClipError, match="local HTTP server"):
         ClipClient({"clip_server": server_url})
+
+
+def test_normalize_rejects_huge_integer_overflow():
+    with pytest.raises(ClipError, match="non-finite or nonnumeric"):
+        normalize([10**400] + [0.0] * 767)

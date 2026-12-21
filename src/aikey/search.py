@@ -256,7 +256,7 @@ def _png_to_jpeg(data: bytes) -> bytes:
                 raise ImageSearchError("format")
             out = BytesIO()
             picture.convert("RGB").save(out, format="JPEG", quality=92)
-    except (OSError, ValueError):
+    except (OSError, ValueError, Image.DecompressionBombError):
         raise ImageSearchError("format") from None
     return out.getvalue()
 
@@ -486,7 +486,8 @@ def resolve_nl_time_window(text: str, now_ms: int, zone: str = "UTC") -> dict[st
 
     # 1b. Explicit digits ("at 7pm", "around 7:30 pm", "at 19:00", "8pm") -> target +/- 30 min
     explicit = (
-        re.search(r"\b(?:at|around|about)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lowered)
+        re.search(r"\b(?:at|around|about)\s+(\d{1,2}):(\d{2})\s*(am|pm)?\b", lowered)
+        or re.search(r"\b(?:at|around|about)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", lowered)
         or re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", lowered)
     )
     if explicit and (explicit.group(3) is not None or explicit.group(2) is not None):
@@ -699,7 +700,6 @@ class NLQueryParser:
                 "store": False,
                 "stream": False,
                 "max_output_tokens": 256,
-                "temperature": 0,
             }
             if model.startswith("gpt-6-luna"):
                 # Same reasoning-token trap as captions, with only 256 tokens.
@@ -709,7 +709,6 @@ class NLQueryParser:
                 "model": model,
                 "system": system_prompt,
                 "max_tokens": 256,
-                "temperature": 0,
                 "messages": [{"role": "user", "content": user}],
             }
         elif provider == "ollama":

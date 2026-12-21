@@ -7,11 +7,10 @@ requiring OpenVINO, NumPy, Pillow, or aiohttp at import time.
 
 from __future__ import annotations
 
-import ipaddress
 import math
 from typing import Any
-from urllib.parse import urlsplit
 
+from .face_policy import is_local_http_url
 from .protocol import ContractError, _json_object
 
 SEGMENT_TARGET = ":7445/segment-video"
@@ -40,17 +39,7 @@ def validate_config(value: Any) -> dict | None:
     if not isinstance(value, dict) or set(value) != {"server"}:
         raise PersonReIDError("person_reid must be an object containing only server")
     server = value["server"]
-    if not isinstance(server, str) or not server or not server.strip():
-        raise PersonReIDError("person_reid.server must be a local HTTP server")
-    parsed = urlsplit(server)
-    try:
-        address = ipaddress.ip_address(parsed.hostname or "")
-    except ValueError:
-        address = None
-    if (parsed.scheme != "http" or address is None
-            or not (address.is_loopback or address.is_private)
-            or parsed.path not in {"", "/"}
-            or parsed.query or parsed.fragment or parsed.username or parsed.password):
+    if not is_local_http_url(server):
         # Person crops never leave this host or its private container network.
         raise PersonReIDError("person_reid.server must be a local HTTP server")
     return {"server": server.rstrip("/")}

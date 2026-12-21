@@ -331,3 +331,15 @@ def test_preprocess_extreme_aspect_ratio_is_bounded():
     out = clip_server.preprocess(wide)
     assert out.shape == (3, 224, 224)
     assert numpy.all(numpy.isfinite(out))
+
+
+async def test_huge_integer_region_returns_400():
+    with pytest.raises(clip_server.InputError):
+        clip_server.parse_regions(f"[[{10**400}, 0, 1, 1]]")
+    calls = []
+    async with TestClient(TestServer(app(calls))) as c:
+        response = await c.post(
+            "/v1/image", data=form(("regions", f"[[{10**400}, 0, 1, 1]]"), ("image", JPEG))
+        )
+        assert response.status == 400
+        assert calls == []

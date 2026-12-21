@@ -976,6 +976,9 @@ async def test_nl_parser_rule_id_resolution_and_negative_precedence(tmp_path, mo
     ("yesterday", "2026-12-02T00:00:00-05:00", "2026-12-03T00:00:00-05:00", "yesterday"),
     ("this morning", "2026-12-03T00:00:00-05:00", "2026-12-03T12:00:00-05:00", "this_morning"),
     ("around 8 in the evening", "2026-12-03T19:30:00-05:00", "2026-12-03T20:30:00-05:00", "explicit_time"),
+    ("about 2 people at 7pm", "2026-12-03T18:30:00-05:00", "2026-12-03T19:30:00-05:00", "explicit_time"),
+    ("around 3 cars at 7:30pm", "2026-12-03T19:00:00-05:00", "2026-12-03T20:00:00-05:00", "explicit_time"),
+    ("about 2 people yesterday at 7pm", "2026-12-02T18:30:00-05:00", "2026-12-02T19:30:00-05:00", "explicit_time"),
 ])
 def test_resolve_nl_time_window_night_and_days_ago_fixed_clock(
     phrase, expected_start_iso, expected_end_iso, expected_tag,
@@ -1091,3 +1094,89 @@ def test_validate_nl_parser_output_rejects_model_timestamps():
     expected_bounds = resolve_time_rule_id("yesterday", now_ms, zone)
     assert expected_bounds is not None
     assert validated == {"objectTypes": ["vehicle"], "keyTags": [], **expected_bounds}
+
+
+def test_png_to_jpeg_turns_decompression_bomb_into_image_search_error():
+    import struct
+    import zlib
+    from aikey.search import ImageSearchError, _png_to_jpeg
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0)
+    bomb_png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+    with pytest.raises(ImageSearchError, match="format"):
+        _png_to_jpeg(bomb_png)
+
+
+async def test_image_search_decompression_bomb_returns_error_code_1_without_ws_drop(tmp_path):
+    import struct
+    import zlib
+    from types import SimpleNamespace
+    from aikey import clip, search
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 20000, 20000, 8, 2, 0, 0, 0)
+    bomb_png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+    class FakeResponse:
+        status = 200
+
+        def __init__(self):
+            self.content = SimpleNamespace(iter_chunked=self._chunks)
+
+        async def _chunks(self, _size):
+            yield bomb_png
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+    class FakeMediaSession:
+        closed = False
+
+        def get(self, _url, **_kwargs):
+            return FakeResponse()
+
+        async def close(self):
+            pass
+
+    service = search.SearchService({
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "controller": {"host": "10.77.0.1", "media_port": 7444},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }, tmp_path)
+    service._media_session = FakeMediaSession()
+    try:
+        reply = decode_message(await service.handle_message(encode_message(
+            {"id": "image-bomb", "type": "request", "timestamp": 1, "action": "IMAGE_SEARCH"},
+            {"imgUri": "https://10.77.0.1:7444/internal/files/recognizeImage/bomb.png"},
+        )))
+        assert reply.header["errorCode"] == 1
+        assert service.status["image_failures"]["format"] == 1
+    finally:
+        await service.stop()
+
+
+@pytest.mark.parametrize("provider,model", [
+    ("openai", "gpt-6-luna"),
+    ("openai", "o3-mini"),
+    ("anthropic", "claude-sonnet-4-20250514"),
+])
+def test_nl_parser_build_request_omits_temperature_for_openai_and_anthropic(provider, model):
+    from aikey.search import NLQueryParser
+
+    parser = NLQueryParser({
+        "provider": provider,
+        "model": model,
+        "api_key": "synthetic-key",
+        "allow_remote": True,
+    })
+    _, _, payload = parser._build_request("person yesterday", 1_790_442_000_000, "UTC")
+    assert "temperature" not in payload

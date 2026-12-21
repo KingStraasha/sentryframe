@@ -114,7 +114,7 @@ def checked_match_policy(match_policy=_ABSENT):
 
 def policy_options(config):
     section = config.get("faces", {})
-    if not isinstance(section, dict):
+    if not isinstance(section, dict) or set(section) - {"match_policy"}:
         raise FaceStoreError("face_match_policy_invalid")
     return {"match_policy": section["match_policy"]} if "match_policy" in section else {}
 

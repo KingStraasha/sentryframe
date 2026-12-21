@@ -21,15 +21,14 @@ tasks; those crops are embedded locally only.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import math
 import re
 from typing import Any
-from urllib.parse import urlsplit
 
 import aiohttp
 
+from .face_policy import is_local_http_url
 from .provider_network import ProviderConnector
 from .encoding_identity import CLIP_ENCODING, clip_encoding
 
@@ -49,9 +48,12 @@ def normalize(values: Any) -> list[float]:
     """Check one 768-value vector and return it L2-normalized."""
     if not isinstance(values, (list, tuple)) or len(values) != DIMENSIONS:
         raise ClipError("CLIP ViT-L/14 embeddings have exactly 768 values")
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
-        raise ClipError("Embedding contains non-finite or nonnumeric values")
-    norm = math.sqrt(math.fsum(float(value) * float(value) for value in values))
+    try:
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
+            raise ClipError("Embedding contains non-finite or nonnumeric values")
+        norm = math.sqrt(math.fsum(float(value) * float(value) for value in values))
+    except OverflowError as exc:
+        raise ClipError("Embedding contains non-finite or nonnumeric values") from exc
     if not math.isfinite(norm) or norm <= 0:
         raise ClipError("Embedding has zero or invalid norm")
     return [float(value) / norm for value in values]
@@ -95,15 +97,7 @@ def validate_find_anything_config(value: Any) -> dict:
 
 
 def _local_server(server: Any) -> bool:
-    parsed = urlsplit(server) if isinstance(server, str) else None
-    try:
-        address = ipaddress.ip_address(parsed.hostname or "") if parsed else None
-    except ValueError:
-        address = None
-    return not (parsed is None or parsed.scheme != "http" or address is None
-                or not (address.is_loopback or address.is_private)
-                or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
-                or parsed.username or parsed.password)
+    return is_local_http_url(server)
 
 
 class ClipClient:

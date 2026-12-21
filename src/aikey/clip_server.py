@@ -60,7 +60,10 @@ def parse_regions(raw: str | None) -> list[tuple[float, float, float, float]] | 
         if (not isinstance(box, list) or len(box) != 4
                 or any(type(v) not in (int, float) for v in box)):
             raise InputError("Each region is [x1, y1, x2, y2]")
-        x1, y1, x2, y2 = (float(v) for v in box)
+        try:
+            x1, y1, x2, y2 = (float(v) for v in box)
+        except OverflowError as exc:
+            raise InputError("Regions are normalized xyxy boxes") from exc
         if not (0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1):
             raise InputError("Regions are normalized xyxy boxes")
         regions.append((x1, y1, x2, y2))

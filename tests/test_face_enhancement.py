@@ -337,3 +337,22 @@ async def test_redirects_are_never_followed(controller, tmp_path):
     finally:
         await worker.stop()
     assert controller.uploads == []
+
+
+@pytest.mark.parametrize("server_url", [
+    "http://169.254.169.254:8180",
+    "http://0.0.0.0:8180",
+    "http://[fe80::1]:8180",
+    "http://[2002:0808:0808::1]:8180",
+    "http://@127.0.0.1:8180",
+    "http://127.0.0.1:0",
+    "http://127.0.0.1:99999",
+    "http://127.0.0.1:abc",
+    "http://127.0.0.1:8180\r\n",
+    "http://[127.0.0.1",
+])
+def test_face_enhancement_rejects_unsafe_or_malformed_server_urls(server_url):
+    from aikey.face_policy import FacePolicyError, enhancement_policy
+
+    with pytest.raises(FacePolicyError, match="local HTTP server"):
+        enhancement_policy({"server": server_url})

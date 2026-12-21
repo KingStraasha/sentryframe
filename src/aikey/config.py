@@ -303,8 +303,8 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", fingerprint.replace(":", "")):
             raise ConfigError("Device-service control or active factory enrollment requires an explicit controller SHA-256 pin")
     if not controller.get("verify_hostname", True):
-        pin = controller.get("expected_fingerprint", "").replace(":", "")
-        if not re.fullmatch(r"[0-9a-fA-F]{64}", pin):
+        pin = controller.get("expected_fingerprint", "")
+        if not isinstance(pin, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", pin.replace(":", "")):
             raise ConfigError("Disabling hostname checks requires an explicit controller SHA-256 pin")
     # Protect serves its search WebSocket port with its own certificate (7.3.x:
     # CN=unifi.local on 7443, CN=localhost on 7442), so it may carry its own trust.
@@ -333,7 +333,10 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
             raise ConfigError("Lab controller must be loopback")
     base = base or Path.cwd()
     if controller.get("search_ca_file"):
-        controller["search_ca_file"] = str((base or Path.cwd()) / Path(controller["search_ca_file"]).expanduser())
+        raw = controller["search_ca_file"]
+        if not isinstance(raw, str):
+            raise ConfigError("search_ca_file must be a file path")
+        controller["search_ca_file"] = str((base or Path.cwd()) / Path(raw).expanduser())
     for section, key in ((runtime, "state_dir"), (device, "management_password_file"),
                          (controller, "ca_file")):
         raw = section.get(key)
@@ -351,6 +354,8 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
                          (config["embeddings"], "bearer_token_file"),
                          (speech or {}, "api_key_file")):
         if section.get(key):
+            if not isinstance(section[key], str):
+                raise ConfigError(f"{key} must be a file path")
             p = (base / Path(section[key]).expanduser()).resolve()
             section[key] = str(p)
     database = config.get("database", {})
@@ -359,10 +364,17 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
     for section, key in ((database, "password_file"), (database, "sslrootcert"),
                          (config["embeddings"], "model_path")):
         if section.get(key):
+            if not isinstance(section[key], str):
+                raise ConfigError(f"{key} must be a file path")
             section[key] = str((base / Path(section[key]).expanduser()).resolve())
     for section in (config["inference"], config["embeddings"]):
         if "base_url" in section:
-            u = urlsplit(section["base_url"])
+            if not isinstance(section["base_url"], str):
+                raise ConfigError("Inference/embedding URLs must be HTTP(S), without credentials")
+            try:
+                u = urlsplit(section["base_url"])
+            except ValueError:
+                raise ConfigError("Inference/embedding URLs must be HTTP(S), without credentials") from None
             if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password:
                 raise ConfigError("Inference/embedding URLs must be HTTP(S), without credentials")
     if config["inference"].get("provider", "openai-compatible") not in {
@@ -396,6 +408,8 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         if nl_parser.get("api_key"):
             raise ConfigError("Use search.nl_parser.api_key_file instead of an inline API key")
         if nl_parser.get("api_key_file"):
+            if not isinstance(nl_parser["api_key_file"], str):
+                raise ConfigError("search.nl_parser.api_key_file must be a file path")
             nl_parser["api_key_file"] = str((base / Path(nl_parser["api_key_file"]).expanduser()).resolve())
         from .search import EmbeddingError as _NLParserError, validate_nl_parser_config
         try:
@@ -424,8 +438,11 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
         raise ConfigError("Enabled e5-session-v1 search requires a real embedding backend")
     from .deep_mode import DeepModeError, validate_config as validate_deep_config
     from .person_reid import PersonReIDError, validate_config as validate_person_reid_config
-    from .faces import checked_match_policy, policy_options
-    checked_match_policy(**policy_options(config))
+    from .faces import FaceStoreError, checked_match_policy, policy_options
+    try:
+        checked_match_policy(**policy_options(config))
+    except FaceStoreError as exc:
+        raise ConfigError(str(exc)) from None
     from .face_policy import FacePolicyError, recognition_policy, enhancement_policy
     try:
         # Check the existing runtime contracts without constructing a worker,

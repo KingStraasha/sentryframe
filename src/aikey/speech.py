@@ -20,6 +20,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from .face_policy import _local_ip
+
 
 class SpeechError(RuntimeError):
     """The speech backend configuration or its reply cannot produce a transcript."""
@@ -45,12 +47,7 @@ def _loopback(host: str | None) -> bool:
 
 
 def _private(host: str | None) -> bool:
-    try:
-        address = ipaddress.ip_address(host or "")
-    except ValueError:
-        return False
-    return address.is_private and not (address.is_loopback or address.is_link_local
-                                       or address.is_multicast or address.is_unspecified)
+    return _local_ip(host, allow_private=True, allow_loopback=False) is not None
 
 
 class SpeechProvider:
@@ -76,11 +73,14 @@ class SpeechProvider:
         self.base_url = base.rstrip("/")
         try:
             url = urlsplit(self.base_url)
-            if (url.scheme not in {"http", "https"} or not url.hostname or url.username
-                    or url.password or url.query or url.fragment
+            if (url.scheme not in {"http", "https"} or not url.hostname
+                    or url.username is not None or url.password is not None
+                    or url.query or url.fragment
                     or any(ch.isspace() or ch in "\\%" for ch in self.base_url)):
                 raise ValueError
-            port = url.port or (443 if url.scheme == "https" else 80)
+            if url.port is not None and not 1 <= url.port <= 65535:
+                raise ValueError
+            port = url.port if url.port is not None else (443 if url.scheme == "https" else 80)
         except (ValueError, TypeError) as exc:
             raise SpeechError("Invalid speech_to_text.base_url") from exc
         if self.provider == "openai":
@@ -153,12 +153,24 @@ class SpeechProvider:
                 raise SpeechError("Speech backend returned invalid segment times") from exc
             text = " ".join(item["text"].split())
             probability = item.get("no_speech_prob")
-            if not text or (type(probability) in {int, float} and probability >= _NO_SPEECH):
+            if probability is not None:
+                try:
+                    valid_prob = (type(probability) in {int, float}
+                                  and math.isfinite(probability)
+                                  and 0.0 <= probability <= 1.0)
+                except OverflowError:
+                    valid_prob = False
+                if not valid_prob:
+                    raise SpeechError("Speech backend returned invalid no_speech_prob")
+            if not text or (probability is not None and probability >= _NO_SPEECH):
                 continue
             if len(text) > _MAX_SEGMENT_TEXT:
                 text = text[:_MAX_SEGMENT_TEXT].rstrip() + " " + _UNCERTAIN
             begin = min(round(start * 1000), clip_ms)
-            segments.append((begin, max(begin, min(round(end * 1000), clip_ms)), text))
+            end_ms = min(round(end * 1000), clip_ms)
+            if end_ms <= begin:
+                continue
+            segments.append((begin, end_ms, text))
         # Three identical consecutive segments are a known Whisper hallucination
         # on silence or noise; report no speech rather than repeated text.
         for index in range(len(segments) - 2):

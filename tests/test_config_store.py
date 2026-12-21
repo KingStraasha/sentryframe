@@ -201,3 +201,19 @@ def test_history_directory_symlink_fails_before_configuration_replace(tmp_path):
         config_store.apply(snapshot.revision, {"device": {"name": "No write"}})
     assert config_path.read_bytes() == original
     assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize("faces_cfg", [
+    {"match_polcy": {"threshold": 0.5, "margin": 0.05}},
+    {"match_policy": "invalid"},
+    {"match_policy": {"threshold": 1.5, "margin": 0.05}},
+    "not-a-dict",
+])
+def test_validate_config_wraps_invalid_faces_policy_as_config_error(tmp_path, faces_cfg):
+    from aikey.config import ConfigError, validate_config
+
+    _, config_path = store(tmp_path)
+    raw = json.loads(config_path.read_text())
+    raw["faces"] = faces_cfg
+    with pytest.raises(ConfigError, match="face_match_policy_invalid"):
+        validate_config(raw, base=tmp_path)

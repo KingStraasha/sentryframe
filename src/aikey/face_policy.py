@@ -9,17 +9,55 @@ class FacePolicyError(ValueError):
     """Fixed policy failure, never a server address, name or embedding."""
 
 
-def _server(value, field):
+_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"))
+_TRANSLATION_NETWORKS = tuple(ipaddress.ip_network(value) for value in (
+    "64:ff9b::/96", "64:ff9b:1::/48"))
+
+
+def _local_ip(host, *, allow_private: bool = True, allow_loopback: bool = True):
+    if not isinstance(host, str) or not host or not host.isascii() or "%" in host:
+        return None
     try:
-        parsed = urlsplit(value) if isinstance(value, str) else None
-        address = ipaddress.ip_address(parsed.hostname or "") if parsed else None
-        valid = (parsed is not None and parsed.scheme == "http" and address is not None
-                 and (address.is_loopback or address.is_private) and parsed.path in {"", "/"}
-                 and not (parsed.query or parsed.fragment or parsed.username or parsed.password)
-                 and (parsed.port is None or 1 <= parsed.port <= 65535))
+        address = ipaddress.ip_address(host)
     except ValueError:
-        valid = False
-    if not valid:
+        return None
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.is_unspecified or address.is_multicast or address.is_link_local:
+        return None
+    if address.is_reserved and not address.is_loopback:
+        return None
+    if address.version == 6 and (address.sixtofour is not None or address.teredo is not None
+                                or any(address in net for net in _TRANSLATION_NETWORKS)):
+        return None
+    if allow_loopback and address.is_loopback:
+        return address
+    if allow_private and any(address.version == net.version and address in net for net in _PRIVATE_NETWORKS):
+        return address
+    return None
+
+
+def is_local_http_url(value) -> bool:
+    """Return True iff ``value`` is a strict local/private HTTP literal-IP URL."""
+    if (not isinstance(value, str) or not value or not value.isascii()
+            or any(ch.isspace() or ch in "\\%" for ch in value)):
+        return False
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except (ValueError, TypeError):
+        return False
+    return (parsed.scheme == "http"
+            and _local_ip(parsed.hostname) is not None
+            and parsed.path in {"", "/"}
+            and not parsed.query and not parsed.fragment
+            and parsed.username is None and parsed.password is None
+            and (port is None or 1 <= port <= 65535))
+
+
+def _server(value, field):
+    if not is_local_http_url(value):
         raise FacePolicyError(f"{field}.server must be a local HTTP server")
     return value.rstrip("/")
 

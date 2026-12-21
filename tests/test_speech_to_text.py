@@ -599,3 +599,63 @@ def test_speech_parse_rejects_extreme_nonfinite_and_bool_timestamps(bad_value, f
     with pytest.raises(SpeechError, match="invalid segment times"):
         provider.parse({"segments": [segment]}, 5000)
 
+
+@pytest.mark.parametrize("provider_name,base_url", [
+    ("openai-compatible", "http://169.254.169.254:8180/v1"),
+    ("openai-compatible", "http://0.0.0.0:8180/v1"),
+    ("openai-compatible", "http://[fe80::1]:8180/v1"),
+    ("openai-compatible", "http://[2002:0808:0808::1]:8180/v1"),
+    ("openai-compatible", "http://@127.0.0.1:8180/v1"),
+    ("openai-compatible", "http://127.0.0.1:0/v1"),
+    ("openai-compatible", "http://127.0.0.1:99999/v1"),
+    ("openai-compatible", "http://127.0.0.1:abc/v1"),
+    ("openai-compatible", "http://127.0.0.1:8180/v1\r\n"),
+    ("openai-compatible", "http://[127.0.0.1"),
+    ("openai", "https://api.openai.com:0/v1"),
+])
+def test_speech_provider_rejects_unsafe_or_malformed_urls(provider_name, base_url):
+    with pytest.raises(SpeechError):
+        SpeechProvider({"provider": provider_name, "model": "synthetic-whisper",
+                        "base_url": base_url, "local_network": True},
+                       lab=False, require_api_key=False)
+
+
+def test_speech_parse_drops_zero_duration_clamped_segments():
+    provider = SpeechProvider({"provider": "openai-compatible", "model": "synthetic-whisper",
+                               "base_url": "http://127.0.0.1:8178/v1"}, lab=True,
+                              require_api_key=False)
+    assert provider.parse({"segments": [
+        {"start": 5.0, "end": 6.0, "text": "past end"},
+        {"start": 6.5, "end": 7.0, "text": "also past"},
+        {"start": 1.0, "end": 2.0, "text": "kept"},
+    ]}, 5000) == [(1000, 2000, "kept")]
+
+
+@pytest.mark.parametrize("bad_prob", [float("nan"), float("inf"), -0.1, 1.1, "0.2", True])
+def test_speech_parse_rejects_invalid_no_speech_prob(bad_prob):
+    provider = SpeechProvider({"provider": "openai-compatible", "model": "synthetic-whisper",
+                               "base_url": "http://127.0.0.1:8178/v1"}, lab=True,
+                              require_api_key=False)
+    with pytest.raises(SpeechError, match="no_speech_prob"):
+        provider.parse({"segments": [
+            {"start": 0.0, "end": 1.0, "text": "hello", "no_speech_prob": bad_prob}
+        ]}, 5000)
+
+
+async def test_clipped_speech_camera_clamps_timestamps_to_wav_duration(controller, tmp_path):
+    controller.reply = {"segments": [
+        {"start": 1.0, "end": 2.0, "text": "inside"},
+        {"start": 5.0, "end": 6.0, "text": "beyond clip"},
+    ]}
+    settings = config(controller)
+    settings["worker"]["max_audio_ms"] = 4000
+    settings["worker"]["speech_clip_camera_ids"] = [CAMERA]
+    worker = JobProcessor(settings, tmp_path)
+    try:
+        await worker.handle(task(body={"end": START + 130_000}))
+    finally:
+        await worker.stop()
+    assert controller.callbacks[0]["payload"]["stt"] == [
+        {"startMs": START + 1000, "endMs": START + 2000, "text": "inside"}
+    ]
+

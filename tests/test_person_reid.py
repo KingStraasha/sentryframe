@@ -871,3 +871,20 @@ def test_person_reid_embedding_response_model_pinning():
     assert model == reid_server.REID_MODEL and len(vec) == 1024
     with pytest.raises(person_reid.PersonReIDError, match="model changed"):
         person_reid.embedding_response(raw, expected_model=reid_server.CLIP_REID_MODEL)
+
+
+@pytest.mark.parametrize("server_url", [
+    "http://169.254.169.254:8180",
+    "http://0.0.0.0:8180",
+    "http://[fe80::1]:8180",
+    "http://[2002:0808:0808::1]:8180",
+    "http://@127.0.0.1:8180",
+    "http://127.0.0.1:0",
+    "http://127.0.0.1:99999",
+    "http://127.0.0.1:abc",
+    "http://127.0.0.1:8180\r\n",
+    "http://[127.0.0.1",
+])
+def test_person_reid_rejects_unsafe_or_malformed_server_urls(server_url):
+    with pytest.raises(person_reid.PersonReIDError, match="local HTTP server"):
+        person_reid.validate_config({"server": server_url})

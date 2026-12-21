@@ -861,15 +861,19 @@ class JobProcessor:
     def _face_config(self, value, state_root):
         """Local-only face recognition for explicitly listed cameras (#20)."""
         from .face_policy import FacePolicyError, recognition_policy
-        from .faces import policy_options
+        from .faces import FaceStoreError, policy_options
         try:
             checked = recognition_policy(value)
         except FacePolicyError as exc:
             raise WorkerError(str(exc)) from exc
         if checked is None:
             return None
+        try:
+            store = FaceStore(state_root, **policy_options(self.config))
+        except FaceStoreError as exc:
+            raise WorkerError(str(exc)) from exc
         return {"url": checked["server"] + "/v1/faces", "cameras": frozenset(checked["camera_ids"]),
-                "max_faces": checked["max_faces"], "store": FaceStore(state_root, **policy_options(self.config)),
+                "max_faces": checked["max_faces"], "store": store,
                 "native": (_native_face_cameras(state_root)
                            if checked["native_face_cameras"] == "skip" else frozenset()),
                 "counts": {"skipped_native_face_camera": 0, "processed": 0}}
@@ -2746,7 +2750,13 @@ class JobProcessor:
                 break
         clip_ms = job.payload["end"] - job.payload["start"]
         wav = await self._audio(data)
-        segments, synthetic = await self._transcribe(wav, clip_ms)
+        effective_clip_ms = (min(clip_ms, self.max_audio_ms)
+                             if job.payload["camera"] in self.speech_clip_cameras
+                             else clip_ms)
+        wav_ms = _wav_duration_ms(wav)
+        if wav_ms > 0:
+            effective_clip_ms = max(1, min(effective_clip_ms, wav_ms))
+        segments, synthetic = await self._transcribe(wav, effective_clip_ms)
         # The whole-clip row is the key's own and is bounded to the requested
         # event, while a model's timestamps are reported as the model gave them.
         if synthetic:

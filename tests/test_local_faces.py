@@ -506,3 +506,14 @@ def test_match_policy_never_leaks_enrolled_names_for_strangers(tmp_path):
     inverted = [-v for v in ALICE]
     assert store.match(inverted, embedding_space=space) == (None, [])
 
+
+def test_policy_options_rejects_unknown_keys():
+    from aikey.faces import policy_options
+
+    with pytest.raises(FaceStoreError, match="face_match_policy_invalid"):
+        policy_options({"faces": {"match_polcy": {"threshold": 0.5, "margin": 0.05}}})
+    assert policy_options({"faces": {}}) == {}
+    assert policy_options({"faces": {"match_policy": {"threshold": 0.5, "margin": 0.05}}}) == {
+        "match_policy": {"threshold": 0.5, "margin": 0.05}
+    }
+
