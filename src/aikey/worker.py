@@ -1305,10 +1305,18 @@ class JobProcessor:
             window_ms = min(self.max_video_duration_ms, _DESCRIBE_EXPORT_SPAN_MS)
             window_end = min(body['end'], anchor + max(1, window_ms // 2))
             window_start = max(body['start'], window_end - window_ms)
-            body['_caption_window'] = [window_start, window_end]
             if '_index' in body:
-                body['_index'] = [target for target in body['_index']
-                                  if window_start <= target[1] <= window_end]
+                original_index = body['_index']
+                filtered = [target for target in original_index
+                            if window_start <= target[1] <= window_end]
+                if original_index and not filtered:
+                    anchor = min(target[1] for target in original_index)
+                    window_end = min(body['end'], anchor + max(1, window_ms // 2))
+                    window_start = max(body['start'], window_end - window_ms)
+                    filtered = [target for target in original_index
+                                if window_start <= target[1] <= window_end]
+                body['_index'] = filtered
+            body['_caption_window'] = [window_start, window_end]
             media = [(kind, _with_interval(url, window_start, window_end))
                      for kind, url in media]
         normalized = {"operation": "recognizeKeyFrames", "payload": body,
@@ -3233,6 +3241,10 @@ class JobProcessor:
                 moments = sorted(set(job.payload["keyMoments"]))
                 if window is not None:
                     moments = [ts for ts in moments if window[0] <= ts <= window[1]]
+                    if not moments:
+                        moments = sorted({target[1]
+                                          for target in decode_job.payload.get("_index", [])
+                                          if window[0] <= target[1] <= window[1]})
                 data, headers, url, narrowed = await JobProcessor._fetch_adaptive(
                     self, url, kind, anchors=moments)
                 if narrowed is not None:
