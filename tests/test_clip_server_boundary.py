@@ -322,3 +322,12 @@ async def test_cleanup_waits_for_abandoned_failing_encoder_thread():
             await asyncio.wait_for(closing, 2)
         await c.close()
         await asyncio.gather(request, return_exceptions=True)
+
+
+def test_preprocess_extreme_aspect_ratio_is_bounded():
+    numpy = pytest.importorskip("numpy")
+    PIL = pytest.importorskip("PIL.Image")
+    wide = PIL.new("RGB", (3840, 1), (100, 150, 200))
+    out = clip_server.preprocess(wide)
+    assert out.shape == (3, 224, 224)
+    assert numpy.all(numpy.isfinite(out))

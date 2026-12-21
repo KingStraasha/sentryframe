@@ -27,6 +27,8 @@ from .multipart_input import read_part
 
 
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
+_MAX_IMAGE_SIDE = 8192
+_MAX_IMAGE_PIXELS = 40_000_000
 _MAX_REGION_BYTES = 65536
 _MAX_TEXTS = 8
 _MAX_TEXT_CHARS = 1024
@@ -69,14 +71,20 @@ def preprocess(picture):
     """CLIP's own preprocessing: shortest side 224 bicubic, center crop, normalize."""
     import numpy
     from PIL import Image
-    picture = picture.convert("RGB")
     width, height = picture.size
-    scale = _SIZE / min(width, height)
-    picture = picture.resize((max(_SIZE, round(width * scale)), max(_SIZE, round(height * scale))),
-                             Image.Resampling.BICUBIC)
-    width, height = picture.size
-    left, top = (width - _SIZE) // 2, (height - _SIZE) // 2
-    picture = picture.crop((left, top, left + _SIZE, top + _SIZE))
+    if width <= 0 or height <= 0:
+        raise InputError("Invalid image dimensions")
+    # Center-crop in source coordinates before resizing so extreme aspect ratios
+    # (e.g. 3840x1) allocate O(224x224) instead of hundreds of megabytes.
+    if width >= height:
+        side = float(height)
+        left = (width - side) / 2.0
+        crop_box = (left, 0.0, left + side, side)
+    else:
+        side = float(width)
+        top = (height - side) / 2.0
+        crop_box = (0.0, top, side, top + side)
+    picture = picture.convert("RGB").resize((_SIZE, _SIZE), Image.Resampling.BICUBIC, box=crop_box)
     pixels = numpy.asarray(picture, dtype=numpy.float32) / 255.0
     pixels = (pixels - numpy.array(_MEAN, dtype=numpy.float32)) / numpy.array(_STD, dtype=numpy.float32)
     return pixels.transpose(2, 0, 1)
@@ -123,6 +131,11 @@ def onnx_encoders(model_dir: str, *, threads: int = 4) -> tuple[TextEncoder, Ima
     def encode_image(jpeg, regions):
         try:
             with Image.open(io.BytesIO(jpeg)) as picture:
+                if (picture.format != "JPEG"
+                        or picture.width <= 0 or picture.height <= 0
+                        or max(picture.size) > _MAX_IMAGE_SIDE
+                        or picture.width * picture.height > _MAX_IMAGE_PIXELS):
+                    raise InputError("JPEG required")
                 picture.load()
                 width, height = picture.size
                 crops = []
@@ -131,7 +144,9 @@ def onnx_encoders(model_dir: str, *, threads: int = 4) -> tuple[TextEncoder, Ima
                            max(int(x1 * width) + 1, round(x2 * width)),
                            max(int(y1 * height) + 1, round(y2 * height)))
                     crops.append(preprocess(picture.crop(box)))
-        except (OSError, ValueError) as exc:
+        except InputError:
+            raise
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
             raise InputError("Unreadable JPEG") from exc
         batch = numpy.stack(crops).astype(numpy.float32)
         return vision.run(["image_embeds"], {"pixel_values": batch})[0].tolist()

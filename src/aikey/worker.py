@@ -826,6 +826,7 @@ class JobProcessor:
             raise WorkerError(str(exc)) from exc
         self.person_reid_counts = {"embeddings": 0, "embedding_failures": 0,
                                    "segments": 0, "segment_failures": 0}
+        self._person_reid_model: str | None = None
         # Deep-mode work; counts only, no identifiers or text.
         self.deep_counts = {"embed_tasks": 0, "crops_embedded": 0, "crops_failed": 0,
                             "describe_tasks": 0, "described": 0, "labels": 0, "export_windows": 0}
@@ -3249,7 +3250,11 @@ class JobProcessor:
                 if response.status != 200:
                     raise WorkerError("Person ReID server returned an error")
                 raw = await self._read_response(response, 262144)
-            vector = person_reid.embedding_response(raw)
+            model, vector = person_reid.parse_embedding_response(
+                raw, expected_model=self._person_reid_model
+            )
+            if self._person_reid_model is None:
+                self._person_reid_model = model
         except (WorkerError, person_reid.PersonReIDError, aiohttp.ClientError,
                 asyncio.TimeoutError, ValueError, TypeError):
             self.person_reid_counts["embedding_failures"] += 1

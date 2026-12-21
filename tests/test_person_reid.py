@@ -596,3 +596,278 @@ def test_segment_video_validation_rejections(mock_services, tmp_path):
     )
     with pytest.raises(WorkerError):
         no_reid._normalize(_segment_command())
+
+
+# --- Batch B regression tests (H3, H4, H5, M4, M5) ---------------------------
+
+def _huge_declared_jpeg(width=20000, height=20000) -> bytes:
+    """Minimal JPEG bytes declaring large SOF0 dimensions without huge payload."""
+    sof0 = (
+        b"\xff\xc0\x00\x11\x08"
+        + height.to_bytes(2, "big")
+        + width.to_bytes(2, "big")
+        + b"\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+    )
+    return b"\xff\xd8" + sof0 + b"\xff\xd9"
+
+
+class _FakeReidServerModels:
+    reid_model = reid_server.REID_MODEL
+
+    def __init__(self, reid_fn=None, seg_fn=None):
+        self.reid = object()
+        self.segmenter = object()
+        self._reid_fn = reid_fn or (lambda _jpeg: _unit_1024())
+        self._seg_fn = seg_fn or (lambda _jpeg: [])
+
+    def reidentify(self, jpeg):
+        return self._reid_fn(jpeg)
+
+    def segment(self, jpeg):
+        return self._seg_fn(jpeg)
+
+
+@pytest.mark.parametrize("path", ["/v1/reid", "/v1/segment"])
+async def test_reid_server_cancelled_waiter_cannot_overlap_threads(path):
+    import asyncio
+    import threading
+    from aiohttp import FormData
+    from aiohttp.test_utils import TestClient, TestServer
+
+    loop = asyncio.get_running_loop()
+    started, second_started = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    handlers, calls = asyncio.Queue(), []
+    sample = _make_jpeg((64, 64))
+
+    def locked(_jpeg):
+        calls.append(1)
+        loop.call_soon_threadsafe((started if len(calls) == 1 else second_started).set)
+        release.wait(5)
+        return _unit_1024() if path == "/v1/reid" else []
+
+    @web.middleware
+    async def capture(request, handler):
+        if request.path == path:
+            handlers.put_nowait(request.task)
+        return await handler(request)
+
+    def make_form():
+        data = FormData()
+        data.add_field("image", sample, filename="f.jpg", content_type="image/jpeg")
+        return data
+
+    app = reid_server.build_app(_FakeReidServerModels(reid_fn=locked, seg_fn=locked))
+    app.middlewares.append(capture)
+    async with TestClient(TestServer(app)) as c:
+        first = asyncio.create_task(c.post(path, data=make_form()))
+        handler = await asyncio.wait_for(handlers.get(), 2)
+        second = None
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            handler.cancel()
+            await asyncio.sleep(0.02)
+            handler.cancel()
+            second = asyncio.create_task(c.post(path, data=make_form()))
+            await asyncio.wait_for(handlers.get(), 2)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(second_started.wait(), 0.15)
+            assert calls == [1]
+        finally:
+            release.set()
+            await asyncio.gather(first, *([second] if second else []), return_exceptions=True)
+        assert second is not None and (await second).status == 200 and calls == [1, 1]
+
+
+async def test_reid_server_cleanup_drains_abandoned_failing_thread():
+    import asyncio
+    import threading
+    from aiohttp import FormData
+    from aiohttp.test_utils import TestClient, TestServer
+
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    handlers = asyncio.Queue()
+
+    def failing(_jpeg):
+        loop.call_soon_threadsafe(started.set)
+        release.wait(5)
+        raise RuntimeError("private fixture")
+
+    @web.middleware
+    async def capture(request, handler):
+        handlers.put_nowait(request.task)
+        return await handler(request)
+
+    app = reid_server.build_app(_FakeReidServerModels(reid_fn=failing))
+    app.middlewares.append(capture)
+    c = TestClient(TestServer(app))
+    await c.start_server()
+    data = FormData()
+    data.add_field("image", _make_jpeg((64, 64)), filename="f.jpg", content_type="image/jpeg")
+    request = asyncio.create_task(c.post("/v1/reid", data=data))
+    closing = None
+    try:
+        handler = await asyncio.wait_for(handlers.get(), 2)
+        await asyncio.wait_for(started.wait(), 2)
+        handler.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+        closing = asyncio.create_task(c.close())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(closing), 0.1)
+    finally:
+        release.set()
+        if closing is not None:
+            await asyncio.wait_for(closing, 2)
+        await c.close()
+        await asyncio.gather(request, return_exceptions=True)
+
+
+@pytest.mark.parametrize("fields", [
+    (("image", _make_jpeg()), ("image", _make_jpeg())),
+    (("image", _make_jpeg()), ("unknown", "x" * 1024)),
+])
+async def test_reid_server_duplicate_or_unknown_multipart_rejected(fields):
+    from aiohttp import FormData
+    from aiohttp.test_utils import TestClient, TestServer
+
+    form = FormData()
+    for name, value in fields:
+        form.add_field(name, value, filename="fixture" if isinstance(value, bytes) else None)
+    async with TestClient(TestServer(reid_server.build_app(_FakeReidServerModels()))) as c:
+        response = await c.post("/v1/reid", data=form)
+        assert response.status == 400 and await response.json() == {"error": "invalid_request"}
+
+
+@pytest.mark.parametrize("wire,content_type", [
+    (b"broken", "multipart/form-data"),
+    (b"--fixture\r\nbad header\r\n\r\nx\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+    (b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n'
+     b"Content-Transfer-Encoding: base64\r\n\r\n\xff\xd8\xffabc\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+    (b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n'
+     b"Content-Encoding: gzip\r\n\r\n\xff\xd8\xffabc\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+    (b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n'
+     b"Content-Type: multipart/mixed; boundary=nested\r\n\r\n--nested--\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+])
+async def test_reid_server_malformed_encoded_or_nested_multipart_rejected(wire, content_type):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async with TestClient(TestServer(reid_server.build_app(_FakeReidServerModels()))) as c:
+        response = await c.post("/v1/segment", data=wire, headers={"Content-Type": content_type})
+        assert response.status == 400 and await response.json() == {"error": "invalid_request"}
+
+
+async def test_reid_server_streaming_image_rejected_before_sender_finishes(monkeypatch):
+    import asyncio
+    from aiohttp.test_utils import TestClient, TestServer
+
+    monkeypatch.setattr(reid_server, "_MAX_IMAGE_BYTES", 1024)
+    release, sent = asyncio.Event(), asyncio.Event()
+
+    async def upload():
+        yield b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n\r\n'
+        yield b"\xff\xd8\xff" + b"x" * 32768
+        sent.set()
+        await release.wait()
+        yield b"\r\n--fixture--\r\n"
+
+    async with TestClient(TestServer(reid_server.build_app(_FakeReidServerModels()))) as c:
+        request = asyncio.create_task(c.post(
+            "/v1/reid", data=upload(),
+            headers={"Content-Type": "multipart/form-data; boundary=fixture"},
+        ))
+        try:
+            await asyncio.wait_for(sent.wait(), 2)
+            response = await asyncio.wait_for(asyncio.shield(request), 0.5)
+            assert response.status == 400 and await response.json() == {"error": "invalid_request"}
+            assert not release.is_set()
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+
+
+def test_reid_server_open_jpeg_rejects_huge_and_corrupt_images():
+    with pytest.raises(reid_server.InputError):
+        reid_server._open_jpeg(_huge_declared_jpeg(20000, 20000))
+    with pytest.raises(reid_server.InputError):
+        reid_server._open_jpeg(b"\xff\xd8\xffnot-a-valid-jpeg")
+
+
+def test_reid_server_decode_segments_caps_contour_calls():
+    calls = []
+    boxes = [[10, 10, 100, 100, 0.5 + i * 0.02] for i in range(20)]
+    labels = [0] * 20
+    masks = [object()] * 20
+
+    def contour_fn(*_args, **_kwargs):
+        calls.append(1)
+        return [[10, 10], [100, 10], [100, 100]]
+
+    results = reid_server.decode_segments(
+        boxes, labels, masks, 1920, 1080, max_persons=8, contour_fn=contour_fn
+    )
+    assert len(results) == 8
+    assert len(calls) == 8
+    assert results[0]["score"] >= results[-1]["score"]
+
+
+def test_reid_server_rejects_non_finite_boxes_and_labels():
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert reid_server.unletterbox_box(bad, 10, 100, 100, 640, 480) is None
+        assert reid_server.unletterbox_box(10, bad, 100, 100, 640, 480) is None
+        assert reid_server.unletterbox_box(10, 10, bad, 100, 640, 480) is None
+        assert reid_server.unletterbox_box(10, 10, 100, bad, 640, 480) is None
+    boxes = [
+        [10, 10, 100, 100, 0.9],
+        [10, 10, 100, 100, 0.9],
+        [10, 10, float("nan"), 100, 0.9],
+        [10, 10, float("inf"), 100, 0.9],
+    ]
+    labels = [float("nan"), float("inf"), 0, 0]
+    masks = [object()] * 4
+    assert reid_server.decode_segments(
+        boxes, labels, masks, 640, 480, contour_fn=lambda *a, **k: None
+    ) == []
+
+
+@pytest.mark.parametrize("encoder,wrong_len", [
+    ("retail-0288", 128),
+    ("retail-0288", 512),
+    ("clip-reid", 256),
+])
+def test_reid_server_reidentify_rejects_wrong_native_dim_and_multi_output(encoder, wrong_len):
+    np = pytest.importorskip("numpy")
+    fake = object.__new__(reid_server.Models)
+    fake.reid_encoder = encoder
+    fake.reid_native_dim = reid_server.REID_NATIVE_DIMENSIONS[encoder]
+    fake.reid_w = 128
+    fake.reid_h = 256
+    fake.reid_input = "in"
+    fake.reid = lambda _feed: {"out": np.ones((1, wrong_len), dtype=np.float32)}
+    with pytest.raises(ValueError, match="dimension mismatch"):
+        fake.reidentify(_make_jpeg((64, 128)))
+
+    fake.reid = lambda _feed: {
+        "out1": np.ones((1, fake.reid_native_dim), dtype=np.float32),
+        "out2": np.ones((1, fake.reid_native_dim), dtype=np.float32),
+    }
+    with pytest.raises(ValueError, match="multiple outputs"):
+        fake.reidentify(_make_jpeg((64, 128)))
+
+
+def test_person_reid_embedding_response_model_pinning():
+    raw = json.dumps({
+        "embedding": _unit_1024(3.0, 4.0),
+        "model": reid_server.REID_MODEL,
+        "dim": 1024,
+    }).encode()
+    assert len(person_reid.embedding_response(raw, expected_model=reid_server.REID_MODEL)) == 1024
+    model, vec = person_reid.parse_embedding_response(raw, expected_model=reid_server.REID_MODEL)
+    assert model == reid_server.REID_MODEL and len(vec) == 1024
+    with pytest.raises(person_reid.PersonReIDError, match="model changed"):
+        person_reid.embedding_response(raw, expected_model=reid_server.CLIP_REID_MODEL)

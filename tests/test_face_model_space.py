@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from io import BytesIO
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -194,7 +195,11 @@ def test_model_digest_uses_bytes_not_path(tmp_path):
 def test_opencv_adapter_refuses_changed_model_bytes_without_real_inference(tmp_path, monkeypatch, phase):
     import sys
     import numpy
+    from PIL import Image
     from aikey.face_server import ImageError, opencv_analyzer
+    buffer = BytesIO()
+    Image.new("RGB", (64, 64), (10, 20, 30)).save(buffer, "JPEG")
+    jpeg = buffer.getvalue()
     detector, recognizer = tmp_path / 'detector', tmp_path / 'recognizer'
     detector.write_bytes(b'FICTIONAL-DETECTOR')
     recognizer.write_bytes(b'FICTIONAL-RECOGNIZER')
@@ -220,7 +225,7 @@ def test_opencv_adapter_refuses_changed_model_bytes_without_real_inference(tmp_p
         if phase == 'detector_before':
             detector.write_bytes(b'FICTIONAL-REPLACEMENT')
         with pytest.raises(ImageError, match='^Face model changed (after loading|during analysis)$'):
-            analyze(b'FICTIONAL', None)
+            analyze(jpeg, None)
 
 
 @pytest.mark.parametrize('raw_space', [None, True, '', 'a' * 63, 'A' * 64, ['a' * 64]])

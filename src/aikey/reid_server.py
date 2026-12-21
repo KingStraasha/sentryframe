@@ -30,12 +30,15 @@ CLIP_REID_INPUT_H = 256
 CLIP_REID_INPUT_W = 128
 SEGMENT_MODEL = "instance-segmentation-person-0007"
 REID_DIMENSIONS = 1024
+REID_NATIVE_DIMENSIONS = {"retail-0288": 256, "clip-reid": 512}
 SEGMENT_INPUT_W = 544
 SEGMENT_INPUT_H = 320
 SEGMENT_THRESHOLD = 0.5
 MAX_PERSONS = 8
 MAX_CONTOUR_POINTS = 128
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
+_MAX_IMAGE_SIDE = 8192
+_MAX_IMAGE_PIXELS = 40_000_000
 _LETTERBOX_FILL = 114
 _PERSON_CLASS = 0
 _IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -117,11 +120,15 @@ def unletterbox_box(
     target_h: int = SEGMENT_INPUT_H,
 ) -> list[int] | None:
     """Map a box from the letterboxed input plane to original 0..1000 per-mille [x,y,w,h]."""
+    coords = (float(x1), float(y1), float(x2), float(y2))
+    if not all(math.isfinite(v) for v in coords):
+        return None
+    x1, y1, x2, y2 = coords
     scale, _, _, pad_x, pad_y = letterbox_geometry(orig_w, orig_h, target_w, target_h)
-    px1 = _clamp((float(x1) - pad_x) / scale, 0.0, float(orig_w))
-    py1 = _clamp((float(y1) - pad_y) / scale, 0.0, float(orig_h))
-    px2 = _clamp((float(x2) - pad_x) / scale, 0.0, float(orig_w))
-    py2 = _clamp((float(y2) - pad_y) / scale, 0.0, float(orig_h))
+    px1 = _clamp((x1 - pad_x) / scale, 0.0, float(orig_w))
+    py1 = _clamp((y1 - pad_y) / scale, 0.0, float(orig_h))
+    px2 = _clamp((x2 - pad_x) / scale, 0.0, float(orig_w))
+    py2 = _clamp((y2 - pad_y) / scale, 0.0, float(orig_h))
     if px2 <= px1 or py2 <= py1:
         return None
     mx1 = int(round(_clamp(px1 * 1000.0 / orig_w, 0.0, 1000.0)))
@@ -201,8 +208,7 @@ def extract_contour_points(
     valid = canvas[pad_y:pad_y + new_h, pad_x:pad_x + new_w]
     if valid.size == 0 or not np.any(valid):
         return None
-    full_mask = cv2.resize(valid, (orig_w, orig_h), interpolation=cv2.INTER_NEAREST)
-    contours, _ = cv2.findContours(full_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours, _ = cv2.findContours(valid, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return None
     largest = max(contours, key=cv2.contourArea)
@@ -216,8 +222,8 @@ def extract_contour_points(
         return None
     pts = [
         [
-            int(round(_clamp(float(p[0][0]) * 1000.0 / orig_w, 0.0, 1000.0))),
-            int(round(_clamp(float(p[0][1]) * 1000.0 / orig_h, 0.0, 1000.0))),
+            int(round(_clamp(float(p[0][0]) * 1000.0 / new_w, 0.0, 1000.0))),
+            int(round(_clamp(float(p[0][1]) * 1000.0 / new_h, 0.0, 1000.0))),
         ]
         for p in approx
     ]
@@ -240,25 +246,39 @@ def decode_segments(
     """Decode model outputs ``(boxes, labels, masks)`` into 0..1000 per-mille person segments."""
     if contour_fn is None:
         contour_fn = extract_contour_points
-    candidates: list[dict] = []
+    pending: list[tuple[float, list[int], Any, tuple[float, float, float, float]]] = []
     count = min(len(boxes), len(labels), len(masks))
     for i in range(count):
-        label = int(labels[i])
-        if label != _PERSON_CLASS:
+        raw_label = labels[i]
+        if hasattr(raw_label, "item") and not isinstance(raw_label, (int, float, bool)):
+            raw_label = raw_label.item()
+        if type(raw_label) is bool or not _finite_number(raw_label):
+            continue
+        if int(raw_label) != _PERSON_CLASS:
             continue
         box = boxes[i]
         if len(box) < 5:
             continue
-        x1, y1, x2, y2, score = (float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(box[4]))
-        if not (math.isfinite(score) and threshold <= score <= 1.0):
+        try:
+            x1, y1, x2, y2, score = (
+                float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(box[4])
+            )
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if (not all(math.isfinite(v) for v in (x1, y1, x2, y2, score))
+                or not (threshold <= score <= 1.0)):
             continue
         bbox = unletterbox_box(x1, y1, x2, y2, orig_w, orig_h, target_w, target_h)
         if bbox is None:
             continue
+        pending.append((score, bbox, masks[i], (x1, y1, x2, y2)))
+    pending.sort(key=lambda item: item[0], reverse=True)
+    candidates: list[dict] = []
+    for score, bbox, mask, box_in_plane in pending[:max_persons]:
         raw_contour = None
         try:
             raw_contour = contour_fn(
-                masks[i], (x1, y1, x2, y2), orig_w, orig_h,
+                mask, box_in_plane, orig_w, orig_h,
                 target_w=target_w, target_h=target_h,
             )
         except Exception:
@@ -272,8 +292,7 @@ def decode_segments(
             "objectType": "person",
             "score": round(score, 6),
         })
-    candidates.sort(key=lambda item: item["score"], reverse=True)
-    return candidates[:max_persons]
+    return candidates
 
 
 def reid_pixels(picture: Any, width: int = 128, height: int = 256):
@@ -317,6 +336,25 @@ def letterbox_pixels(
     canvas = np.full((target_h, target_w, 3), _LETTERBOX_FILL, dtype=np.float32)
     canvas[pad_y:pad_y + new_h, pad_x:pad_x + new_w] = bgr
     return canvas.transpose(2, 0, 1)[None].copy()
+
+
+def _open_jpeg(jpeg: bytes):
+    """Validate JPEG header/dimensions before full decode and return an RGB Image."""
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(jpeg)) as picture:
+            if (picture.format != "JPEG"
+                    or picture.width <= 0 or picture.height <= 0
+                    or max(picture.size) > _MAX_IMAGE_SIDE
+                    or picture.width * picture.height > _MAX_IMAGE_PIXELS):
+                raise InputError("JPEG image required")
+            picture.load()
+            return picture.convert("RGB")
+    except InputError:
+        raise
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise InputError("Unreadable JPEG") from exc
 
 
 class Models:
@@ -374,6 +412,21 @@ class Models:
             self.reid = core.compile_model(reid_ir, device)
             self.reid_input = self.reid.input(0)
 
+        reid_outputs = list(self.reid.outputs)
+        if len(reid_outputs) != 1:
+            raise ValueError(f"Expected single ReID output, got {len(reid_outputs)}")
+        expected_dim = REID_NATIVE_DIMENSIONS[reid_encoder]
+        self.reid_native_dim = expected_dim
+        out_shape = getattr(reid_outputs[0], "partial_shape", None)
+        if out_shape is not None and getattr(out_shape, "is_static", False):
+            total = 1
+            for dim_val in list(out_shape):
+                total *= int(dim_val.get_length() if hasattr(dim_val, "get_length") else dim_val)
+            if total != expected_dim:
+                raise ValueError(
+                    f"ReID encoder {reid_encoder} expected {expected_dim} outputs, got {total}"
+                )
+
         self.segmenter = core.compile_model(str(seg_xml), device)
         self.segmenter_input = self.segmenter.input(0)
         seg_shape = list(self.segmenter_input.shape)
@@ -381,25 +434,27 @@ class Models:
         self.seg_w = int(seg_shape[3]) if len(seg_shape) == 4 and seg_shape[3] > 0 else SEGMENT_INPUT_W
 
     def reidentify(self, jpeg: bytes) -> list[float]:
-        from PIL import Image
-
-        with Image.open(BytesIO(jpeg)) as picture:
-            rgb = picture.convert("RGB")
-            if getattr(self, "reid_encoder", "retail-0288") == "clip-reid":
-                pixels = clip_reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
-            else:
-                pixels = reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
+        rgb = _open_jpeg(jpeg)
+        encoder = getattr(self, "reid_encoder", "retail-0288")
+        if encoder == "clip-reid":
+            pixels = clip_reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
+        else:
+            pixels = reid_pixels(rgb, width=self.reid_w, height=self.reid_h)
         outputs = self.reid({self.reid_input: pixels})
+        if len(outputs) != 1:
+            raise ValueError("ReID model returned multiple outputs")
         raw_vector = next(iter(outputs.values())).reshape(-1)
+        expected_dim = getattr(self, "reid_native_dim", REID_NATIVE_DIMENSIONS.get(encoder))
+        if expected_dim is None or len(raw_vector) != expected_dim:
+            raise ValueError(
+                f"ReID output dimension mismatch: expected {expected_dim}, got {len(raw_vector)}"
+            )
         return pad_embedding(raw_vector, dim=REID_DIMENSIONS)
 
     def segment(self, jpeg: bytes) -> list[dict]:
-        from PIL import Image
-
-        with Image.open(BytesIO(jpeg)) as picture:
-            rgb = picture.convert("RGB")
-            orig_w, orig_h = rgb.size
-            pixels = letterbox_pixels(rgb, target_w=self.seg_w, target_h=self.seg_h)
+        rgb = _open_jpeg(jpeg)
+        orig_w, orig_h = rgb.size
+        pixels = letterbox_pixels(rgb, target_w=self.seg_w, target_h=self.seg_h)
         outputs = self.segmenter({self.segmenter_input: pixels})
         port_outputs = [outputs[port] for port in self.segmenter.outputs]
         if len(port_outputs) < 3:
@@ -418,29 +473,18 @@ class Models:
 
 async def read_image(request: Any) -> bytes:
     """Read a bounded JPEG upload from multipart field ``image``."""
-    if not (request.content_type or "").startswith("multipart/"):
+    from aiohttp import BodyPartReader
+
+    from .multipart_input import read_part
+
+    if request.content_type != "multipart/form-data":
         raise InputError("multipart/form-data required")
     reader = await request.multipart()
     data = None
-    while True:
-        part = await reader.next()
-        if part is None:
-            break
-        if part.name != "image":
-            continue
-        if data is not None:
-            raise InputError("duplicate image part")
-        chunks = []
-        total = 0
-        while True:
-            chunk = await part.read_chunk(65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > _MAX_IMAGE_BYTES:
-                raise InputError("image exceeds maximum size")
-            chunks.append(chunk)
-        data = b"".join(chunks)
+    while (part := await reader.next()) is not None:
+        if not isinstance(part, BodyPartReader) or part.name != "image" or data is not None:
+            raise InputError("Unexpected or repeated part")
+        data = await read_part(part, _MAX_IMAGE_BYTES)
     if not data or len(data) < 3 or data[:3] != b"\xff\xd8\xff":
         raise InputError("JPEG image required")
     return data
@@ -448,6 +492,7 @@ async def read_image(request: Any) -> bytes:
 
 def build_app(models: Any):
     from aiohttp import web
+    from aiohttp.http_exceptions import BadHttpMessage
 
     counters = {
         "reid_requests": 0,
@@ -459,9 +504,41 @@ def build_app(models: Any):
         "rejected": 0,
     }
     lock = asyncio.Lock()
+    operations = set()
 
     def unavailable() -> web.Response:
         return web.json_response({"error": "model_unavailable"}, status=503)
+
+    async def run_owned(request, function, args, fail_counter):
+        # The owning task, not its HTTP waiter, holds the OpenVINO lock until
+        # the non-cancellable worker thread finishes. Repeated waiter
+        # cancellation cannot release the lock early or overlap inference calls.
+        async with lock:
+            if request.transport is None or request.transport.is_closing():
+                return None, web.Response(status=499)
+            try:
+                return await asyncio.to_thread(function, *args), None
+            except InputError:
+                counters["rejected"] += 1
+                return None, web.json_response({"error": "invalid_input"}, status=400)
+            except Exception:
+                counters[fail_counter] += 1
+                return None, web.json_response({"error": "inference_failed"}, status=500)
+
+    def completed(work):
+        operations.discard(work)
+        if not work.cancelled():
+            work.exception()  # Observe completion even after the client left.
+
+    async def run(request, function, args, fail_counter):
+        work = asyncio.create_task(run_owned(request, function, args, fail_counter))
+        operations.add(work)
+        work.add_done_callback(completed)
+        return await asyncio.shield(work)
+
+    async def drain(_app):
+        if operations:
+            await asyncio.shield(asyncio.gather(*tuple(operations), return_exceptions=True))
 
     async def reid(request: web.Request) -> web.Response:
         counters["reid_requests"] += 1
@@ -469,15 +546,12 @@ def build_app(models: Any):
             return unavailable()
         try:
             jpeg = await read_image(request)
-        except InputError:
+        except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
             counters["rejected"] += 1
             return web.json_response({"error": "invalid_request"}, status=400)
-        try:
-            async with lock:
-                vector = await asyncio.to_thread(models.reidentify, jpeg)
-        except Exception:
-            counters["reid_failed"] += 1
-            return web.json_response({"error": "inference_failed"}, status=500)
+        vector, error = await run(request, models.reidentify, (jpeg,), "reid_failed")
+        if error is not None:
+            return error
         counters["reid_succeeded"] += 1
         return web.json_response({
             "embedding": vector,
@@ -491,15 +565,12 @@ def build_app(models: Any):
             return unavailable()
         try:
             jpeg = await read_image(request)
-        except InputError:
+        except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
             counters["rejected"] += 1
             return web.json_response({"error": "invalid_request"}, status=400)
-        try:
-            async with lock:
-                results = await asyncio.to_thread(models.segment, jpeg)
-        except Exception:
-            counters["segment_failed"] += 1
-            return web.json_response({"error": "inference_failed"}, status=500)
+        results, error = await run(request, models.segment, (jpeg,), "segment_failed")
+        if error is not None:
+            return error
         counters["segment_succeeded"] += 1
         return web.json_response({"results": results, "model": SEGMENT_MODEL})
 
@@ -521,6 +592,7 @@ def build_app(models: Any):
     app.router.add_post("/v1/reid", reid)
     app.router.add_post("/v1/segment", segment)
     app.router.add_get("/healthz", health)
+    app.on_cleanup.append(drain)
     return app
 
 

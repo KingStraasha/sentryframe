@@ -248,3 +248,79 @@ async def test_cleanup_drains_abandoned_owned_analysis_and_observes_failure():
             await asyncio.wait_for(closing, 2)
         await c.close()
         await asyncio.gather(request, return_exceptions=True)
+
+
+def _huge_declared_jpeg(width=20000, height=20000) -> bytes:
+    sof0 = (
+        b"\xff\xc0\x00\x11\x08"
+        + height.to_bytes(2, "big")
+        + width.to_bytes(2, "big")
+        + b"\x03\x01\x11\x00\x02\x11\x00\x03\x11\x00"
+    )
+    return b"\xff\xd8" + sof0 + b"\xff\xd9"
+
+
+def test_check_jpeg_header_rejects_huge_and_non_jpeg():
+    pytest.importorskip("PIL.Image")
+    with pytest.raises(face_server.ImageError):
+        face_server._check_jpeg_header(_huge_declared_jpeg(20000, 20000))
+    with pytest.raises(face_server.ImageError):
+        face_server._check_jpeg_header(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+
+
+def test_opencv_analyzer_caps_features_and_drops_non_finite(tmp_path, monkeypatch):
+    import io
+    import sys
+    import types
+
+    np = pytest.importorskip("numpy")
+    PIL = pytest.importorskip("PIL.Image")
+
+    detector_file = tmp_path / "det.onnx"
+    recognizer_file = tmp_path / "rec.onnx"
+    detector_file.write_bytes(b"det")
+    recognizer_file.write_bytes(b"rec")
+
+    feature_calls = []
+
+    class FakeDetector:
+        def setInputSize(self, _size):
+            pass
+
+        def detect(self, _crop):
+            faces = np.array([
+                [1, 1, 10, 10, 0.90],
+                [2, 2, 10, 10, 0.95],
+                [3, 3, 10, 10, float("nan")],
+                [4, 4, 10, 10, 0.85],
+            ], dtype=np.float32)
+            return 1, faces
+
+    class FakeRecognizer:
+        def alignCrop(self, crop, _face):
+            return crop
+
+        def feature(self, _aligned):
+            feature_calls.append(1)
+            if len(feature_calls) == 1:
+                return np.array([float("nan")] + [0.0] * 127, dtype=np.float32)
+            return np.array([1.0] + [0.0] * 127, dtype=np.float32)
+
+    fake_cv2 = types.SimpleNamespace(
+        __version__="4.10.0-fixture",
+        IMREAD_COLOR=1,
+        imdecode=lambda _buf, _flag: np.zeros((200, 200, 3), dtype=np.uint8),
+        FaceDetectorYN=types.SimpleNamespace(create=lambda *a, **k: FakeDetector()),
+        FaceRecognizerSF=types.SimpleNamespace(create=lambda *a, **k: FakeRecognizer()),
+    )
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+
+    buf = io.BytesIO()
+    PIL.new("RGB", (200, 200), (10, 20, 30)).save(buf, format="JPEG")
+    analyze = face_server.opencv_analyzer(str(detector_file), str(recognizer_file))
+    regions = [(0.0, 0.0, 0.5, 0.5)] * 16
+    results = analyze(buf.getvalue(), regions)
+    assert len(feature_calls) <= face_server._MAX_FACES
+    # First feature call returned NaN and must have been dropped; remaining finite.
+    assert len(results) == face_server._MAX_FACES - 1
+    assert all(all(v == v and abs(v) != float("inf") for v in emb) for _, _, emb in results)

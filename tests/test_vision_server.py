@@ -1,13 +1,16 @@
 """Local OpenVINO vision server with fake compiled models. No real images or weights."""
 
+import asyncio
 import io
+import threading
 
 import numpy
-from aiohttp import FormData
+from aiohttp import FormData, web
 from aiohttp.test_utils import TestClient, TestServer
 from PIL import Image
 import pytest
 
+from aikey import vision_server
 from aikey.vision_server import (Models, build_app, named_outputs, restore_aligned_face,
                                  restore_face, select_tags, tag_pixels, text_inputs)
 
@@ -281,3 +284,181 @@ async def test_detect_letterboxes_into_640_and_answers_404_without_the_model(cli
     pixels, ratio = detect_pixels(Image.new("RGB", (1280, 720), (10, 20, 30)))
     assert pixels.shape == (1, 3, 640, 640) and ratio == 0.5
     assert pixels[0, 0, 0, 0] == 30 and pixels[0, 0, 639, 0] == 114        # BGR, grey padding below
+
+
+# --- Batch B regression tests (H3, H4, H5, L4) -------------------------------
+
+@pytest.mark.parametrize("path", ["/v1/enhance", "/v1/tags"])
+async def test_cancelled_waiter_cannot_overlap_vision_threads(path):
+    loop = asyncio.get_running_loop()
+    started, second_started = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    handlers, calls = asyncio.Queue(), []
+    sample = _jpeg(120, 120)
+
+    def locked_call(_pixels):
+        calls.append(1)
+        loop.call_soon_threadsafe((started if len(calls) == 1 else second_started).set)
+        release.wait(5)
+        if path == "/v1/tags":
+            return [numpy.array([[0.95, 0.72, 0.5]])]
+        return [numpy.zeros_like(_pixels)]
+
+    @web.middleware
+    async def capture(request, handler):
+        if request.path == path:
+            handlers.put_nowait(request.task)
+        return await handler(request)
+
+    models = _Fake()
+    if path == "/v1/tags":
+        models.tagger = locked_call
+    else:
+        models.enhancer = locked_call
+    application = build_app(models)
+    application.middlewares.append(capture)
+    async with TestClient(TestServer(application)) as c:
+        first = asyncio.create_task(c.post(path, data=_form(sample)))
+        handler = await asyncio.wait_for(handlers.get(), 2)
+        second = None
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            handler.cancel()
+            await asyncio.sleep(0.02)
+            handler.cancel()
+            second = asyncio.create_task(c.post(path, data=_form(sample)))
+            await asyncio.wait_for(handlers.get(), 2)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(second_started.wait(), 0.15)
+            assert calls == [1]
+        finally:
+            release.set()
+            await asyncio.gather(first, *([second] if second else []), return_exceptions=True)
+        assert second is not None and (await second).status == 200 and calls == [1, 1]
+
+
+async def test_cleanup_waits_for_abandoned_failing_vision_thread():
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    handlers = asyncio.Queue()
+
+    def failing_tagger(_pixels):
+        loop.call_soon_threadsafe(started.set)
+        release.wait(5)
+        raise RuntimeError("private fixture")
+
+    @web.middleware
+    async def capture(request, handler):
+        handlers.put_nowait(request.task)
+        return await handler(request)
+
+    models = _Fake()
+    models.tagger = failing_tagger
+    application = build_app(models)
+    application.middlewares.append(capture)
+    c = TestClient(TestServer(application))
+    await c.start_server()
+    request = asyncio.create_task(c.post("/v1/tags", data=_form(_jpeg())))
+    closing = None
+    try:
+        handler = await asyncio.wait_for(handlers.get(), 2)
+        await asyncio.wait_for(started.wait(), 2)
+        handler.cancel()
+        await asyncio.gather(request, return_exceptions=True)
+        closing = asyncio.create_task(c.close())
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(closing), 0.1)
+    finally:
+        release.set()
+        if closing is not None:
+            await asyncio.wait_for(closing, 2)
+        await c.close()
+        await asyncio.gather(request, return_exceptions=True)
+
+
+@pytest.mark.parametrize("fields", [
+    (("image", _jpeg()), ("image", _jpeg())),
+    (("image", _jpeg()), ("unexpected", "x" * 1024)),
+])
+async def test_vision_duplicate_or_unknown_multipart_rejected(client, fields):
+    form = FormData()
+    for name, value in fields:
+        form.add_field(name, value, filename="fixture" if isinstance(value, bytes) else None)
+    response = await client.post("/v1/tags", data=form)
+    assert response.status == 400 and await response.json() == {"error": "invalid_request"}
+
+
+@pytest.mark.parametrize("wire,content_type", [
+    (b"broken", "multipart/form-data"),
+    (b"--fixture\r\nbad header\r\n\r\nx\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+    (b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n'
+     b"Content-Transfer-Encoding: base64\r\n\r\n" + _jpeg() + b"\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+    (b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n'
+     b"Content-Encoding: gzip\r\n\r\n" + _jpeg() + b"\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+    (b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n'
+     b"Content-Type: multipart/mixed; boundary=nested\r\n\r\n--nested--\r\n--fixture--\r\n",
+     "multipart/form-data; boundary=fixture"),
+])
+async def test_vision_malformed_encoded_or_nested_multipart_rejected(client, wire, content_type):
+    response = await client.post("/v1/tags", data=wire, headers={"Content-Type": content_type})
+    assert response.status == 400 and await response.json() == {"error": "invalid_request"}
+
+
+async def test_vision_streaming_image_rejected_before_sender_finishes(monkeypatch, client):
+    monkeypatch.setattr(vision_server, "_MAX_IMAGE_BYTES", 1024)
+    release, sent = asyncio.Event(), asyncio.Event()
+
+    async def upload():
+        yield b'--fixture\r\nContent-Disposition: form-data; name="image"\r\n\r\n'
+        yield b"\xff\xd8\xff" + b"x" * 32768
+        sent.set()
+        await release.wait()
+        yield b"\r\n--fixture--\r\n"
+
+    request = asyncio.create_task(client.post(
+        "/v1/tags", data=upload(),
+        headers={"Content-Type": "multipart/form-data; boundary=fixture"},
+    ))
+    try:
+        await asyncio.wait_for(sent.wait(), 2)
+        response = await asyncio.wait_for(asyncio.shield(request), 0.5)
+        assert response.status == 400 and await response.json() == {"error": "invalid_request"}
+        assert not release.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(request, return_exceptions=True)
+
+
+def test_aligned_face_caps_upscale_to_2048_and_falls_back_on_zero_det(monkeypatch):
+    run = lambda pixels: numpy.zeros_like(pixels)  # noqa: E731
+    picture = Image.new("RGB", (1024, 1024), (120, 100, 80))
+    jpeg, aligned = restore_aligned_face(run, _yunet(), picture)
+    assert aligned
+    with Image.open(io.BytesIO(jpeg)) as out:
+        assert max(out.size) <= 2048
+
+    from aikey import face_geometry
+    monkeypatch.setattr(face_geometry, "similarity_transform",
+                        lambda *_: (0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    jpeg_fallback, aligned_fallback = restore_aligned_face(run, _yunet(), Image.new("RGB", (120, 120)))
+    assert not aligned_fallback and jpeg_fallback.startswith(b"\xff\xd8")
+
+
+async def test_non_finite_embeddings_and_tags_return_500():
+    models = _Fake()
+    models.tagger = lambda _pixels: [numpy.array([[float("inf"), 0.72, 0.5]])]
+
+    class NanEncoder:
+        def __call__(self, _feed):
+            return [numpy.full((1, 384), float("nan"))]
+
+    models.encoders = {128: NanEncoder(), 512: NanEncoder()}
+    async with TestClient(TestServer(build_app(models))) as c:
+        r_tags = await c.post("/v1/tags", data=_form(_jpeg()))
+        assert r_tags.status == 500 and await r_tags.json() == {"error": "inference_failed"}
+        r_emb = await c.post("/v1/embeddings", json={"input": ["query: a"]})
+        assert r_emb.status == 500 and await r_emb.json() == {"error": "inference_failed"}

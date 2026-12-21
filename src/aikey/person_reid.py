@@ -76,8 +76,12 @@ def _normalize_vector(vector: list[Any], expected_dim: int = DIMENSIONS) -> list
     return normalized
 
 
-def embedding_response(raw: bytes) -> list[float]:
-    """Validate and L2-normalize a ``POST /v1/reid`` JSON reply."""
+def parse_embedding_response(
+    raw: bytes,
+    *,
+    expected_model: str | None = None,
+) -> tuple[str, list[float]]:
+    """Validate a ``POST /v1/reid`` JSON reply and return ``(model, vector)``."""
     try:
         body = _json_object(raw)
     except ContractError as exc:
@@ -88,9 +92,17 @@ def embedding_response(raw: bytes) -> list[float]:
     if (not isinstance(model, str) or not model.strip() or len(model) > 128
             or not model.isprintable()):
         raise PersonReIDError("Invalid person ReID model name")
+    if expected_model is not None and model != expected_model:
+        raise PersonReIDError("Person ReID model changed")
     if type(body["dim"]) is not int or body["dim"] != DIMENSIONS:
         raise PersonReIDError("Incompatible person ReID dimensions")
-    return _normalize_vector(body["embedding"], DIMENSIONS)
+    return model, _normalize_vector(body["embedding"], DIMENSIONS)
+
+
+def embedding_response(raw: bytes, *, expected_model: str | None = None) -> list[float]:
+    """Validate and L2-normalize a ``POST /v1/reid`` JSON reply."""
+    _, vector = parse_embedding_response(raw, expected_model=expected_model)
+    return vector
 
 
 def _validate_contour(contour: Any) -> list[list[float]]:
