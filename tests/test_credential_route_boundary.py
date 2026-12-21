@@ -15,7 +15,9 @@ def configured(tmp_path):
                              'api_key_file': str(tmp_path / 'state/speech-key')}
     path.write_text(json.dumps(raw))
     for name in ('provider-key', 'embedding-key', 'speech-key'):
-        (tmp_path / 'state' / name).write_text('-'.join(('synthetic', name, 'not-issued')))
+        key = tmp_path / 'state' / name
+        key.write_text('-'.join(('synthetic', name, 'not-issued')))
+        key.chmod(0o600)
     return config, path
 
 

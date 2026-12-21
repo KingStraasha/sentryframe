@@ -175,7 +175,7 @@ class AdminSecurity:
             return self._decision(False, "rate_limited", "login", actor, now)
         if not self.verify_password(password, password_record):
             attempts.append(now)
-            self._trim_attempt_buckets()
+            self._trim_attempt_buckets(now)
             return self._decision(False, "invalid_credentials", "login", actor, now)
         self._attempts.pop(actor, None)
         issued = self._issue(now)
@@ -292,7 +292,16 @@ class AdminSecurity:
             audit={"action": action, "actor": actor, "result": reason, "timestamp": now},
         )
 
-    def _trim_attempt_buckets(self) -> None:
+    def _trim_attempt_buckets(self, now: int | None = None) -> None:
+        if len(self._attempts) <= 1024:
+            return
+        cutoff = (int(self._clock()) if now is None else now) - self.login_window
+        for key in list(self._attempts):
+            bucket = self._attempts[key]
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if not bucket:
+                self._attempts.pop(key, None)
         if len(self._attempts) <= 1024:
             return
         for key in list(self._attempts)[:len(self._attempts) - 1024]:

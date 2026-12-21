@@ -168,8 +168,8 @@ def prepare_state(host: Path, bridge: Path, *, kind: str, profile_kind: str,
         raise maintenance.MaintenanceError("snapshot_archive_already_exists")
     package = Path(__file__).parent
     resources = {"aikey/" + name: maintenance._read(package / name).decode()
-                 for name in ("__init__.py", "state_snapshot.py", "state_schema.py", "aiport_adoption.py",
-                              "file_lock.py", "maintenance_hash.py")}
+                 for name in ("__init__.py", "state_snapshot.py", "state_schema.py", "protocol.py",
+                              "aiport_adoption.py", "file_lock.py", "maintenance_hash.py")}
     return maintenance.prepare(host, bridge, script=package / "maintenance_state_runbook.py", inputs=inputs,
         kind=kind, profile=profile, revision=revision, timeout=1800,
         expected_effect="private_backup_export" if kind == "backup" else "isolated_restore",

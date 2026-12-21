@@ -152,3 +152,47 @@ def test_a_conflicting_existing_backup_blocks_the_upgrade(tmp_path):
     with pytest.raises(StateSchemaError, match="different pre-upgrade backup"):
         upgrade_state_file(path, migrations=MIGRATIONS, oldest=0)
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("payload", [
+    b'{"schema": 1, "schema": 1, "mac": "020000000001", "adopted": false}',
+    b'{"schema": 1, "mac": "020000000001", "adopted": false, "extra": NaN}',
+])
+def test_state_read_and_load_reject_duplicate_keys_and_nan(tmp_path, payload):
+    path = tmp_path / "device-state.json"
+    path.write_bytes(payload)
+    with pytest.raises(StateSchemaError):
+        state_schema._read(path)
+
+    async def admit(_body):
+        return {"accepted": True}
+    with pytest.raises(ValueError):
+        DeviceService(device_config(), tmp_path, admit)
+
+
+def test_state_read_and_load_reject_symlink_fifo_and_oversized_without_blocking(tmp_path):
+    target = tmp_path / "real-state.json"
+    target.write_text(json.dumps({"schema": 1, "mac": "020000000001", "adopted": False}))
+    path = tmp_path / "device-state.json"
+    path.symlink_to(target)
+    with pytest.raises(StateSchemaError):
+        state_schema._read(path)
+
+    async def admit(_body):
+        return {"accepted": True}
+    with pytest.raises(OSError):
+        DeviceService(device_config(), tmp_path, admit)
+
+    path.unlink()
+    os.mkfifo(path, 0o600)
+    with pytest.raises(StateSchemaError):
+        state_schema._read(path)
+    with pytest.raises(ValueError):
+        DeviceService(device_config(), tmp_path, admit)
+
+    path.unlink()
+    path.write_bytes(b"{" + b" " * (state_schema._MAX_BYTES + 1) + b"}")
+    with pytest.raises(StateSchemaError):
+        state_schema._read(path)
+    with pytest.raises(ValueError):
+        DeviceService(device_config(), tmp_path, admit)

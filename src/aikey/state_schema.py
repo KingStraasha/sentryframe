@@ -25,8 +25,11 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 from typing import Callable
+
+from .protocol import _json_object
 
 CURRENT_SCHEMA = 1
 OLDEST_SCHEMA = 1
@@ -104,11 +107,19 @@ def _write_atomic(path: Path, raw: bytes) -> None:
 
 def _read(path: Path) -> tuple[bytes, dict]:
     path = Path(path)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_BYTES:
-        raise StateSchemaError("Device state must be a small regular file")
-    raw = path.read_bytes()
     try:
-        return raw, json.loads(raw)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise StateSchemaError("Device state must be a small regular file") from exc
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
+            raise StateSchemaError("Device state must be a small regular file")
+        raw = stream.read(_MAX_BYTES + 1)
+    if len(raw) > _MAX_BYTES:
+        raise StateSchemaError("Device state must be a small regular file")
+    try:
+        return raw, _json_object(raw)
     except ValueError as exc:
         raise StateSchemaError("Device state is not valid JSON") from exc
 
