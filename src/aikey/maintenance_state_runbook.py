@@ -52,7 +52,8 @@ def main():
                 if not isinstance(mount, dict) or not isinstance(mount.get("Source"), str):
                     raise ValueError("container_inventory_unavailable")
                 path = Path(mount["Source"]).resolve()
-                bound |= path == directory.resolve()
+                directory_path = directory.resolve()
+                bound |= path == directory_path or path in directory_path.parents
                 overlapping = path == protected or path in protected.parents or protected in path.parents
                 overlaps |= overlapping
                 if running and overlapping:

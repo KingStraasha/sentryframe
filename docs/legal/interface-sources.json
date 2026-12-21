@@ -474,7 +474,7 @@
         "src/aikey/device.py:493",
         "src/aikey/device.py:943",
         "src/aikey/device_workflow.py:507",
-        "src/aikey/state_snapshot.py:351"
+        "src/aikey/state_snapshot.py:356"
       ],
       "source_class": "live_trial",
       "reference": "docs/evidence/interface-observations-20261111.md#new-scoped-evidence",

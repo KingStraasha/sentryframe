@@ -124,6 +124,7 @@ def prepare_state(host: Path, bridge: Path, *, kind: str, profile_kind: str,
                   directory: Path, archive: Path, container: str, engine: Path,
                   destination: Path | None = None, profile: str | None = None) -> str:
     """Full device files only; backup requires cold writers, restore stays offline."""
+    from . import state_layout
     from . import state_snapshot
     profile = profile_kind if profile is None else profile
     if (kind not in {"backup", "restore"} or profile_kind not in {"aikey", "aiport"}
@@ -138,7 +139,10 @@ def prepare_state(host: Path, bridge: Path, *, kind: str, profile_kind: str,
     maintenance._directory(directory)
     if directory == archive.parent or directory in archive.parents:
         raise maintenance.MaintenanceError("snapshot_archive_inside_profile")
-    config = maintenance._read(directory / "config.json")
+    config_raw = maintenance._read(directory / "config.json")
+    config = json.loads(config_raw)
+    layout = state_layout.resolve_layout(directory, config, kind=profile_kind)
+    certificate_path = layout.state_path("device.crt")
     if kind == "backup":
         names, entries = set(), 0
         for path in directory.rglob("*"):
@@ -149,9 +153,9 @@ def prepare_state(host: Path, bridge: Path, *, kind: str, profile_kind: str,
                 raise maintenance.MaintenanceError("snapshot_special_file_refused")
             if path.is_file():
                 names.add(path.relative_to(directory).as_posix())
-        state_snapshot._required(json.loads(config), profile_kind, names, str(directory.absolute()))
-    identity = state_snapshot._identity(json.loads(config), profile_kind, maintenance._read(directory / "device.crt"))
-    revision = hashlib.sha256(config).hexdigest()
+        state_snapshot._required(config, profile_kind, names, str(directory.absolute()))
+    identity = state_snapshot._identity(config, profile_kind, maintenance._read(certificate_path))
+    revision = hashlib.sha256(config_raw).hexdigest()
     inputs = {"kind": kind, "profile_kind": profile_kind, "directory": str(directory),
               "archive": str(archive), "container": container, "engine": str(engine),
               "engine_sha256": artifact_digest(engine), "identity": identity, "revision": revision,
@@ -168,10 +172,10 @@ def prepare_state(host: Path, bridge: Path, *, kind: str, profile_kind: str,
         raise maintenance.MaintenanceError("snapshot_archive_already_exists")
     package = Path(__file__).parent
     resources = {"aikey/" + name: maintenance._read(package / name).decode()
-                 for name in ("__init__.py", "state_snapshot.py", "state_schema.py", "protocol.py",
-                              "aiport_adoption.py", "file_lock.py", "maintenance_hash.py")}
+                 for name in ("__init__.py", "state_snapshot.py", "state_schema.py", "state_layout.py",
+                              "protocol.py", "aiport_adoption.py", "file_lock.py", "maintenance_hash.py")}
     return maintenance.prepare(host, bridge, script=package / "maintenance_state_runbook.py", inputs=inputs,
         kind=kind, profile=profile, revision=revision, timeout=1800,
         expected_effect="private_backup_export" if kind == "backup" else "isolated_restore",
         purpose="device_file_backup" if kind == "backup" else "device_file_restore",
-        guard_files=[str(directory / "config.json"), str(directory / "device.crt")], resources=resources)
+        guard_files=[str(directory / "config.json"), str(certificate_path)], resources=resources)

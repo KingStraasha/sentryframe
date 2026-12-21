@@ -20,6 +20,7 @@ import tempfile
 import unicodedata
 
 from .aiport_adoption import validate_adoption_state
+from . import state_layout
 from .state_schema import check_schema
 
 SCHEMA = "aikey-cold-state/1"
@@ -122,21 +123,26 @@ def _identity(config, kind, certificate):
 
 
 def _required(config, kind, files, state_root):
-    required = {"config.json", "device.crt", "device.key"}
+    prefix = state_layout.archive_state_prefix(config, kind, files)
+
+    def at(name):
+        return f"{prefix}/{name}" if prefix else name
+
+    required = {"config.json", at("device.crt"), at("device.key")}
     required.add(
-        "device-state.json"
-        if kind == "aikey" and "device-state.json" in files
-        else "identity.json"
+        at("device-state.json")
+        if kind == "aikey" and at("device-state.json") in files
+        else at("identity.json")
         if kind == "aikey"
-        else "aiport-adoption.json"
-        if "aiport-adoption.json" in files
-        else "identity.json"
+        else at("aiport-adoption.json")
+        if at("aiport-adoption.json") in files
+        else at("identity.json")
     )
     if kind == "aiport":
-        required.add("controller-ca.pem")
+        required.add(at("controller-ca.pem"))
     if kind == "aikey" and (config.get("search") or {}).get("enabled"):
-        required.add("search-profile.json")
-    runtime = (config.get("runtime") or {}).get("state_dir") if kind == "aikey" else "/state"
+        required.add(at("search-profile.json"))
+    external = set()
 
     def references(value):
         if isinstance(value, dict):
@@ -144,19 +150,16 @@ def _required(config, kind, files, state_root):
                 if (name.endswith("_file") or name == "sslrootcert") and item is not None:
                     if not isinstance(item, str) or not item:
                         raise SnapshotError("invalid_snapshot_reference")
-                    path = PurePosixPath(item)
-                    if path.is_absolute():
-                        for root in (runtime, state_root):
-                            try:
-                                path = path.relative_to(PurePosixPath(root))
-                                break
-                            except (ValueError, TypeError):
-                                pass
-                        else:
-                            raise SnapshotError(
-                                "external_snapshot_reference_not_supported"
-                            ) from None
-                    required.add(_name(path.as_posix()))
+                    reference_kind, reference_name = state_layout.archive_reference_name(
+                        config, kind, prefix, item)
+                    if reference_kind == "profile":
+                        required.add(_name(reference_name))
+                    elif reference_kind == "external":
+                        external.add(reference_name)
+                    else:
+                        raise SnapshotError(
+                            "external_snapshot_reference_not_supported"
+                        )
                 elif isinstance(item, (dict, list)):
                     references(item)
         elif isinstance(value, list):
@@ -166,6 +169,7 @@ def _required(config, kind, files, state_root):
     references(config)
     if required - set(files):
         raise SnapshotError("snapshot_required_state_missing")
+    return sorted(external)
 
 
 @contextmanager
@@ -194,16 +198,13 @@ def _digest(source, size):
 def inspect_archive(source, *, identity=None, revision=None):
     """Verify one retained descriptor completely before any restore path exists."""
     source.seek(0)
-    files, directories, manifest, total, config, certificate, key = (
-        {},
-        [],
-        None,
-        0,
-        None,
-        None,
-        None,
-    )
-    identity_records, directory_names = {}, set()
+    files, directories, manifest, total = ({}, [], None, 0)
+    identity_records, directory_names, blobs = {}, set(), {}
+    metadata_names = {
+        "config.json", "device.crt", "device.key", "identity.json",
+        "device-state.json", "aiport-adoption.json",
+    }
+    metadata_count = 0
     with _SnapshotTar.open(fileobj=source, mode="r:", tarinfo=_SnapshotMember) as archive:
         for member in archive:
             name = _name(member.name)
@@ -231,34 +232,20 @@ def inspect_archive(source, *, identity=None, revision=None):
                 continue
             total += member.size
             digest = hashlib.sha256()
-            selected = (
-                bytearray()
-                if name
-                in {
-                    "config.json",
-                    "device.crt",
-                    "device.key",
-                    "identity.json",
-                    "device-state.json",
-                    "aiport-adoption.json",
-                }
-                else None
-            )
-            if selected is not None and member.size > 1024 * 1024:
-                raise SnapshotError("snapshot_metadata_too_large")
+            selected = bytearray() if PurePosixPath(name).name in metadata_names else None
+            if selected is not None:
+                metadata_count += 1
+                if metadata_count > 16:
+                    raise SnapshotError("invalid_snapshot_archive")
+                if member.size > 1024 * 1024:
+                    raise SnapshotError("snapshot_metadata_too_large")
             with archive.extractfile(member) as content:
                 while raw := content.read(1024 * 1024):
                     digest.update(raw)
                     if selected is not None:
                         selected.extend(raw)
-            if name == "config.json":
-                config = _object(bytes(selected))
-            elif name == "device.crt":
-                certificate = bytes(selected)
-            elif name == "device.key":
-                key = bytes(selected)
-            elif name in {"identity.json", "device-state.json", "aiport-adoption.json"}:
-                identity_records[name] = _object(bytes(selected))
+            if selected is not None:
+                blobs[name] = bytes(selected)
             files[name] = {"sha256": digest.hexdigest(), "bytes": member.size, "mode": member.mode}
     second_end = source.read(512)
     if len(second_end) != 512 or any(second_end):
@@ -266,11 +253,27 @@ def inspect_archive(source, *, identity=None, revision=None):
     for trailing in iter(lambda: source.read(1024 * 1024), b""):
         if any(trailing):
             raise SnapshotError("snapshot_trailing_payload")
+    if not isinstance(manifest, dict):
+        raise SnapshotError("snapshot_manifest_mismatch")
+    base_fields = {"schema", "kind", "identity", "revision", "files", "directories", "state_root"}
+    if set(manifest) not in (base_fields, base_fields | {"external_references"}):
+        raise SnapshotError("snapshot_manifest_mismatch")
+    config = _object(blobs["config.json"]) if "config.json" in blobs else None
+    prefix = state_layout.archive_state_prefix(
+        config or {}, manifest.get("kind") if manifest.get("kind") in ("aikey", "aiport") else "aikey",
+        files,
+    )
+
+    def at(name):
+        return f"{prefix}/{name}" if prefix else name
+
+    certificate = blobs.get(at("device.crt"))
+    key = blobs.get(at("device.key"))
+    for base in ("identity.json", "device-state.json", "aiport-adoption.json"):
+        if at(base) in blobs:
+            identity_records[base] = _object(blobs[at(base)])
     if (
-        not isinstance(manifest, dict)
-        or set(manifest)
-        != {"schema", "kind", "identity", "revision", "files", "directories", "state_root"}
-        or manifest["schema"] != SCHEMA
+        manifest["schema"] != SCHEMA
         or manifest["kind"] not in ("aikey", "aiport")
         or manifest["files"] != files
         or manifest["directories"] != directories
@@ -300,7 +303,9 @@ def inspect_archive(source, *, identity=None, revision=None):
         and revision != manifest["revision"]
     ):
         raise SnapshotError("snapshot_identity_or_revision_mismatch")
-    _required(config, manifest["kind"], files, manifest["state_root"])
+    external_references = _required(config, manifest["kind"], files, manifest["state_root"])
+    if manifest.get("external_references", []) != external_references:
+        raise SnapshotError("snapshot_manifest_mismatch")
     names = set(files) | set(directories)
     if len({unicodedata.normalize("NFC", name).casefold() for name in names}) != len(names):
         raise SnapshotError("snapshot_name_collision")
@@ -451,7 +456,9 @@ def backup(directory: Path, output: Path, *, kind: str, expected_revision: str) 
                                         or _digest(content, actual.st_size) != digest
                                     ):
                                         raise SnapshotError("snapshot_input_changed")
-                                    if relative in {"config.json", "device.crt"}:
+                                    if (relative == "config.json"
+                                            or (PurePosixPath(relative).name in {"device.crt", "device.key"}
+                                                and len(PurePosixPath(relative).parts) <= 2)):
                                         if actual.st_size > 1024 * 1024:
                                             raise SnapshotError("snapshot_metadata_too_large")
                                         content.seek(0)
@@ -469,6 +476,9 @@ def backup(directory: Path, output: Path, *, kind: str, expected_revision: str) 
 
                 visit(root)
                 config = _object(selected.get("config.json", b"{}"))
+                layout = state_layout.resolve_layout(directory, config, kind=kind)
+                certificate = selected.get(layout.state_archive_name("device.crt"), b"")
+                external_references = _required(config, kind, files, str(directory.absolute()))
                 manifest = {
                     "schema": SCHEMA,
                     "kind": kind,
@@ -476,11 +486,11 @@ def backup(directory: Path, output: Path, *, kind: str, expected_revision: str) 
                     "directories": directories,
                     "state_root": str(directory.absolute()),
                     "revision": files.get("config.json", {}).get("sha256"),
-                    "identity": _identity(config, kind, selected.get("device.crt", b"")),
+                    "identity": _identity(config, kind, certificate),
+                    "external_references": external_references,
                 }
                 if manifest["revision"] != expected_revision:
                     raise SnapshotError("snapshot_revision_changed")
-                _required(config, kind, files, manifest["state_root"])
                 raw = _encode(manifest)
                 member = tarfile.TarInfo(MANIFEST)
                 member.size = len(raw)
@@ -524,6 +534,7 @@ def backup(directory: Path, output: Path, *, kind: str, expected_revision: str) 
         "files": len(files),
         "identity": manifest["identity"],
         "revision": expected_revision,
+        "external_references": manifest.get("external_references", []),
     }
 
 
@@ -641,4 +652,5 @@ def restore(
             os.close(parent_root)
     # On any post-creation failure, leave the private partial tree for
     # reconciliation; never recursively delete through a replaced pathname.
-    return {"restored": True, "files": len(manifest["files"]), "activated": False}
+    return {"restored": True, "files": len(manifest["files"]), "activated": False,
+            "external_references": manifest.get("external_references", [])}

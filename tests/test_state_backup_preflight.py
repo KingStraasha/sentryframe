@@ -300,3 +300,63 @@ async def test_the_control_site_shows_counts_and_codes_only_behind_sign_in(tmp_p
     finally:
         await client.close()
         await server.close()
+
+
+def make_split_key(root, external):
+    state = root / "state"
+    state.mkdir(parents=True, mode=0o700)
+    (state / "faces").mkdir(mode=0o700)
+    write(root / "config.json", {
+        "runtime": {"state_dir": "/state/key5/state"},
+        "controller": {"ca_file": "/state/key5/state/controller-ca.pem",
+                       "search_ca_file": "/state/key5/state/controller-search-ca.pem"},
+        "inference": {"api_key_file": str(external)},
+        "speech_to_text": {"api_key_file": str(external)},
+        "database": {"password_file": "/state/key5/database-password"},
+        "search": {"enabled": True},
+        "device": {"mac": KEY_MAC},
+    })
+    write(root / "database-password", "synthetic database password\n")
+    for name in ("device-state.json", "device.crt", "device.key", "controller-ca.pem",
+                 "controller-search-ca.pem", "search-profile.json"):
+        content = {"schema": 1, "mac": KEY_MAC, "adopted": True} if name == "device-state.json" else f"synthetic {name}\n"
+        write(state / name, content)
+    return root
+
+
+def test_split_layout_with_external_private_secrets_validates_with_dependencies(tmp_path, monkeypatch):
+    from pathlib import PurePosixPath
+    from aikey import state_layout
+    private = tmp_path / "private"
+    private.mkdir(mode=0o700)
+    external = private / "openai-api-key"
+    external.write_text("synthetic external secret\n")
+    external.chmod(0o600)
+    monkeypatch.setattr(state_layout, "EXTERNAL_REFERENCE_ROOTS", (PurePosixPath(str(private)),))
+    root = make_split_key(tmp_path / "key5", external)
+    root.chmod(0o700)
+    live = {"aikey": ("aikey", root)}
+
+    report = inventory(live)
+    profile = report["profiles"]["aikey"]
+    assert report["ready_for_backup"] is True
+    assert profile["problems"] == []
+    assert profile["required_present"] == profile["required"] == 7
+    assert profile["secret_references"] == 1 and profile["secrets_present"] == 1
+    assert profile["external_secret_references"] == 2 and profile["external_secrets_present"] == 2
+    assert str(root) not in json.dumps(report)
+
+    backup = backup_of(tmp_path, live)
+    result = validate(backup, live)
+    assert result == {"restorable": True, "problems": [],
+                      "profiles": {"aikey": {"files": 8, "problems": []}},
+                      "external_secrets_required": ["inference_key", "speech_key"]}
+    assert "synthetic external secret" not in json.dumps(result)
+
+    external.chmod(0o644)
+    assert "external_secret_unsafe_mode:inference_key" in inventory(live)["profiles"]["aikey"]["problems"]
+    external.unlink()
+    report = inventory(live)
+    assert report["ready_for_backup"] is False
+    assert "external_secret_missing:inference_key" in report["profiles"]["aikey"]["problems"]
+    assert validate(backup, live)["restorable"] is False
