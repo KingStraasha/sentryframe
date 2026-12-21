@@ -199,7 +199,14 @@ async def test_password_rotation_is_persistent_and_checks_old_password(config, t
     failed = decode_message(await device.handle_message(request("changeUserPassword", body)))
     assert failed.header["errorCode"] == 13
     body["passwordOld"] = "test-only-password"
-    assert decode_message(await device.handle_message(request("changeUserPassword", body, "two"))).header["errorCode"] == 0
+    reply = decode_message(await device.handle_message(request("changeUserPassword", body, "two")))
+    assert reply.header["errorCode"] == 0
+    assert reply.body == body
+    replayed = decode_message(await device.handle_message(request("changeUserPassword", body, "two")))
+    assert replayed.header["errorCode"] == 0
+    assert "passwordOld" not in replayed.body and "passwordNew" not in replayed.body
+    cached_raw = b"".join(raw for _, raw in device._completed.values())
+    assert b"new-test-password" not in cached_raw and b"test-only-password" not in cached_raw
     raw = device.state_path.read_text()
     assert "new-test-password" not in raw and "test-only-password" not in raw
     reloaded = service(config, tmp_path)
@@ -630,3 +637,44 @@ async def test_search_credential_rotation_requires_handler_and_acknowledges_only
     assert decode_message(await device.handle_message(request("changeUserPassword", body, "second"))).header["errorCode"] == 0
     assert rotations == [("lab-admin", "new-test-password")]
     assert device._password_matches("lab-admin", "new-test-password")
+
+
+@pytest.mark.parametrize("controller_info", [
+    {"consoleName": "x" * 257},
+    {"id": "x" * 257},
+    {"protectVersion": "x" * 257},
+    {"consoleName": "bad\nname"},
+    {"id": 123},
+    {"protectVersion": ["7.3.68"]},
+    {"supportsDbCredential": "true"},
+    {"supportsDbCredential": 1},
+])
+async def test_set_console_info_rejects_oversized_and_wrong_typed_fields(config, tmp_path, controller_info):
+    from copy import deepcopy
+    device = service(config, tmp_path)
+    original_state = deepcopy(device._state)
+    reply = decode_message(await device.handle_message(request("setConsoleInfo", {
+        "controller": controller_info,
+    }, "console-invalid")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+
+async def test_change_describe_prompts_rolls_back_state_on_save_failure(tmp_path, monkeypatch):
+    from aikey.device import DeviceService
+    from test_deep_mode import deep_device_config, prompts_body
+
+    async def admit(_body):
+        return {"accepted": True}
+
+    device = DeviceService(deep_device_config(), tmp_path, admit)
+    device._state["describe_config_hash"] = "previous-hash"
+    device._save_state()
+
+    def boom():
+        raise OSError("synthetic write failure")
+
+    monkeypatch.setattr(device, "_save_state", boom)
+    reply = decode_message(await device.handle_message(request("changeDescribePrompts", prompts_body(), "prompts-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state["describe_config_hash"] == "previous-hash"

@@ -208,6 +208,60 @@ def test_a_backup_missing_a_profile_or_naming_an_unknown_one_is_refused(tmp_path
     assert "unknown_profile" in codes(validate(partial, live), "aiport:nas-9")
 
 
+def test_manifest_rejects_absolute_traversal_and_unsafe_member_names(tmp_path, live):
+    outside = tmp_path / "outside-secret"
+    outside.write_text("synthetic-outside-data")
+    backup = backup_of(tmp_path, live)
+    outside_digest = hashlib.sha256(outside.read_bytes()).hexdigest()
+    for bad_name in ("", str(outside), "/etc/passwd", "sub\\file", "a/../config.json", "./config.json", "a\x00b"):
+        manifest = json.loads((backup / "manifest.json").read_text())
+        manifest["profiles"]["aikey"]["files"][bad_name] = outside_digest
+        (backup / "manifest.json").write_text(json.dumps(manifest))
+        result = validate(backup, live)
+        assert result["restorable"] is False
+        assert "partial_archive" in codes(result, "aikey")
+
+
+def test_manifest_rejects_intermediate_directory_symlink(tmp_path, live):
+    outside_dir = tmp_path / "outside-dir"
+    outside_dir.mkdir(mode=0o700)
+    target_file = outside_dir / "member.txt"
+    target_file.write_text("synthetic")
+    target_digest = hashlib.sha256(target_file.read_bytes()).hexdigest()
+    backup = backup_of(tmp_path, live)
+    (backup / "aikey" / "linked").symlink_to(outside_dir, target_is_directory=True)
+    manifest = json.loads((backup / "manifest.json").read_text())
+    manifest["profiles"]["aikey"]["files"]["linked/member.txt"] = target_digest
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+    result = validate(backup, live)
+    assert result["restorable"] is False
+    assert "partial_archive" in codes(result, "aikey")
+
+
+def test_manifest_rejects_fifo_and_oversized_member_without_blocking(tmp_path, live):
+    import os
+    backup = backup_of(tmp_path, live)
+    fifo = backup / "aikey" / "pipe"
+    os.mkfifo(fifo, 0o600)
+    manifest = json.loads((backup / "manifest.json").read_text())
+    manifest["profiles"]["aikey"]["files"]["pipe"] = hashlib.sha256(b"").hexdigest()
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+    result = validate(backup, live)
+    assert result["restorable"] is False
+    assert "partial_archive" in codes(result, "aikey")
+
+    fifo.unlink()
+    big = backup / "aikey" / "big"
+    big.write_bytes(b"x" * (1024 * 1024 + 1))
+    manifest = json.loads((backup / "manifest.json").read_text())
+    del manifest["profiles"]["aikey"]["files"]["pipe"]
+    manifest["profiles"]["aikey"]["files"]["big"] = hashlib.sha256(big.read_bytes()).hexdigest()
+    (backup / "manifest.json").write_text(json.dumps(manifest))
+    result = validate(backup, live)
+    assert result["restorable"] is False
+    assert "partial_archive" in codes(result, "aikey")
+
+
 # --- control-site view ------------------------------------------------------
 
 import aiohttp  # noqa: E402

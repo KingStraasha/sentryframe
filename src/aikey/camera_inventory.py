@@ -81,7 +81,8 @@ def _read_private(path: Path, limit: int) -> bytes:
     try:
         with os.fdopen(fd, "rb") as handle:
             meta = os.fstat(handle.fileno())
-            if not stat.S_ISREG(meta.st_mode) or meta.st_mode & 0o077:
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid()
+                    or meta.st_mode & 0o077 or meta.st_nlink != 1):
                 raise InventoryError("Inventory credential or trust file must be private")
             if meta.st_size > limit:
                 raise InventoryError("Inventory credential or trust file is too large")

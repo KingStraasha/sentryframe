@@ -1047,10 +1047,16 @@ class ConfigurationStore:
         # to this config on the host; a host path is checked directly.
         for candidate in (Path(reference), self.path.parent / Path(reference).name):
             try:
-                metadata = candidate.lstat()
+                fd = os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             except OSError:
                 continue
-            if stat.S_ISREG(metadata.st_mode) and metadata.st_size > 0:
+            try:
+                metadata = os.fstat(fd)
+            finally:
+                os.close(fd)
+            if (stat.S_ISREG(metadata.st_mode) and metadata.st_uid == os.geteuid()
+                    and not (metadata.st_mode & 0o077) and metadata.st_nlink == 1
+                    and metadata.st_size > 0):
                 return True
         return False
 

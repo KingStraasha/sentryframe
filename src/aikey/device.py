@@ -21,6 +21,7 @@ from pathlib import Path
 import re
 import secrets
 import ssl
+import stat
 import tempfile
 import time
 from typing import Awaitable, Callable
@@ -734,15 +735,19 @@ class DeviceService:
         return status
 
     def _load_state(self) -> dict:
-        if not self.state_path.exists():
-            from .state_schema import CURRENT_SCHEMA
-            return {"schema": CURRENT_SCHEMA, "mac": self.mac, "adopted": False}
-        if self.state_path.is_symlink() or not self.state_path.is_file():
-            raise ValueError("State must be a regular file")
-        if self.state_path.stat().st_size > _MAX_STATE_BYTES:
-            raise ValueError("Device state is too large")
         from .state_schema import CURRENT_SCHEMA, check_schema, upgrade_state_file
-        state = _object_json(self.state_path.read_bytes())
+        try:
+            fd = os.open(self.state_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return {"schema": CURRENT_SCHEMA, "mac": self.mac, "adopted": False}
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_STATE_BYTES:
+                raise ValueError("State must be a small regular file")
+            raw = stream.read(_MAX_STATE_BYTES + 1)
+        if len(raw) > _MAX_STATE_BYTES:
+            raise ValueError("Device state is too large")
+        state = _object_json(raw)
         # A newer release's state is refused with its own message, never read (#24).
         if check_schema(state) < CURRENT_SCHEMA:
             state = upgrade_state_file(self.state_path)["state"]
@@ -1220,7 +1225,16 @@ class DeviceService:
                 _increment(self._recognize_diagnostics[f"matching_{field}_result_code_counts"], code_bucket)
             response = encode_message({"id": request_id, "type": "response", "timestamp": int(time.time() * 1000),
                                        "error": error, "errorCode": code}, result)
-            self._completed[request_id] = (digest, response)
+            cached_response = response
+            if action == "changeUserPassword" and code == 0 and isinstance(result, dict):
+                # The wire contract echoes the request (including password
+                # fields); never retain that body in the in-memory replay cache.
+                username = result.get("username")
+                cached_response = encode_message(
+                    {"id": request_id, "type": "response", "timestamp": int(time.time() * 1000),
+                     "error": error, "errorCode": code},
+                    {"username": username} if isinstance(username, str) else {})
+            self._completed[request_id] = (digest, cached_response)
             while len(self._completed) > 128:
                 self._completed.popitem(last=False)
             future.set_result(response)
@@ -1532,9 +1546,14 @@ class DeviceService:
             except (DeepModeError, ValueError) as exc:
                 raise ContractError("Unsupported describe prompts") from exc
             async with self._lock:
+                previous_state = deepcopy(self._state)
                 save_prompts(self.state_dir, prompts, config_hash)
                 self._state["describe_config_hash"] = config_hash
-                self._save_state()
+                try:
+                    self._save_state()
+                except Exception:
+                    self._state = previous_state
+                    raise
             return {"configHash": config_hash}
         if action == "changeAiInferAgentSettings":
             # Protect 7.3.70 updateAiSettings pushes which engines the AI Key
@@ -1576,9 +1595,18 @@ class DeviceService:
                     if not isinstance(body.get("controller"), dict):
                         raise ContractError("controller object required")
                     allowed = {"consoleName", "id", "protectVersion", "supportsDbCredential"}
-                    if set(body["controller"]) - allowed:
+                    controller_info = body["controller"]
+                    if set(controller_info) - allowed:
                         raise ContractError("Unsupported controller info fields")
-                    self._state["console_info"] = _finite_json(body["controller"])
+                    validated_info = {}
+                    for field in ("consoleName", "id", "protectVersion"):
+                        if field in controller_info:
+                            validated_info[field] = _text(controller_info[field], field, 256)
+                    if "supportsDbCredential" in controller_info:
+                        if type(controller_info["supportsDbCredential"]) is not bool:
+                            raise ContractError("Invalid supportsDbCredential")
+                        validated_info["supportsDbCredential"] = controller_info["supportsDbCredential"]
+                    self._state["console_info"] = validated_info
                     _, evidence = classify_controller_version(
                         self._state["console_info"].get("protectVersion"))
                     if evidence in {"unknown", "unrecognized_format"}:
@@ -1616,6 +1644,8 @@ class DeviceService:
                     except Exception:
                         self._state = previous_state
                         raise
+                    # The controller compatibility contract echoes this request
+                    # body; the replay cache below retains only a redacted ack.
                     return body
                 self._save_state()
             return body
