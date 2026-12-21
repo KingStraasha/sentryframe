@@ -324,3 +324,23 @@ def test_opencv_analyzer_caps_features_and_drops_non_finite(tmp_path, monkeypatc
     # First feature call returned NaN and must have been dropped; remaining finite.
     assert len(results) == face_server._MAX_FACES - 1
     assert all(all(v == v and abs(v) != float("inf") for v in emb) for _, _, emb in results)
+
+
+async def test_face_server_returns_503_when_pending_queue_is_full():
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_analyze(_image, _regions):
+        started.set()
+        release.wait(timeout=5)
+        return []
+
+    async with TestClient(TestServer(face_server.build_app(slow_analyze, max_pending=1))) as client:
+        first = asyncio.create_task(client.post("/v1/faces", data=form()))
+        assert await asyncio.to_thread(started.wait, 2)
+        second = await client.post("/v1/faces", data=form())
+        assert second.status == 503
+        assert await second.json() == {"error": "server_busy"}
+        release.set()
+        done = await first
+        assert done.status == 200

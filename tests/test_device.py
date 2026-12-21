@@ -630,3 +630,102 @@ async def test_search_credential_rotation_requires_handler_and_acknowledges_only
     assert decode_message(await device.handle_message(request("changeUserPassword", body, "second"))).header["errorCode"] == 0
     assert rotations == [("lab-admin", "new-test-password")]
     assert device._password_matches("lab-admin", "new-test-password")
+
+
+async def test_save_state_failure_rolls_back_state_and_headers(config, tmp_path, monkeypatch):
+    device = service(config, tmp_path)
+    original_state = deepcopy(device._state)
+    original_headers = device._headers()
+
+    def failed_save():
+        raise OSError("Synthetic disk full")
+
+    monkeypatch.setattr(device, "_save_state", failed_save)
+    async with TestClient(TestServer(device.create_app())) as client:
+        body = adoption(config)
+        body["token"] = "synthetic-unpersisted-token"
+        response = await client.post("/api/adopt", json=body)
+        assert response.status == 500
+    assert device._state == original_state
+    assert device._headers() == original_headers
+    assert "x-token" not in device._headers()
+
+    reply = decode_message(await device.handle_message(request("setConsoleInfo", {
+        "controller": {"consoleName": "Mutated", "protectVersion": "7.3.68"},
+    }, "console-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+    reply = decode_message(await device.handle_message(request("setInfo", {"hostname": "mutated-host"}, "info-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+    reply = decode_message(await device.handle_message(request("updateTimezone", {"timezone": "UTC"}, "tz-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+    reply = decode_message(await device.handle_message(request("changeAiInferAgentSettings", {"modelMode": "basic"}, "mode-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+    reply = decode_message(await device.handle_message(request("changeAiInferAgentSettings", {
+        "deepModeSupported": False, "enableFaceEnhance": False, "enableFaceRecognize": False,
+        "enableLprRecognize": False, "enableRAM": False, "enableSTT": False,
+    }, "settings-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+    reply = decode_message(await device.handle_message(request("updateLcmSettings", {"brightness": 50}, "lcm-fail")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+    monkeypatch.undo()
+    # Oversized console info exceeds _MAX_STATE_BYTES and must roll back cleanly.
+    reply = decode_message(await device.handle_message(request("setConsoleInfo", {
+        "controller": {"consoleName": "x" * 70_000, "protectVersion": "7.3.68"},
+    }, "console-oversized")))
+    assert reply.header["errorCode"] != 0
+    assert device._state == original_state
+
+
+def test_feature_flags_cannot_advertise_deep_or_vlm_when_disabled(config, tmp_path):
+    from aikey.config import ConfigError, defaults, validate_config
+
+    config["device"]["feature_flags"] = {
+        "supportDeepMode": True,
+        "supportVlm": True,
+        "aiMode": "deep",
+        "describeConfigHash": "forged-hash",
+    }
+    device = service(config, tmp_path)
+    flags = device.get_info()["featureFlags"]
+    assert flags["supportDeepMode"] is False
+    assert flags["supportVlm"] is False
+    assert flags["aiMode"] == "basic"
+    assert "describeConfigHash" not in flags
+
+    bad = defaults(tmp_path / "bad-state", "020000000001")
+    bad["device"]["feature_flags"] = ["not-a-dict"]
+    with pytest.raises(ConfigError, match="feature_flags"):
+        validate_config(bad)
+
+
+async def test_completed_replay_cache_clears_on_reconnect(config, tmp_path):
+    first_wire = encode_message(
+        {"type": "request", "id": "reused-1", "action": "getInfo", "timestamp": 1000}, {})
+    second_wire = encode_message(
+        {"type": "request", "id": "reused-1", "action": "getInfo", "timestamp": 2000}, {})
+    device = service(config, tmp_path)
+    assert decode_message(await device.handle_message(first_wire)).header["errorCode"] == 0
+    assert "reused-1" in device._completed
+
+    # Force a clean exit of _connect_once's finally block (no network needed).
+    class BrokenSession:
+        def ws_connect(self, *_args, **_kwargs):
+            raise OSError("synthetic disconnect")
+
+    device._session = BrokenSession()
+    with pytest.raises(OSError, match="synthetic disconnect"):
+        await device._connect_once()
+    assert device._completed == {}
+    assert decode_message(await device.handle_message(second_wire)).header["errorCode"] == 0

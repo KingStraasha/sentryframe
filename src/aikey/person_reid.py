@@ -116,10 +116,13 @@ def _validate_bbox(bbox: Any) -> list[float]:
         raise PersonReIDError("Invalid segment bbox")
     x, y, w, h = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
     if (x < 0.0 or y < 0.0 or w <= 0.0 or h <= 0.0
-            or x > 1000.0 or y > 1000.0
+            or x >= 1000.0 or y >= 1000.0
             or x + w > 1000.0 + _EPS or y + h > 1000.0 + _EPS):
         raise PersonReIDError("Segment bbox out of range")
-    return [x, y, min(w, 1000.0 - x), min(h, 1000.0 - y)]
+    clamped_w, clamped_h = min(w, 1000.0 - x), min(h, 1000.0 - y)
+    if clamped_w <= 0.0 or clamped_h <= 0.0:
+        raise PersonReIDError("Segment bbox out of range")
+    return [x, y, clamped_w, clamped_h]
 
 
 def segment_response(raw: bytes) -> list[dict]:

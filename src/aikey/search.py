@@ -877,14 +877,21 @@ class SearchService:
             port = None
         if (parsed is None or parsed.scheme != "https" or parsed.hostname != controller.get("host")
                 or port != int(controller.get("media_port", 7444))
-                or parsed.username or parsed.password or parsed.query or parsed.fragment
-                or not parsed.path.startswith("/internal/files/") or ".." in parsed.path
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment
+                or not parsed.path.startswith("/internal/files/")
+                or ".." in parsed.path or "%" in parsed.path or "\\" in parsed.path
+                or "%" in uri or "\\" in uri
                 or any(char.isspace() for char in uri)):
             raise ImageSearchError("uri")
         if self._media_session is None or self._media_session.closed:
-            self._media_session = aiohttp.ClientSession(connector=VerifiedConnector(
-                ssl_context=self.media_ssl_context or ssl.create_default_context(),
-                expected_fingerprint=controller.get("expected_fingerprint")))
+            self._media_session = aiohttp.ClientSession(
+                connector=VerifiedConnector(
+                    ssl_context=self.media_ssl_context or ssl.create_default_context(),
+                    expected_fingerprint=controller.get("expected_fingerprint")),
+                trust_env=False,
+                cookie_jar=aiohttp.DummyCookieJar(),
+            )
         headers = {"x-ident": self._mac().upper(), "x-type": "UP-AI-KEY", "x-sysid": "0xa5f0"}
         try:
             async with self._media_session.get(uri, headers=headers, allow_redirects=False,
@@ -995,6 +1002,12 @@ class SearchService:
                 raise EmbeddingError("Search controller TLS must verify certificates")
             if not self.ssl_context.check_hostname and not self._fingerprint():
                 raise EmbeddingError("Search controller TLS requires hostname verification or an explicit pin")
+        if self.media_ssl_context is not None:
+            if self.media_ssl_context.verify_mode != ssl.CERT_REQUIRED:
+                raise EmbeddingError("Search media TLS must verify certificates")
+            media_pin = self.config.get("controller", {}).get("expected_fingerprint")
+            if not self.media_ssl_context.check_hostname and not media_pin:
+                raise EmbeddingError("Search media TLS requires hostname verification or an explicit pin")
         self._check_profile()
 
     async def start(self) -> None:
@@ -1034,7 +1047,10 @@ class SearchService:
             expected_fingerprint=self._fingerprint(),
         )
         self._session = aiohttp.ClientSession(
-            connector=connector, timeout=aiohttp.ClientTimeout(total=None, sock_connect=10),
+            connector=connector,
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=10),
+            trust_env=False,
+            cookie_jar=aiohttp.DummyCookieJar(),
         )
         try:
             while not self._stopping.is_set():
@@ -1153,7 +1169,7 @@ class SearchService:
             failures[exc.category] = failures.get(exc.category, 0) + 1
             reply.update(error="Image search failed", errorCode=1)
             result = {}
-        except EmbeddingError as exc:
+        except (EmbeddingError, EmbeddingProfileError) as exc:
             record_query(self.status, "text", "text_failed")
             self.status["query_failures"] += 1
             reply.update(error=str(exc), errorCode=1)

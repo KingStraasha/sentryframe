@@ -243,7 +243,7 @@ def _trusted_web(host: str, trust_file: Path, cert_file: Path) -> tuple[ssl.SSLC
                 or not certificate.not_valid_before_utc <= datetime.now(timezone.utc)
                 <= certificate.not_valid_after_utc):
             raise ValueError
-    except (UnicodeError, ssl.SSLError, ValueError) as exc:
+    except (UnicodeError, ssl.SSLError, ValueError, x509.InvalidVersion) as exc:
         raise InventoryError("Pinned web certificate does not match trust or is expired") from exc
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2

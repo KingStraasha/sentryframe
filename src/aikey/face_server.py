@@ -161,9 +161,15 @@ def opencv_analyzer(detector_path: str, recognizer_path: str, *,
     return analyze
 
 
-def build_app(analyze: Analyzer, *, embedding_space: str | None = None) -> web.Application:
+_MAX_PENDING_REQUESTS = 8
+
+
+def build_app(analyze: Analyzer, *, embedding_space: str | None = None,
+              max_pending: int = _MAX_PENDING_REQUESTS) -> web.Application:
     if embedding_space is not None:
         checked_embedding_space(embedding_space)
+    if type(max_pending) is not int or max_pending < 1:
+        raise ValueError("max_pending must be a positive integer")
     lock = asyncio.Lock()
     operations = set()
     counters = {"requests": 0, "analyzed": 0, "faces": 0, "rejected": 0, "failed": 0}
@@ -224,6 +230,8 @@ def build_app(analyze: Analyzer, *, embedding_space: str | None = None) -> web.A
         except (ValueError, AssertionError, BadHttpMessage, RuntimeError):
             counters["rejected"] += 1
             return web.json_response({"error": "invalid_request"}, status=400)
+        if len(operations) >= max_pending:
+            return web.json_response({"error": "server_busy"}, status=503)
         work = asyncio.create_task(run_analysis(request, image, regions))
         operations.add(work)
         work.add_done_callback(completed)

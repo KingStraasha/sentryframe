@@ -644,3 +644,74 @@ async def test_disallowed_camera_and_non_continuous_stay_local_only(
         assert controller.vision_requests == []
     finally:
         await worker2.stop()
+
+
+async def test_status_counts_caption_waiting_as_queued(controller, tmp_path):
+    worker = JobProcessor(config(controller, tmp_path, continuous=True), tmp_path,
+                          camera_registry=MutableRegistry(CAMERA))
+    try:
+        sentinel = object()
+        worker._pending["waiting-caption"] = sentinel
+        worker._caption_waiting.append((1, 0, sentinel))
+        status = worker.status()
+        assert status["queued"] == 1
+        assert status["active"] == 0
+    finally:
+        worker._pending.pop("waiting-caption", None)
+        worker._caption_waiting.clear()
+        await worker.stop()
+
+
+async def test_disabled_callback_strips_tag_embeddings_from_journal(controller, tmp_path, monkeypatch):
+    cfg = config(controller, tmp_path, continuous=False)
+    cfg["worker"]["callback_mode"] = "disabled"
+    cfg["worker"]["test_scope"] = {"kind": "recognizeKeyFrames", "camera_id": CAMERA,
+                                   "permit_id": "disabled-journal-permit"}
+    cfg["search"] = {"enabled": True, "profile": "clip-basic-v1"}
+    cfg["find_anything"] = {"clip_server": "http://127.0.0.1:8180",
+                            "index_camera_ids": [CAMERA]}
+    worker = JobProcessor(cfg, tmp_path)
+
+    async def fake_fetch(*_args, **_kwargs):
+        return b"video", {"x-start-timestamp": str(START)}, "https://example.invalid/v.mp4", None
+
+    async def fake_frame(*_args, **_kwargs):
+        return FRAME
+
+    async def fake_index(*_args, **_kwargs):
+        heavy = [{"id": f"obj-{i}", "imgEmbed": [0.1] * 768, "reidEmbed": [0.2] * 1024}
+                 for i in range(6)]
+        return heavy, heavy, []
+
+    monkeypatch.setattr(worker, "_fetch_adaptive", fake_fetch)
+    monkeypatch.setattr(worker, "_video_frame", fake_frame)
+    monkeypatch.setattr(worker, "_index_objects", fake_index)
+    from test_find_anything import roi
+    query = {"camera": CAMERA, "event": "evt-disabled-journal", "channel": "0",
+             "start": str(START), "end": str(START + 10_000), "type": "rotating",
+             "mute": "true", "format": "mp4", "createEvent": "false"}
+    task = {"command": "recognizeKeyFrames", "payload": {
+        "camera": CAMERA, "event": "evt-disabled-journal", "channel": 0,
+        "start": START, "end": START + 10_000, "type": "rotating", "mute": True,
+        "format": "mp4", "createEvent": False, "ramType": "video", "postVLM": True,
+        "keyMoments": [START + 1_000],
+        "thumbnailMs": [START + 1_000],
+        "thumbnailMeta": [roi(7, START + 1_000, [10, 10, 100, 100])],
+        "reqUrl": "/internal/aiprocessors/video/export?" + urlencode(query),
+        "resUrl": "/internal/aiprocessors/recognize-anything",
+    }}
+    try:
+        result = await worker.handle(task)
+        assert result["callback"] == "disabled"
+        assert result["result"]["thumbnailTags"] == 6
+        assert result["result"]["keyMomentsTags"] == 6
+        journal_path = tmp_path / "worker-jobs" / f"{result['jobId']}.json"
+        assert journal_path.stat().st_size < 65_536
+    finally:
+        await worker.stop()
+
+    reloaded = JobProcessor(cfg, tmp_path)
+    try:
+        assert result["jobId"] in reloaded._history
+    finally:
+        await reloaded.stop()

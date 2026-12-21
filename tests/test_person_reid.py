@@ -888,3 +888,55 @@ def test_person_reid_embedding_response_model_pinning():
 def test_person_reid_rejects_unsafe_or_malformed_server_urls(server_url):
     with pytest.raises(person_reid.PersonReIDError, match="local HTTP server"):
         person_reid.validate_config({"server": server_url})
+
+
+@pytest.mark.parametrize("bbox", [
+    [1000.0, 0.0, 0.0005, 100.0],
+    [0.0, 1000.0, 100.0, 0.0005],
+    [1000.0, 1000.0, 0.0005, 0.0005],
+])
+def test_segment_bbox_rejects_degenerate_zero_width_at_boundary(bbox):
+    raw = json.dumps({
+        "results": [{"bbox": bbox, "score": 0.9, "label": "person"}],
+        "model": reid_server.SEGMENT_MODEL,
+    }).encode()
+    with pytest.raises(person_reid.PersonReIDError):
+        person_reid.segment_response(raw)
+
+
+async def test_reid_server_returns_503_when_pending_queue_is_full():
+    import asyncio
+    import threading
+    from aiohttp import FormData
+    from aiohttp.test_utils import TestClient, TestServer
+
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingModels:
+        reid = object()
+        segmenter = object()
+        reid_model = reid_server.REID_MODEL
+
+        def reidentify(self, _jpeg):
+            started.set()
+            release.wait(timeout=5)
+            return _unit_1024(1.0, 0.0)
+
+        def segment(self, _jpeg):
+            return []
+
+    def upload():
+        form = FormData()
+        form.add_field("image", _make_jpeg((32, 32)), filename="fixture.jpg")
+        return form
+
+    async with TestClient(TestServer(reid_server.build_app(BlockingModels(), max_pending=1))) as client:
+        first = asyncio.create_task(client.post("/v1/reid", data=upload()))
+        assert await asyncio.to_thread(started.wait, 2)
+        second = await client.post("/v1/reid", data=upload())
+        assert second.status == 503
+        assert await second.json() == {"error": "server_busy"}
+        release.set()
+        done = await first
+        assert done.status == 200

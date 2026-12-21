@@ -490,10 +490,15 @@ async def read_image(request: Any) -> bytes:
     return data
 
 
-def build_app(models: Any):
+_MAX_PENDING_REQUESTS = 8
+
+
+def build_app(models: Any, *, max_pending: int = _MAX_PENDING_REQUESTS):
     from aiohttp import web
     from aiohttp.http_exceptions import BadHttpMessage
 
+    if type(max_pending) is not int or max_pending < 1:
+        raise ValueError("max_pending must be a positive integer")
     counters = {
         "reid_requests": 0,
         "reid_succeeded": 0,
@@ -531,6 +536,8 @@ def build_app(models: Any):
             work.exception()  # Observe completion even after the client left.
 
     async def run(request, function, args, fail_counter):
+        if len(operations) >= max_pending:
+            return None, web.json_response({"error": "server_busy"}, status=503)
         work = asyncio.create_task(run_owned(request, function, args, fail_counter))
         operations.add(work)
         work.add_done_callback(completed)

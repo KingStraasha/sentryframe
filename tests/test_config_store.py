@@ -217,3 +217,66 @@ def test_validate_config_wraps_invalid_faces_policy_as_config_error(tmp_path, fa
     raw["faces"] = faces_cfg
     with pytest.raises(ConfigError, match="face_match_policy_invalid"):
         validate_config(raw, base=tmp_path)
+
+
+def test_rollback_and_rollback_provider_resolve_relative_paths_against_config_dir(tmp_path):
+    config_store, config_path = store(tmp_path)
+    raw = json.loads(config_path.read_text())
+    raw["runtime"]["state_dir"] = "state"
+    raw["controller"]["ca_file"] = "state/controller-ca.pem"
+    raw["device"]["management_password_file"] = "state/management-password"
+    config_path.write_text(json.dumps(raw, indent=2) + "\n")
+
+    original = config_store.snapshot()
+    changed = config_store.apply(original.revision, {"device": {"name": "Renamed"}})
+    restored = config_store.rollback(changed.revision, original.revision)
+    assert restored.revision == original.revision
+
+    # Also verify symlinked history directory is rejected before reading target.
+    history_dir = tmp_path / ".aikey-config-history"
+    backup_dir = tmp_path / "history-backup"
+    history_dir.replace(backup_dir)
+    history_dir.symlink_to(backup_dir, target_is_directory=True)
+    with pytest.raises(ConfigurationStoreError, match="history directory is unsafe"):
+        config_store.rollback(restored.revision, changed.revision)
+    history_dir.unlink()
+    backup_dir.replace(history_dir)
+
+    # Simulate provider rollback using relative paths and history archive.
+    from aikey.config_store import _revision
+
+    provider_key = tmp_path / "state/provider-key"
+    provider_key.parent.mkdir(parents=True, exist_ok=True)
+    provider_key.write_text("synthetic-provider-key\n")
+    provider_key.chmod(0o600)
+    prior_bytes = config_path.read_bytes()
+    prior_rev = _revision(prior_bytes)
+    new_raw = json.loads(prior_bytes)
+    new_raw["device"]["name"] = "ProviderUpdated"
+    config_store._archive(prior_bytes)
+    config_store._replace(config_store._encode(new_raw))
+    updated_rev = _revision(config_path.read_bytes())
+    config_store._write_provider_journal(prior_rev, updated_rev)
+    rolled_back = config_store.rollback_provider(updated_rev)
+    assert rolled_back.revision == prior_rev
+
+
+def test_rollback_rejects_read_back_revision_mismatch(tmp_path, monkeypatch):
+    config_store, config_path = store(tmp_path)
+    original = config_store.snapshot()
+    changed = config_store.apply(original.revision, {"device": {"name": "Changed"}})
+    real_read = config_store._read
+    calls = 0
+
+    def flaky_read(path):
+        nonlocal calls
+        calls += 1
+        content, checked = real_read(path)
+        if calls == 3:
+            # Simulate mismatched persisted bytes on read-back after replace.
+            return b'{"tampered": true}', checked
+        return content, checked
+
+    monkeypatch.setattr(config_store, "_read", flaky_read)
+    with pytest.raises(ConfigurationStoreError, match="could not be verified"):
+        config_store.rollback(changed.revision, original.revision)

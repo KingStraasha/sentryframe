@@ -179,6 +179,8 @@ def validate_config(value: dict, *, base: Path | None = None) -> dict:
             if field in options and type(options[field]) is not bool:
                 raise ConfigError(f"{section}.{field} must be a JSON boolean")
     runtime, device, controller = config["runtime"], config["device"], config["controller"]
+    if "feature_flags" in device and not isinstance(device["feature_flags"], dict):
+        raise ConfigError("device.feature_flags must be a JSON object")
     if "diagnostic_command_fingerprints_until" in device:
         until = device["diagnostic_command_fingerprints_until"]
         if (type(until) is not int or until <= 0

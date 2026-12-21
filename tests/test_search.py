@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 from aiohttp import web
 import pytest
 
+from aikey import clip, search
 from aikey.protocol import decode_message, encode_message
 from aikey.search import (
     EmbeddingError, EmbeddingService, NLQueryParser, SearchService, normalize_embedding,
@@ -1180,3 +1181,104 @@ def test_nl_parser_build_request_omits_temperature_for_openai_and_anthropic(prov
     })
     _, _, payload = parser._build_request("person yesterday", 1_790_442_000_000, "UTC")
     assert "temperature" not in payload
+
+
+@pytest.mark.parametrize("uri", [
+    "https://10.77.0.1:7444/internal/files/%2e%2e/secret.jpg",
+    "https://10.77.0.1:7444/internal/files/a%2fb.jpg",
+    "https://10.77.0.1:7444/internal/files/a\\b.jpg",
+    "https://@10.77.0.1:7444/internal/files/test.jpg",
+    "https://:@10.77.0.1:7444/internal/files/test.jpg",
+])
+async def test_image_embedding_rejects_encoded_traversal_backslash_and_empty_userinfo(tmp_path, uri):
+    service = search.SearchService({
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "controller": {"host": "10.77.0.1", "media_port": 7444},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }, tmp_path)
+    try:
+        with pytest.raises(search.ImageSearchError, match="uri"):
+            await service._image_embedding(uri)
+    finally:
+        await service.stop()
+
+
+def test_validate_configuration_checks_media_ssl_context(tmp_path):
+    import ssl
+
+    unverified = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    unverified.check_hostname = False
+    unverified.verify_mode = ssl.CERT_NONE
+    service = search.SearchService({
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "controller": {"host": "10.77.0.1", "media_port": 7444, "search_port": 7443},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }, tmp_path, media_ssl_context=unverified)
+    with pytest.raises(search.EmbeddingError, match="media TLS must verify"):
+        service.validate_configuration()
+
+    no_hostname = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    no_hostname.check_hostname = False
+    no_hostname.verify_mode = ssl.CERT_REQUIRED
+    service2 = search.SearchService({
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "controller": {"host": "10.77.0.1", "media_port": 7444, "search_port": 7443},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }, tmp_path, media_ssl_context=no_hostname)
+    with pytest.raises(search.EmbeddingError, match="hostname verification or an explicit pin"):
+        service2.validate_configuration()
+
+
+async def test_search_sessions_disable_trust_env_and_cookies(tmp_path, monkeypatch):
+    import aiohttp
+
+    created = []
+    real_session = aiohttp.ClientSession
+
+    def spy_session(*args, **kwargs):
+        created.append((kwargs.get("trust_env"), isinstance(kwargs.get("cookie_jar"), aiohttp.DummyCookieJar)))
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(aiohttp, "ClientSession", spy_session)
+    service = search.SearchService({
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "controller": {"host": "10.77.0.1", "media_port": 7444},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }, tmp_path)
+    with pytest.raises(asyncio.CancelledError):
+        await service._image_embedding("https://10.77.0.1:7444/internal/files/test.jpg")
+    with pytest.raises(asyncio.CancelledError):
+        await service._run()
+    assert created == [(False, True), (False, True)]
+    assert real_session is not None
+
+
+async def test_handle_message_catches_embedding_profile_error(tmp_path, monkeypatch):
+    from aikey import embedding_profile
+
+    service = search.SearchService({
+        "search": {"enabled": True, "profile": clip.PROFILE},
+        "find_anything": {"clip_server": "http://127.0.0.1:8180"},
+        "embeddings": {"backend": "http", "base_url": "http://127.0.0.1:8081/v1",
+                       "model": search.MODEL},
+        "controller": {"host": "10.77.0.1", "media_port": 7444, "search_port": 7443},
+        "device": {"mac": "02:00:00:00:00:a1"},
+    }, tmp_path)
+
+    def raise_profile_error(*_args, **_kwargs):
+        raise embedding_profile.EmbeddingProfileError("synthetic profile mismatch")
+
+    monkeypatch.setattr(embedding_profile, "ensure_session_embedding_profile", raise_profile_error)
+    try:
+        reply = decode_message(await service.handle_message(encode_message(
+            {"id": "profile-err", "type": "request", "timestamp": 1, "action": "NL_PARSE"},
+            {"querySentence": "person", "model": search.MODEL},
+        )))
+        assert reply.header["errorCode"] == 1
+        assert "synthetic profile mismatch" in reply.header["error"]
+    finally:
+        await service.stop()

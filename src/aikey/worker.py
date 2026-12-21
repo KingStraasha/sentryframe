@@ -2314,7 +2314,7 @@ class JobProcessor:
             await self._caption_budget_health.refresh()
 
     def status(self):
-        queued = self._queue.qsize()
+        queued = self._queue.qsize() + len(self._caption_waiting)
         return {"queued": queued, "active": max(0, len(self._pending) - queued),
                 "pending": len(self._pending), "capacity": self._queue.maxsize,
                 "ledger": len(self._history), "retroactive": dict(self.retroactive),
@@ -3724,7 +3724,10 @@ class JobProcessor:
                     raise WorkerError("Embedding service returned wrong result count")
                 payload["descEmbedding"] = vectors[0]
         if self.callback_mode == "disabled":
-            return {"status": "processed", "jobId": job.job_id, "callback": "disabled", "result": payload}
+            summary = ({**payload, "thumbnailTags": len(thumbnail_tags),
+                        "keyMomentsTags": len(key_moment_tags)}
+                       if thumbnail_tags or key_moment_tags else payload)
+            return {"status": "processed", "jobId": job.job_id, "callback": "disabled", "result": summary}
         result = await self._post_callback(job, payload, images=snapshot_images)
         if thumbnail_tags or key_moment_tags:
             # Keep the journal's caption record but not the embeddings.

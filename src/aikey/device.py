@@ -784,6 +784,13 @@ class DeviceService:
         finally:
             os.close(directory)
 
+    def _save_state_or_rollback(self, previous_state: dict) -> None:
+        try:
+            self._save_state()
+        except Exception:
+            self._state = previous_state
+            raise
+
     def _password_matches(self, username: str, password: str) -> bool:
         if not isinstance(username, str) or not isinstance(password, str):
             return False
@@ -889,6 +896,9 @@ class DeviceService:
             flags.update({"supportDeepMode": True, "supportVlm": True,
                           "aiMode": self._state.get("ai_mode", "basic"),
                           "describeConfigHash": self._state.get("describe_config_hash", "")})
+        else:
+            flags.update({"supportDeepMode": False, "supportVlm": False, "aiMode": "basic"})
+            flags.pop("describeConfigHash", None)
         return {"type": self.device.get("model", "UP-AI-KEY"), "sysid": self.device.get("sysid", "0xa5f0"),
                 "version": self.device.get("firmware_version", "2.2.8"), "mac": self.mac,
                 "uptime": int(time.monotonic() - self._started_at), "poeType": self.device.get("poe_type", "unknown"),
@@ -983,9 +993,10 @@ class DeviceService:
             except CommandFailure as exc:
                 self._adoption_result("already_adopted")
                 return web.json_response({"error": str(exc)}, status=exc.code)
+            previous_state = deepcopy(self._state)
             self._state["management"] = management
             try:
-                self._save_state()
+                self._save_state_or_rollback(previous_state)
             except Exception:
                 self._adoption_result("state_error")
                 raise
@@ -1126,6 +1137,7 @@ class DeviceService:
             self._last_t0 = None
             self._connection_token = None
             self._connection_generation = None
+            self._completed.clear()
 
     async def _respond(self, ws, wire: bytes) -> None:
         try:
@@ -1531,8 +1543,9 @@ class DeviceService:
             if mode not in ("basic", "deep") or (mode == "deep" and not self._deep_mode_capable()):
                 raise ContractError("Unsupported AI mode")
             async with self._lock:
+                previous_state = deepcopy(self._state)
                 self._state["ai_mode"] = mode
-                self._save_state()
+                self._save_state_or_rollback(previous_state)
             return body
         if action == "changeDescribePrompts":
             # 7.3.70 syncDescribePrompts: per object-type combination, the
@@ -1562,8 +1575,9 @@ class DeviceService:
                                                or not re.fullmatch(r"[A-Za-z]{2}", region))):
                 raise ContractError("Unsupported AI infer agent settings")
             async with self._lock:
+                previous_state = deepcopy(self._state)
                 self._state["ai_infer_agent_settings"] = deepcopy(body)
-                self._save_state()
+                self._save_state_or_rollback(previous_state)
             return body
         if action == "updateLcmSettings":
             # Front-display settings Protect pushes on connect (7.3.68/7.3.70):
@@ -1578,13 +1592,15 @@ class DeviceService:
                                                         for v in night.values())))):
                 raise ContractError("Unsupported display settings")
             async with self._lock:
+                previous_state = deepcopy(self._state)
                 self._state["display"] = deepcopy(body)
-                self._save_state()
+                self._save_state_or_rollback(previous_state)
             return body
         if action in {"setConsoleInfo", "setInfo", "updateTimezone", "changeUserPassword"}:
             if action == "changeUserPassword":
                 await self._await_factory_confirmation(body, _connection)
             async with self._lock:
+                previous_state = deepcopy(self._state)
                 if action == "setConsoleInfo":
                     if not isinstance(body.get("controller"), dict):
                         raise ContractError("controller object required")
@@ -1624,13 +1640,9 @@ class DeviceService:
                     previous_state = deepcopy(self._state)
                     self._state["credential"] = {"username": username, "salt": salt.hex(), "hash": hashed.hex()}
                     self._state.pop("factory_enrollment_used", None)
-                    try:
-                        self._save_state()
-                    except Exception:
-                        self._state = previous_state
-                        raise
+                    self._save_state_or_rollback(previous_state)
                     return body
-                self._save_state()
+                self._save_state_or_rollback(previous_state)
             return body
         raise CommandFailure(95, f"Unsupported command: {action}")
 

@@ -707,6 +707,7 @@ class ConfigurationStore:
             current_revision = _revision(current_content)
             if current_revision != expected_revision:
                 raise RevisionConflict("Configuration changed since it was read")
+            self._require_history_dir()
             target_path = self.history_dir / f"{target_revision}.json"
             target_content, target = self._read(target_path)
             if _revision(target_content) != target_revision:
@@ -716,6 +717,8 @@ class ConfigurationStore:
             self._archive(current_content)
             self._replace(target_content)
             persisted, persisted_checked = self._read(self.path)
+            if _revision(persisted) != target_revision:
+                raise ConfigurationStoreError("Configuration replacement could not be verified")
             return ConfigurationSnapshot(_revision(persisted), _public(persisted_checked))
 
     def preview_inference(self, expected_revision: str,
@@ -1094,6 +1097,7 @@ class ConfigurationStore:
                     or not hmac.compare_digest(revision, expected_revision)
                     or revision != journal["to"]):
                 raise RevisionConflict("Configuration changed since it was read")
+            self._require_history_dir()
             target_path = self.history_dir / f"{journal['from']}.json"
             target_content, target = self._read(target_path)
             if _revision(target_content) != journal["from"]:
@@ -1309,13 +1313,21 @@ class ConfigurationStore:
                 "Embedding profile changes require an explicit search-index migration"
             )
 
+    def _require_history_dir(self) -> None:
+        try:
+            metadata = self.history_dir.lstat()
+        except OSError as exc:
+            raise ConfigurationStoreError("Cannot read a valid regular configuration file") from exc
+        if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+            raise ConfigurationStoreError("Configuration history directory is unsafe")
+
     def _read(self, path: Path) -> tuple[bytes, dict[str, Any]]:
         try:
             content = self._read_regular_bytes(path, _MAX_CONFIG_BYTES)
             raw = json.loads(content)
             if not isinstance(raw, dict):
                 raise ValueError
-            checked = validate_config(raw, base=path.parent)
+            checked = validate_config(raw, base=self.path.parent)
             return content, checked
         except (ConfigError, OSError, UnicodeError, ValueError, TypeError) as exc:
             raise ConfigurationStoreError("Cannot read a valid regular configuration file") from exc

@@ -501,3 +501,67 @@ def test_local_ollama_endpoint_keeps_the_explicit_unmetered_policy(tmp_path, end
     config["inference"].update(provider="ollama", base_url=endpoint,
                                model="synthetic-model", allow_remote=True, allow_insecure_http=True)
     assert validate_config(config)["worker"]["continuous"]["unmetered"] is True
+
+
+async def test_camera_registry_survives_unexpected_fetch_exception_and_recovers(tmp_path, monkeypatch):
+    calls = []
+
+    async def flaky_fetch(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("synthetic transient failure")
+        return {
+            "cameras": [{
+                "id": "camera-recovered",
+                "model": "Fixture G5",
+                "state": "CONNECTED",
+                "processing_class": "smart_event_candidate",
+            }],
+        }
+
+    monkeypatch.setattr(camera_registry, "fetch_inventory", flaky_fetch)
+    registry = CameraRegistry(
+        "127.0.0.1",
+        dict(policy(tmp_path), refresh_seconds=0.02),
+    )
+    await registry.start()
+    try:
+        # Tick 1 failed closed and recorded the error type without dying.
+        assert registry.allowed_ids == frozenset()
+        assert registry.status()["last_error"] == "OSError"
+        assert registry._task is not None and not registry._task.done()
+        async with asyncio.timeout(2):
+            while "camera-recovered" not in registry.allowed_ids:
+                await asyncio.sleep(0.01)
+        assert registry.status()["last_error"] is None
+        assert registry.allows("camera-recovered")
+    finally:
+        await registry.stop()
+
+
+def test_camera_inventory_invalid_x509_version_is_wrapped(tmp_path, monkeypatch):
+    import hashlib
+    import ssl
+    from cryptography import x509
+    from aikey import camera_inventory
+
+    pem = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+    cert_file = tmp_path / "cert.pem"
+    cert_file.write_bytes(pem)
+    cert_file.chmod(0o600)
+    der = b"synthetic-der"
+    trust_file = tmp_path / "trust.json"
+    trust_file.write_text(json.dumps({
+        "host": "127.0.0.1",
+        "port": camera_inventory._INTEGRATION_PORT,
+        "sha256": hashlib.sha256(der).hexdigest(),
+    }))
+    trust_file.chmod(0o600)
+    monkeypatch.setattr(ssl, "PEM_cert_to_DER_cert", lambda _s: der)
+
+    def raise_invalid_version(_der):
+        raise x509.InvalidVersion("invalid version", 99)
+
+    monkeypatch.setattr(x509, "load_der_x509_certificate", raise_invalid_version)
+    with pytest.raises(InventoryError, match="does not match trust or is expired"):
+        camera_inventory._trusted_web("127.0.0.1", str(trust_file), str(cert_file))

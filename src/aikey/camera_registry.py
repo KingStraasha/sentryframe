@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from typing import Callable
 
-from .camera_inventory import InventoryError, fetch_inventory
+from .camera_inventory import fetch_inventory
 
 # Why a camera cannot receive automatic captions (#9). Health reports only
 # counts per reason; per-camera answers stay on the authenticated admin side.
@@ -101,7 +101,9 @@ class CameraRegistry:
             reasons = {camera["id"]: self._reason(camera) for camera in report["cameras"]}
             allowed = frozenset(camera_id for camera_id, reason in reasons.items() if reason is None)
             excluded = {camera_id: reason for camera_id, reason in reasons.items() if reason}
-        except (InventoryError, KeyError, TypeError, ValueError) as exc:
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
             self._allowed = frozenset()
             self._excluded = {}
             self._fetched_at = None
