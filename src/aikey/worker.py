@@ -2827,22 +2827,33 @@ class JobProcessor:
             tag_ms = round((time.monotonic() - prepared) * 1000)
             summary.update(indexed=len(tags), snapshots=len(moments))
         if captioning:
-            sampled = sorted(set(caption_moments))
-            if len(sampled) > self.max_images:
-                if self.max_images == 1:
-                    sampled = [sampled[len(sampled) // 2]]
-                else:
-                    sampled = [sampled[index * (len(sampled) - 1) // (self.max_images - 1)]
-                               for index in range(self.max_images)]
-            caption_images = []
-            for ts in sampled:
-                frame = await self._video_frame(data, headers, url, decode_job, timestamp=ts)
-                self._image_type(frame)
-                caption_images.append(frame)
-            infer_started = time.monotonic()
-            description = await self._infer(caption_images, priority=1, caption_job=job)
-            infer_txt_ms = round((time.monotonic() - infer_started) * 1000)
-            summary["described"] = 1
+            try:
+                sampled = sorted(set(caption_moments))
+                if len(sampled) > self.max_images:
+                    if self.max_images == 1:
+                        sampled = [sampled[len(sampled) // 2]]
+                    else:
+                        sampled = [sampled[index * (len(sampled) - 1) // (self.max_images - 1)]
+                                   for index in range(self.max_images)]
+                caption_images = []
+                for ts in sampled:
+                    frame = await self._video_frame(data, headers, url, decode_job, timestamp=ts)
+                    self._image_type(frame)
+                    caption_images.append(frame)
+                infer_started = time.monotonic()
+                description = await self._infer(caption_images, priority=1, caption_job=job)
+                infer_txt_ms = round((time.monotonic() - infer_started) * 1000)
+                summary["described"] = 1
+            except _IncompleteVisionResponse:
+                # An interrupted/invalid provider reply stays uncertain so the
+                # job is not retried or reported as a completed caption.
+                raise
+            except WorkerError:
+                # The local face result is already complete. An unavailable
+                # optional caption provider must not suppress its callback or
+                # turn into a false caption-success result.
+                description = ""
+                infer_txt_ms = 0
         if description or decode_job.payload.get("_index"):
             ram = ({"cameraId": job.payload["camera"], "eventId": job.payload["event"],
                     "description": description, "status": "success", "keyMomentsTags": moments,

@@ -34,6 +34,12 @@ class SyntheticController:
         self.face_requests = []
         self.vision_requests = []
         self.callbacks = []
+        self.vision_status = 200
+        self.vision_payload = {
+            "model": "synthetic-vision",
+            "choices": [{"finish_reason": "stop",
+                         "message": {"content": "Synthetic description."}}],
+        }
 
     async def export(self, request):
         self.export_queries.append(request.query_string)
@@ -55,9 +61,9 @@ class SyntheticController:
     async def vision(self, request):
         body = await request.json()
         self.vision_requests.append(body)
-        return web.json_response({"model": "synthetic-vision",
-                                  "choices": [{"finish_reason": "stop",
-                                               "message": {"content": "Synthetic description."}}]})
+        if self.vision_status != 200:
+            return web.Response(status=self.vision_status, text="synthetic unavailable")
+        return web.json_response(self.vision_payload)
 
     async def callback(self, request):
         reader = await request.multipart()
@@ -218,6 +224,58 @@ async def test_continuous_short_face_task_matches_faces_and_captions_full_frames
     journal_text = journal_files[0].read_text()
     for secret in ("Synthetic description.", "Synthetic Alice", "_caption", "_caption_moments", "_face_window"):
         assert secret not in journal_text
+
+
+async def test_caption_provider_failure_does_not_suppress_local_face_callback(
+        controller, tmp_path, monkeypatch):
+    FaceStore(tmp_path).enroll("Synthetic Alice", ALICE, embedding_space="a" * 64)
+    worker = JobProcessor(config(controller, tmp_path), tmp_path,
+                          camera_registry=MutableRegistry(CAMERA))
+
+    async def fake_frame(data, headers, url, job, *, timestamp=None):
+        return FRAME
+
+    monkeypatch.setattr(worker, "_video_frame", fake_frame)
+    controller.vision_status = 503
+    try:
+        result = await worker.handle(face_task())
+        admitted = worker.captions["admitted"]
+    finally:
+        await worker.stop()
+
+    assert admitted == 1
+    assert len(controller.vision_requests) == 1
+    [parts] = controller.callbacks
+    assert set(parts) == {"face", "7"}
+    assert "ram" not in parts
+    face = parts["face"][1]
+    assert face["status"] == "success"
+    assert face["faceAttrs"]["7"]["matchedName"] == "Synthetic Alice"
+    assert result["result"] == {"faces": 1, "matched": 1}
+    assert "described" not in result["result"]
+
+
+async def test_uncertain_caption_provider_response_does_not_report_false_success(
+        controller, tmp_path, monkeypatch):
+    FaceStore(tmp_path).enroll("Synthetic Alice", ALICE, embedding_space="a" * 64)
+    worker = JobProcessor(config(controller, tmp_path), tmp_path,
+                          camera_registry=MutableRegistry(CAMERA))
+
+    async def fake_frame(data, headers, url, job, *, timestamp=None):
+        return FRAME
+
+    monkeypatch.setattr(worker, "_video_frame", fake_frame)
+    controller.vision_payload = {
+        "model": "synthetic-vision",
+        "choices": [{"finish_reason": "length", "message": {"content": ""}}],
+    }
+    try:
+        with pytest.raises(WorkerError, match="did not return a complete"):
+            await worker.handle(face_task())
+    finally:
+        await worker.stop()
+
+    assert controller.callbacks == []
 
 
 async def test_continuous_face_task_with_post_vlm_false_stays_local_only(
