@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import io
 import struct
 import threading
@@ -309,6 +310,32 @@ async def test_streaming_oversized_image_rejected_without_inference(monkeypatch)
         assert resp.status == 400
         assert await resp.json() == {"error": "invalid_request"}
         assert called == []
+
+
+@pytest.mark.parametrize("route", ["/v1/reid", "/v1/segment"])
+async def test_image_upload_requires_a_fixed_uncompressed_length(route):
+    app = reid_server.build_app(_FakeModels())
+    headers = {"Content-Type": "multipart/form-data; boundary=b"}
+    body = (
+        b'--b\r\nContent-Disposition: form-data; name="image"; filename="f.jpg"\r\n\r\n'
+        + _make_jpeg()
+        + b"\r\n--b--\r\n"
+    )
+
+    async def stream():
+        yield body
+
+    async with TestClient(TestServer(app)) as client:
+        for response in (
+            await client.post(route, data=stream(), headers=headers),
+            await client.post(
+                route, data=gzip.compress(body), headers={**headers, "Content-Encoding": "gzip"}
+            ),
+        ):
+            assert response.status == 400
+            assert await response.json() == {"error": "invalid_request"}
+        response = await client.post(route, data=_form())
+        assert response.status == 200
 
 
 # --- bind host policy --------------------------------------------------------
