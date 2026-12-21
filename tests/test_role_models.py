@@ -23,7 +23,9 @@ KEY = "-".join(("synthetic", "role", "provider", "credential"))
 
 def key_store(tmp_path):
     store, path = make_store(tmp_path)
-    (tmp_path / "state" / "provider-key").write_text(KEY + "\n")
+    key = tmp_path / "state" / "provider-key"
+    key.write_text(KEY + "\n")
+    key.chmod(0o600)
     data = json.loads(path.read_text())
     data["speech_to_text"] = {"provider": "openai-compatible", "model": "synthetic-whisper-a",
                               "base_url": "http://127.0.0.1:8178/v1", "camera_ids": ["a" * 24]}

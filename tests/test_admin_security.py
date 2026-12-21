@@ -114,3 +114,24 @@ def test_audit_fields_are_fixed_and_never_contain_credentials():
     encoded = json.dumps(login.audit)
     for secret in (PASSWORD, record, login.credentials.cookie, login.credentials.csrf_token):
         assert secret not in encoded
+
+
+def test_trim_attempt_buckets_prunes_expired_before_evicting_active():
+    from collections import deque
+    clock = [1_700_000_000]
+    security = policy(clock, max_login_attempts=2, login_window_seconds=60)
+    # Fill 1020 expired buckets and 10 active buckets (total 1030 > 1024).
+    for index in range(1020):
+        security._attempts[f"expired-{index}"] = deque([clock[0] - 120])
+    for index in range(10):
+        security._attempts[f"active-{index}"] = deque([clock[0] - 10])
+    security._trim_attempt_buckets(clock[0])
+    assert len(security._attempts) == 10
+    assert all(f"active-{index}" in security._attempts for index in range(10))
+
+    # When active entries alone exceed 1024, cap at 1024.
+    security._attempts.clear()
+    for index in range(1030):
+        security._attempts[f"live-{index}"] = deque([clock[0] - 10])
+    security._trim_attempt_buckets(clock[0])
+    assert len(security._attempts) == 1024

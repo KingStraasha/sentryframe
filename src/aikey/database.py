@@ -76,7 +76,8 @@ def _read_secret(path: Path, *, optional: bool = False) -> str | None:
         descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(descriptor, "rb") as handle:
             metadata = os.fstat(handle.fileno())
-            if not stat.S_ISREG(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) & 0o077:
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid()
+                    or stat.S_IMODE(metadata.st_mode) & 0o077 or metadata.st_nlink != 1):
                 raise DatabaseRotationError("Database secret files must be regular files with private permissions")
             raw = handle.read(MAX_SECRET_BYTES + 2)
         if len(raw) > MAX_SECRET_BYTES + 1:

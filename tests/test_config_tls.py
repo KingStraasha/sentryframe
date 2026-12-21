@@ -139,3 +139,94 @@ async def test_mutual_tls_and_rejection_of_untrusted_controller(tmp_path):
     finally:
         await runner.cleanup()
         await asyncio.sleep(0)
+
+
+def test_config_rejects_inline_embeddings_database_secrets_and_control_hosts(tmp_path):
+    path = tmp_path / "config.json"
+    base = initialize(path, tmp_path / "state")
+
+    for bad_host in ("host\\name", "host\x00name", "host\tname", "host\nname"):
+        cfg = json.loads(json.dumps(base))
+        cfg["controller"]["host"] = bad_host
+        path.write_text(json.dumps(cfg))
+        with pytest.raises(ConfigError):
+            load_config(path)
+
+    for good_host in ("127.0.0.1", "192.0.2.10", "::1", "controller.local"):
+        cfg = json.loads(json.dumps(base))
+        cfg["controller"]["host"] = good_host
+        path.write_text(json.dumps(cfg))
+        assert load_config(path)["controller"]["host"] == good_host
+
+    cfg = json.loads(json.dumps(base))
+    cfg["embeddings"]["bearer_token"] = "inline-secret"
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ConfigError, match="bearer_token_file"):
+        load_config(path)
+
+    cfg = json.loads(json.dumps(base))
+    cfg["database"]["password"] = "inline-secret"
+    path.write_text(json.dumps(cfg))
+    with pytest.raises(ConfigError, match="password_file"):
+        load_config(path)
+
+    cfg = json.loads(json.dumps(base))
+    cfg["controller"]["search_ca_file"] = "sub/../search-ca.pem"
+    cfg["controller"]["search_expected_fingerprint"] = "a" * 64
+    path.write_text(json.dumps(cfg))
+    loaded = load_config(path)
+    assert loaded["controller"]["search_ca_file"] == str((tmp_path / "search-ca.pem").resolve())
+
+
+def test_load_config_rejects_symlink_fifo_and_oversized(tmp_path):
+    import os
+    real = tmp_path / "real.json"
+    initialize(real, tmp_path / "state")
+    link = tmp_path / "link.json"
+    link.symlink_to(real)
+    with pytest.raises(ConfigError):
+        load_config(link)
+
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo, 0o600)
+    with pytest.raises(ConfigError):
+        load_config(fifo)
+
+    big = tmp_path / "big.json"
+    big.write_bytes(b"{" + b" " * (1024 * 1024 + 1) + b"}")
+    with pytest.raises(ConfigError):
+        load_config(big)
+
+
+def test_import_controller_certificate_rejects_expired_and_future_certs(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    from aikey.tls import import_controller_certificate
+
+    def make_pem(not_before, not_after):
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "synthetic.invalid")])
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                .not_valid_before(not_before).not_valid_after(not_after)
+                .sign(key, hashes.SHA256()))
+        return (cert.public_bytes(serialization.Encoding.PEM),
+                cert.fingerprint(hashes.SHA256()).hex())
+
+    now = datetime.now(timezone.utc)
+    expired_pem, expired_pin = make_pem(now - timedelta(days=2), now - timedelta(days=1))
+    with pytest.raises(ConfigError, match="not currently valid"):
+        import_controller_certificate(expired_pem, expired_pin, tmp_path / "expired.pem")
+    assert not (tmp_path / "expired.pem").exists()
+
+    future_pem, future_pin = make_pem(now + timedelta(days=1), now + timedelta(days=2))
+    with pytest.raises(ConfigError, match="not currently valid"):
+        import_controller_certificate(future_pem, future_pin, tmp_path / "future.pem")
+    assert not (tmp_path / "future.pem").exists()
+
+    valid_pem, valid_pin = make_pem(now - timedelta(days=1), now + timedelta(days=1))
+    assert import_controller_certificate(valid_pem, valid_pin, tmp_path / "valid.pem") == valid_pin
+    assert (tmp_path / "valid.pem").exists()
