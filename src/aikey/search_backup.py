@@ -154,8 +154,7 @@ def valid_dump_reference(manifest_name: str, dump: object) -> bool:
 
 
 def _read_profile(path: Path) -> dict:
-    from .startup_configuration import read_snapshot
-    raw, _ = read_snapshot(path, limit=16384)
+    raw = _read_regular_bytes(Path(path), 16384)
     value = json.loads(raw)
     if not isinstance(value, dict):
         raise ValueError("Profile must be a JSON object")

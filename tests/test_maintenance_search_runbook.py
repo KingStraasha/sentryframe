@@ -95,3 +95,48 @@ def test_runbook_rejects_symlinked_engine_path(tmp_path):
     work_once(host, bridge)
     assert client.receipt("c" * 32)["state"] == "rejected"
     assert not (tmp_path / "calls.jsonl").exists()
+
+
+def test_backup_with_profile_records_profile_in_packaged_runbook(tmp_path):
+    config, engine = fixture(tmp_path)
+    host, bridge, output = tmp_path / "host", tmp_path / "bridge", tmp_path / "backups"
+    profile_data = {"model": "synthetic-encoder", "dimensions": 768}
+    profile = tmp_path / "search-profile.json"
+    profile.write_text(json.dumps(profile_data))
+    before = config.read_bytes()
+    operation = prepare_search(host, bridge, kind="backup", config=config,
+                               engine=engine, container="synthetic-pg", output=output,
+                               profile=profile)
+    client = Bridge(bridge)
+    client.submit(operation, hashlib.sha256(before).hexdigest(), "d" * 32)
+    work_once(host, bridge)
+    assert client.receipt("d" * 32)["state"] == "succeeded"
+    calls = [json.loads(raw) for raw in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert sum("createdb" in args for args in calls) == 1
+    assert sum("dropdb" in args for args in calls) == 1
+    assert not (tmp_path / "scratch-created").exists()
+    assert config.read_bytes() == before
+    manifest = next(output.glob("search-*.json"))
+    manifest_data = json.loads(manifest.read_text())
+    assert manifest_data["profile"] == profile_data
+    assert manifest_data["verified"]["restore_counts_match"] is True
+
+
+def test_runbook_rejects_symlinked_profile_path(tmp_path):
+    config, engine = fixture(tmp_path)
+    host, bridge, output = tmp_path / "host", tmp_path / "bridge", tmp_path / "backups"
+    profile = tmp_path / "search-profile.json"
+    profile.write_text(json.dumps({"model": "synthetic-encoder", "dimensions": 768}))
+    before = config.read_bytes()
+    operation = prepare_search(host, bridge, kind="backup", config=config,
+                               engine=engine, container="synthetic-pg", output=output,
+                               profile=profile)
+    real_profile = tmp_path / "real-search-profile.json"
+    profile.rename(real_profile)
+    profile.symlink_to(real_profile)
+    client = Bridge(bridge)
+    client.submit(operation, hashlib.sha256(before).hexdigest(), "e" * 32)
+    work_once(host, bridge)
+    assert client.receipt("e" * 32)["state"] in {"uncertain", "rejected"}
+    assert not list(output.glob("search-*.json"))
+    assert config.read_bytes() == before
