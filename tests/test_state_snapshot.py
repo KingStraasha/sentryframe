@@ -63,6 +63,31 @@ def test_full_profile_files_secrets_journals_identity_and_empty_dirs_restore_exa
     assert report["files"] == len(original)
 
 
+@pytest.mark.parametrize("present", [True, False])
+def test_legacy_flat_profile_absolute_reference_maps_only_to_archive_member(tmp_path, present):
+    root = source(tmp_path, "aikey")
+    key = root / "legacy-provider-key"
+    config_path = root / "config.json"
+    config = json.loads(config_path.read_text())
+    config["runtime"]["state_dir"] = "/state"
+    config["inference"] = {"api_key_file": str(key)}
+    atomic_private(config_path, json.dumps(config))
+    output = tmp_path / "legacy.tar"
+    revision = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    if not present:
+        with pytest.raises(snapshot.SnapshotError, match="snapshot_required_state_missing"):
+            snapshot.backup(root, output, kind="aikey", expected_revision=revision)
+        assert not output.exists()
+        return
+    atomic_private(key, b"fictional-profile-relative-key")
+    report = snapshot.backup(root, output, kind="aikey", expected_revision=revision)
+    assert report["external_references"] == []
+    destination = tmp_path / "legacy-restored"
+    snapshot.restore(output, destination, expected_sha256=report["sha256"],
+                     expected_identity=report["identity"], expected_revision=revision)
+    assert (destination / key.name).read_bytes() == key.read_bytes()
+
+
 @pytest.mark.parametrize("field", ["sha256", "identity", "revision"])
 def test_wrong_archive_identity_revision_or_digest_refuses_before_destination(tmp_path, field):
     root, archive, report = saved(tmp_path, "aikey")

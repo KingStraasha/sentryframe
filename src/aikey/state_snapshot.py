@@ -157,9 +157,16 @@ def _required(config, kind, files, state_root):
                     elif reference_kind == "external":
                         external.add(reference_name)
                     else:
-                        raise SnapshotError(
-                            "external_snapshot_reference_not_supported"
-                        )
+                        # Old snapshots may refer to a member by its absolute
+                        # path below the recorded source profile. Resolve only
+                        # a member name; never open that source path.
+                        try:
+                            relative = PurePosixPath(item).relative_to(PurePosixPath(state_root))
+                        except ValueError:
+                            raise SnapshotError(
+                                "external_snapshot_reference_not_supported"
+                            ) from None
+                        required.add(_name(relative.as_posix()))
                 elif isinstance(item, (dict, list)):
                     references(item)
         elif isinstance(value, list):
