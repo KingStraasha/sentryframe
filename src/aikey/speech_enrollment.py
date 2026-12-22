@@ -12,7 +12,6 @@ import time
 
 from aiohttp import ClientError, web
 
-from .admin_inventory import inventory_view
 from .camera_inventory import InventoryError
 from .config import atomic_private
 from .config_store import ConfigurationStoreError
@@ -48,7 +47,7 @@ class SpeechEnrollment:
             raise ValueError
         async with asyncio.timeout(12):
             report = (await self.site.inventory_snapshot() if cached else await self.site.inventory_loader())
-        rows = inventory_view(report, {})["cameras"]
+        rows = self.site.inventory_view(report, {})["cameras"]
         # A duplicate/ambiguous name or identity must not authorize the wrong microphone.
         if len({r["mac"] for r in rows}) != len(rows):
             raise ValueError

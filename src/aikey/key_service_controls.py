@@ -8,7 +8,6 @@ import secrets
 from aiohttp import ClientError,web
 
 from .admin_api import PREFIX,error,reply
-from .admin_inventory import inventory_view
 from .control_site import _page,_safe
 from .key_service_config import ROLES
 from .protocol import _json_object
@@ -44,7 +43,7 @@ class KeyServiceControls:
             raise ValueError
         async with asyncio.timeout(12):
             report=await self.site.inventory_loader() if fresh else await self.site.inventory_snapshot()
-        rows=inventory_view(report,{})['cameras']
+        rows=self.site.inventory_view(report,{})['cameras']
         if any(not row['name'] for row in rows) or len({row['name'].casefold() for row in rows})!=len(rows):
             raise ValueError
         return [row for row in rows if row['state']=='CONNECTED']

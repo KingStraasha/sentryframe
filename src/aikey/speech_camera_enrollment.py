@@ -8,7 +8,6 @@ import secrets
 
 from aiohttp import ClientError, web
 
-from .admin_inventory import inventory_view
 from .camera_inventory import InventoryError
 from .config_store import ConfigurationStoreError, RevisionConflict, UnsafeConfigurationChange
 from .control_site import _page, _safe
@@ -45,7 +44,7 @@ class SpeechCameraEnrollment(SpeechEnrollment):
             raise ValueError
         async with asyncio.timeout(12):
             report = (await self.site.inventory_snapshot() if cached else await self.site.inventory_loader())
-        view = inventory_view(report, {})
+        view = self.site.inventory_view(report, {})
         if view["protect_version"] != status["protect_version"]:
             raise ValueError
         rows = view["cameras"]

@@ -403,3 +403,19 @@ async def test_refresh_failure_drops_cached_success_instead_of_serving_old_state
         with pytest.raises(NativeStatusError, match="backoff"):
             await reader.read()
         assert len(seen) == 6
+
+
+def test_unverified_native_status_requires_explicit_matching_opt_in():
+    payload = bootstrap()
+    payload["nvr"]["version"] = "7.4.119"
+    with pytest.raises(NativeStatusError):
+        parse_bootstrap(payload, observed_at=int(time.time()))
+    with pytest.raises(NativeStatusError):
+        parse_bootstrap(payload, observed_at=int(time.time()),
+                        allow_unverified_version=True, configured_version="7.4.110")
+    with pytest.raises(NativeStatusError):
+        parse_bootstrap(payload, observed_at=int(time.time()), allow_unverified_version="yes",
+                        configured_version="7.4.119")
+    parsed = parse_bootstrap(payload, observed_at=int(time.time()),
+                             allow_unverified_version=True, configured_version="7.4.119")
+    assert parsed["protect_version"] == "7.4.119"

@@ -10,7 +10,6 @@ import time
 
 from aiohttp import web
 
-from .admin_inventory import inventory_view
 from .aiport_config_store import AiPortConfigurationError, AiPortRevisionConflict
 from .camera_inventory import InventoryError
 from .config_store import ConfigurationStoreError
@@ -52,7 +51,7 @@ class CameraThresholdControl:
             raise ValueError
         if report is _FRESH:
             report = await self.site.inventory_loader()
-        rows = inventory_view(report, {})["cameras"]
+        rows = self.site.inventory_view(report, {})["cameras"]
         # Fail closed on ambiguous IDs/MACs/names rather than naming the wrong camera.
         if len({r["mac"] for r in rows}) != len(rows):
             raise ValueError

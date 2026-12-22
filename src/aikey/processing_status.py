@@ -8,7 +8,6 @@ import re
 
 from aiohttp import ClientError, web
 
-from .admin_inventory import inventory_view
 from .camera_inventory import InventoryError
 
 
@@ -51,9 +50,8 @@ class ProcessingStatus:
         app.router.add_get("/management/ports/{profile}/activity", self.activity)
         app.router.add_get("/api/admin/v1/processing", self.json)
 
-    @staticmethod
-    def _names(report):
-        rows = inventory_view(report, {})["cameras"]
+    def _names(self, report):
+        rows = self.site.inventory_view(report, {})["cameras"]
         if len({row["mac"] for row in rows}) != len(rows):
             raise InventoryError("Ambiguous camera inventory")
         counts = Counter((row["name"] or "").strip().casefold() for row in rows)

@@ -214,7 +214,7 @@ class ControlSite:
             for path in paths:
                 load_model_binding(path)
         from .admin_runtime import RuntimeObserver
-        self.runtime_observer = RuntimeObserver(self._backup_profiles(), runtime_health_urls or {})
+        self.runtime_observer = RuntimeObserver(self._runtime_profiles(), runtime_health_urls or {})
         self.audit = AuditLog(audit_log) if audit_log is not None else None
         from .admin_maintenance import Bridge
         self.maintenance = Bridge(maintenance_bridge) if maintenance_bridge is not None else None
@@ -444,8 +444,16 @@ class ControlSite:
                   "<code>python -m aikey.caption_preflight --health</code> for it.</p>")
         return _page("Caption preflight", body)
 
-    def _backup_profiles(self) -> dict:
+    def _runtime_profiles(self) -> dict:
         profiles = {"aikey": ("aikey", self.aikey_state_dir)} if self.aikey is not None else {}
+        for profile, store in self.aiports.items():
+            profiles[profile] = ("aiport", store.path.parent)
+        return profiles
+
+    def _backup_profiles(self) -> dict:
+        # Backup preflight resolves files relative to the profile directory
+        # containing config.json; runtime health uses the configured state directory.
+        profiles = {"aikey": ("aikey", self.aikey.path.parent)} if self.aikey is not None else {}
         for profile, store in self.aiports.items():
             profiles[profile] = ("aiport", store.path.parent)
         return profiles
@@ -1381,9 +1389,16 @@ class ControlSite:
         self._audit("speech_permissions", "saved", "aikey")
         raise web.HTTPSeeOther("/speech-permissions?saved=1")
 
+    def inventory_view(self, report: dict, bindings: dict | None = None):
+        """Validate an internal inventory report with the saved Key's version opt-in."""
+        from .admin_inventory import inventory_view
+        return inventory_view(
+            report, bindings or {},
+            allow_unverified_version=getattr(self, "native_allow_unverified_version", False),
+            configured_version=getattr(self, "native_configured_version", None))
+
     async def inventory_snapshot(self):
         """One validated two-second GET observation; never used for write admission."""
-        from .admin_inventory import inventory_view
         async with self._inventory_snapshot_lock:
             loader = self.inventory_loader
             if loader is not self._inventory_source:
@@ -1398,14 +1413,14 @@ class ControlSite:
             try:
                 if self._inventory_snapshot is not None and self._inventory_snapshot[0] > now:
                     report = deepcopy(self._inventory_snapshot[1])
-                    inventory_view(report, {})  # Recheck version/completeness/age, even on a cache hit.
+                    self.inventory_view(report)  # Recheck version/completeness/age, even on a cache hit.
                     return report
                 self._inventory_snapshot = None  # Never fall back to expired good data.
                 async with asyncio.timeout(12):
                     report = deepcopy(await loader())
                 if loader is not self.inventory_loader:
                     raise InventoryError("Inventory source changed")
-                inventory_view(report, {})
+                self.inventory_view(report)
             except (InventoryError, OSError, ValueError, ClientError, TimeoutError):
                 self._inventory_snapshot = None
                 self._inventory_failure_until = self._inventory_clock() + 2
@@ -2003,6 +2018,8 @@ def _cli() -> argparse.ArgumentParser:
                      help="AI Key state directory, for read-only retention counts")
     run.add_argument("--search-container",
                      help="PostgreSQL container for a read-only live row count")
+    run.add_argument("--search-database-config", type=Path,
+                     help="AI Key config with database connection for read-only live row count")
     run.add_argument("--inventory-controller")
     run.add_argument("--allow-initial-caption-setup", action="store_true",
                      help="Allow reviewed initial captions using fixed inventory files; identical absolute paths must be mounted in the Key")
@@ -2023,6 +2040,48 @@ def _listener_arguments(command):
     command.add_argument("--origin", help="Exact HTTPS browser origin, including the listener port")
     command.add_argument("--tls-certificate", type=Path, help="Private owned PEM certificate/chain file")
     command.add_argument("--tls-private-key", type=Path, help="Private owned unencrypted PEM key file")
+
+
+def _database_live_rows(config_path: Path, *, session: bool = False) -> Callable[[], Awaitable[int]]:
+    """Read the live index count directly over the Key's verified database transport."""
+    import json
+    from .database import _read_secret
+    from .search_backup import _COUNTS_SQL
+
+    async def read() -> int:
+        def query() -> int:
+            config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+            database = config.get("database") if isinstance(config, dict) else None
+            if not isinstance(database, dict) or database.get("enabled") is not True:
+                raise ValueError("Database transport is not configured")
+            import psycopg
+            base = Path(config_path).parent
+            ca = Path(database["sslrootcert"])
+            password_file = Path(database["password_file"])
+            if not ca.is_absolute():
+                ca = base / ca
+            if not password_file.is_absolute():
+                password_file = base / password_file
+            with psycopg.connect(
+                    host=str(database["host"]), port=int(database["port"]),
+                    dbname=str(database.get("dbname", "unifi-protect")),
+                    user=str(database.get("user", "unifi-protect")),
+                    password=_read_secret(password_file), sslmode="verify-full",
+                    sslrootcert=str(ca), connect_timeout=5,
+                    options="-c default_transaction_read_only=on -c statement_timeout=15000") as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(_COUNTS_SQL)
+                    value = cursor.fetchone()[0]
+            if isinstance(value, str):
+                value = json.loads(value)
+            if not isinstance(value, dict) or not isinstance(value.get("tables"), dict):
+                raise ValueError("Unexpected count reply")
+            count = value.get("session_embeddings") if session else value["tables"].get("ramDetections")
+            if type(count) is not int or count < 0:
+                raise ValueError("Index row count unavailable")
+            return count
+        return await asyncio.to_thread(query)
+    return read
 
 
 def _live_rows(container: str, *, session: bool = False) -> Callable[[], Awaitable[int]]:
@@ -2151,11 +2210,29 @@ def main(argv: list[str] | None = None) -> int:
         if any(value is not None for value in inventory_fields) and not all(
                 value is not None for value in inventory_fields):
             raise ValueError("Complete pinned inventory settings are required")
-        inventory_loader = (lambda: fetch_inventory(
-            args.inventory_controller, api_key_file=args.inventory_api_key_file,
-            trust_file=args.inventory_web_trust_file,
-            cert_file=args.inventory_web_cert_file)) if all(
-                value is not None for value in inventory_fields) else None
+        def inventory_opt_in():
+            """Read the saved Key's explicit unverified-version opt-in."""
+            if args.aikey_config is None:
+                return False, None
+            try:
+                config = load_config(args.aikey_config)
+            except (OSError, ValueError):
+                return False, None
+            continuous = (config.get("worker") or {}).get("continuous")
+            allowed = (isinstance(continuous, dict)
+                       and continuous.get("allow_unverified_controller_version") is True)
+            return allowed, (config.get("controller") or {}).get("protect_version")
+
+        def _inventory_loader():
+            allowed, version = inventory_opt_in()
+            return fetch_inventory(
+                args.inventory_controller, api_key_file=args.inventory_api_key_file,
+                trust_file=args.inventory_web_trust_file,
+                cert_file=args.inventory_web_cert_file,
+                allow_unverified_version=allowed, configured_version=version)
+
+        inventory_loader = (_inventory_loader if all(
+            value is not None for value in inventory_fields) else None)
         caption_setup_binding = None
         if args.allow_initial_caption_setup:
             if inventory_loader is None:
@@ -2166,6 +2243,7 @@ def main(argv: list[str] | None = None) -> int:
                 str(args.inventory_web_cert_file))
         native_fields = (args.native_status_username_file, args.native_status_password_file)
         native_status_loader = None
+        native_allow_unverified, native_configured_version = inventory_opt_in()
         if any(p is not None for p in native_fields):
             if not all(p is not None for p in native_fields) or inventory_loader is None:
                 raise ValueError("Native status needs both credential files and pinned inventory settings")
@@ -2173,7 +2251,9 @@ def main(argv: list[str] | None = None) -> int:
             native_reader = NativeStatusReader(args.inventory_controller,
                 username_file=args.native_status_username_file,
                 password_file=args.native_status_password_file,
-                trust_file=args.inventory_web_trust_file, cert_file=args.inventory_web_cert_file)
+                trust_file=args.inventory_web_trust_file, cert_file=args.inventory_web_cert_file,
+                allow_unverified_version=native_allow_unverified,
+                configured_version=native_configured_version)
             native_status_loader = native_reader.read
         instances = {}
         for assignment in args.aiport_instance:
@@ -2217,10 +2297,18 @@ def main(argv: list[str] | None = None) -> int:
                            bind=args.bind, origin=args.origin,
                            tls_certificate=args.tls_certificate, tls_private_key=args.tls_private_key,
                            audit_log=state / "admin-audit.jsonl",
-                           search_session_live_rows=_live_rows(args.search_container, session=True)
-                           if args.search_container else None,
-                           search_live_rows=_live_rows(args.search_container)
-                           if args.search_container else None)
+                           search_session_live_rows=(
+                               _live_rows(args.search_container, session=True)
+                               if args.search_container else
+                               _database_live_rows(args.search_database_config, session=True)
+                               if args.search_database_config else None),
+                           search_live_rows=(
+                               _live_rows(args.search_container)
+                               if args.search_container else
+                               _database_live_rows(args.search_database_config)
+                               if args.search_database_config else None))
+        site.native_allow_unverified_version = native_allow_unverified
+        site.native_configured_version = native_configured_version
         if site.aikey is not None:
             site.aikey.snapshot()
         for port_store in site.aiports.values():

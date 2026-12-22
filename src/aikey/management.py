@@ -4,7 +4,6 @@ from html import escape
 
 from aiohttp import ClientError, web
 
-from .admin_inventory import inventory_view
 from .aiport_config_store import AiPortConfigurationError
 from .camera_inventory import InventoryError
 from .config_store import ConfigurationStoreError
@@ -120,7 +119,7 @@ async def overview(site, request):
     saved_model = None
     if site.inventory_loader is not None:
         try:
-            inventory = inventory_view(await site.inventory_snapshot(), {})
+            inventory = site.inventory_view(await site.inventory_snapshot(), {})
             names = {c["mac"]: c["name"] or c["model"] or c["mac"] for c in inventory["cameras"]}
         except (InventoryError, OSError, ValueError, ClientError, TimeoutError):
             pass

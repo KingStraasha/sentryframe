@@ -281,12 +281,11 @@ class AdminAPI:
                     else:
                         report = await self.site.inventory_snapshot()
                         def read():
-                            from .admin_inventory import inventory_view
                             bindings = {}
                             for profile, store in self.site.aiports.items():
                                 for mac in store.configured_camera_macs():
                                     bindings.setdefault(mac, []).append(profile)
-                            return inventory_view(report, bindings)
+                            return self.site.inventory_view(report, bindings)
                         result = await asyncio.to_thread(read)
                         self.inventory_cache = (time.monotonic() + 2, result)
         except (OSError, ValueError, ClientError, InventoryError,
@@ -303,7 +302,12 @@ class AdminAPI:
         async with asyncio.timeout(20):
             value = await self.site.native_status_loader()
         return {"configured": True, "observation": "native_camera_status",
-                "snapshot": public_snapshot(value)}
+                "snapshot": public_snapshot(
+                    value,
+                    allow_unverified_version=getattr(
+                        self.site, "native_allow_unverified_version", False),
+                    configured_version=getattr(
+                        self.site, "native_configured_version", None))}
 
     async def native_camera_status(self, request):
         if not self.authenticated(request):

@@ -10,7 +10,6 @@ import time
 
 from aiohttp import ClientError, web
 
-from .admin_inventory import inventory_view
 from .camera_inventory import InventoryError
 from .config_store import ConfigurationStoreError, RevisionConflict, UnsafeConfigurationChange
 from .control_site import _page, _safe
@@ -56,7 +55,7 @@ class CaptionScopeControl:
                 report = await self.site.inventory_loader()
         else:
             report = await self.site.inventory_snapshot()
-        rows = inventory_view(report, {})["cameras"]
+        rows = self.site.inventory_view(report, {})["cameras"]
         by_id = {r["id"]: r for r in rows}
         if len(by_id) != len(rows) or len({r["mac"] for r in rows}) != len(rows):
             raise ValueError

@@ -5,9 +5,13 @@ import time
 from .camera_inventory import InventoryError, is_supported_protect_version, parse_cameras
 
 
-def inventory_view(report: dict, bindings: dict):
+def inventory_view(report: dict, bindings: dict, *, allow_unverified_version=False, configured_version=None):
+    version = report.get("protect_version") if isinstance(report, dict) else None
     if (not isinstance(report, dict) or report.get("schema") != "aikey-camera-preflight/1"
-            or not is_supported_protect_version(report.get("protect_version"))
+            or not is_supported_protect_version(
+                version,
+                allow_unverified=(allow_unverified_version is True
+                                  and configured_version == version))
             or type(report.get("fetched_at")) is not int
             or not 0 <= time.time() - report["fetched_at"] <= 300
             or not isinstance(report.get("cameras"), list) or len(report["cameras"]) > 256):

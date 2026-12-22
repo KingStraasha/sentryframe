@@ -80,10 +80,14 @@ def _camera(row):
             "ptz_capable": _boolean(flags.get("isPtz")), "channels": clean}
 
 
-def parse_bootstrap(value, *, observed_at):
+def parse_bootstrap(value, *, observed_at, allow_unverified_version=False, configured_version=None):
     try:
-        if (not isinstance(value, dict) or not isinstance(value.get("nvr"), dict)
-                or not inventory.is_supported_protect_version(value["nvr"].get("version"))
+        if (not isinstance(value, dict) or not isinstance(value.get("nvr"), dict)):
+            raise ValueError
+        version = value["nvr"].get("version")
+        if (not inventory.is_supported_protect_version(
+                    version, allow_unverified=(allow_unverified_version is True
+                                               and configured_version == version))
                 or not isinstance(value.get("cameras"), list)
                 or len(value["cameras"]) > 256):
             raise ValueError
@@ -99,7 +103,7 @@ def parse_bootstrap(value, *, observed_at):
         raise NativeStatusError("native_status_unavailable") from None
 
 
-def public_snapshot(value):
+def public_snapshot(value, *, allow_unverified_version=False, configured_version=None):
     """Revalidate trusted-loader output at the authenticated publication boundary."""
     try:
         if (not isinstance(value, dict) or set(value) != {
@@ -131,7 +135,9 @@ def public_snapshot(value):
                          "isRecording": row["recording_active"],
                          "featureFlags": {"isPtz": row["ptz_capable"]}, "channels": channels})
         clean = parse_bootstrap({"nvr": {"version": value["protect_version"]}, "cameras": wire},
-                                observed_at=value["fetched_at"])
+                                observed_at=value["fetched_at"],
+                                allow_unverified_version=allow_unverified_version,
+                                configured_version=configured_version)
         return {**clean, "session_logout_acknowledged": True}
     except (ValueError, TypeError, KeyError):
         raise NativeStatusError("native_status_unavailable") from None
@@ -164,8 +170,11 @@ class NativeStatusReader:
     """One bounded observation, fresh in-memory session, explicit logout each time."""
 
     def __init__(self, host, *, username_file: Path, password_file: Path,
-                 trust_file: Path, cert_file: Path):
+                 trust_file: Path, cert_file: Path, allow_unverified_version: bool = False,
+                 configured_version: str | None = None):
         try:
+            if type(allow_unverified_version) is not bool:
+                raise ValueError
             if not isinstance(host, str):
                 raise ValueError
             address = ipaddress.ip_address(host)
@@ -176,6 +185,8 @@ class NativeStatusReader:
             raise ValueError("Native status requires a private IPv4 controller") from None
         self.host, self.username_file, self.password_file = host, username_file, password_file
         self.trust_file, self.cert_file = trust_file, cert_file
+        self.allow_unverified_version = allow_unverified_version
+        self.configured_version = configured_version
         self._lock = asyncio.Lock()
         self._cache = None
         self._next = 0.0
@@ -189,7 +200,10 @@ class NativeStatusReader:
                 raise NativeStatusError("native_session_cleanup_unconfirmed")
             now = self._clock()
             if self._cache is not None and now < self._cache[0]:
-                return public_snapshot(deepcopy(self._cache[1]))
+                return public_snapshot(
+                    deepcopy(self._cache[1]),
+                    allow_unverified_version=self.allow_unverified_version,
+                    configured_version=self.configured_version)
             self._cache = None  # Never serve stale data after a failed refresh.
             if now < self._next:
                 raise NativeStatusError("native_status_backoff")
@@ -204,7 +218,9 @@ class NativeStatusReader:
                     aiohttp.ClientError, TimeoutError):
                 raise NativeStatusError("native_status_unavailable") from None
             self._cache = (self._next, deepcopy(result))
-            return public_snapshot(result)
+            return public_snapshot(
+                result, allow_unverified_version=self.allow_unverified_version,
+                configured_version=self.configured_version)
 
     async def _fetch(self):
         context, pin = inventory._trusted_web(self.host, self.trust_file, self.cert_file)
@@ -255,7 +271,9 @@ class NativeStatusReader:
                             raise NativeStatusError("native_status_unavailable")
                         raw = await _body(response, 2097152)
                         value = inventory._json(raw)
-                    result = parse_bootstrap(value, observed_at=int(time.time()))
+                    result = parse_bootstrap(value, observed_at=int(time.time()),
+                        allow_unverified_version=self.allow_unverified_version,
+                        configured_version=self.configured_version)
                     if self._clock() >= deadline:
                         raise NativeStatusError("native_status_unavailable")
             finally:

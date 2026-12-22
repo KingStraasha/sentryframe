@@ -10,7 +10,6 @@ import secrets
 from aiohttp import ClientError, web
 
 from .admin_api import PREFIX, error, reply
-from .admin_inventory import inventory_view
 from .aiport_deployment import _eligible
 from .control_site import _page, _safe
 from .protocol import _json_object
@@ -38,7 +37,7 @@ class CameraPoolControls:
                 report = await self.site.inventory_loader() if fresh else await self.site.inventory_snapshot()
             except ClientError:
                 raise ValueError('camera_inventory_unavailable') from None
-        rows = inventory_view(report, {})['cameras']
+        rows = self.site.inventory_view(report, {})['cameras']
         if (len({row['mac'] for row in rows}) != len(rows)
                 or any(not row['name'] or row['mac'].casefold() in re.sub(r'[:.\-]', '', row['name']).casefold() for row in rows)
                 or len({row['name'].casefold() for row in rows}) != len(rows)):

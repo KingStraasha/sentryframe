@@ -11,7 +11,6 @@ import time
 from aiohttp import ClientError, web
 
 from .admin_api import error, reply
-from .admin_inventory import inventory_view
 from .camera_inventory import InventoryError
 from .config_store import ConfigurationStoreError, RevisionConflict, UnsafeConfigurationChange
 from .control_site import _page, _safe
@@ -94,7 +93,7 @@ class KeyFaceScopeControl:
             raise ValueError
         async with asyncio.timeout(12):
             report = await self.site.inventory_loader() if fresh else await self.site.inventory_snapshot()
-        rows = inventory_view(report, {})["cameras"]
+        rows = self.site.inventory_view(report, {})["cameras"]
         by_id = {row["id"]: row for row in rows}
         if len(by_id) != len(rows) or len({row["mac"] for row in rows}) != len(rows):
             raise ValueError

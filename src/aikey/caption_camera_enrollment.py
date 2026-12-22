@@ -9,7 +9,6 @@ import secrets
 
 from aiohttp import web
 
-from .admin_inventory import inventory_view
 from .caption_scope_control import CaptionScopeControl, _ERRORS, _HEX
 from .config_store import ConfigurationStoreError, RevisionConflict, UnsafeConfigurationChange
 from .control_site import _page, _safe
@@ -42,7 +41,7 @@ class CaptionCameraEnrollment(CaptionScopeControl):
                 report = await self.site.inventory_loader()
         else:
             report = await self.site.inventory_snapshot()
-        view = inventory_view(report, {})
+        view = self.site.inventory_view(report, {})
         if view["protect_version"] != status["protect_version"]:
             raise ValueError
         rows = view["cameras"]
